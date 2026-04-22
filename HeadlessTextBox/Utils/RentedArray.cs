@@ -1,20 +1,23 @@
 using System.Buffers;
+using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Utils;
 
+[MustDisposeResource]
 public struct RentedArray<T> : IDisposable
 {
-    private int _count;
+    public int Count { get; private set; }
     private readonly T[] _buffer;
     
     
-    public T LastItem => _buffer[_count - 1];
+    public T LastItem => _buffer[Count - 1];
+    public bool IsFull => Count >= _buffer.Length;
     
     
     public RentedArray(int length)
     {
         _buffer = ArrayPool<T>.Shared.Rent(length);
-        _count = 0;
+        Count = 0;
     }
     
     
@@ -23,8 +26,8 @@ public struct RentedArray<T> : IDisposable
     
     public void Add(T value)
     {
-        _buffer[_count] = value;
-        _count++;
+        _buffer[Count] = value;
+        Count++;
     }
 
 
@@ -33,6 +36,7 @@ public struct RentedArray<T> : IDisposable
         get => _buffer[index];
         set => _buffer[index] = value;
     }
+    
     public ReadOnlySpan<T> this[Range range] => _buffer.AsSpan()[range];
     
     
