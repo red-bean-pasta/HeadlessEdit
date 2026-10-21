@@ -419,124 +419,113 @@ public class Node<T> where T : IBranch<T>
     public ref struct NodeEnumerator
     {
         private int _remainingLength;
-        
         private readonly Node<T>[] _paths;
         private int _depth;
 
-        private bool _enumerateStarted = false;
+        private Node<T>? _nextSubTree;
+        private Node<T>? _currentNode;
+        private int _initialStart;
 
-            
-        private Node<T> CurrentNode => _paths[_depth - 1];
         public T Current => GetCurrentValue();
-    
-    
+
         public NodeEnumerator(Node<T> root, int start = 0, int length = -1)
         {
             _remainingLength = length < 0 ? root.SubTreeLength - start : length;
-            
-            var maxDepth = root.SubTreeHeight;
-            _paths = ArrayPool<Node<T>>.Shared.Rent(maxDepth);
+            _paths = ArrayPool<Node<T>>.Shared.Rent(root.SubTreeHeight + 2);
             _depth = 0;
-            
-            MoveTo(root, start);
-            
-            AddPath(null!); // For initial MoveNext
+            _nextSubTree = root;
+            _currentNode = null;
+            _initialStart = start;
         }
-        
-        
+
         [MustDisposeResource]
         public NodeEnumerator GetEnumerator() => this;
-    
 
         public bool MoveNext()
         {
-            if (!_enumerateStarted)
-            {
-                _enumerateStarted = true;
-                return true;
-            }
-            
-            if (_depth == 0) 
-                return false;
-
-            _remainingLength -= CurrentNode.Value.Length;
             if (_remainingLength <= 0)
                 return false;
 
-            PopPath();
-            var right = CurrentNode.RightSubNode;
-            if (right is not null) 
-                MoveToLeftest(right);
-            return _depth > 0;
+            if (_currentNode is not null)
+            {
+                _remainingLength -= _currentNode.Value.Length;
+                if (_remainingLength <= 0)
+                    return false;
+            }
+
+            if (_nextSubTree is not null)
+            {
+                PushPathToStart(_nextSubTree, _initialStart);
+                _nextSubTree = null;
+                _initialStart = 0;
+            }
+
+            if (_depth == 0)
+                return false;
+
+            _currentNode = PopPath();
+            _nextSubTree = _currentNode.RightSubNode;
+            return true;
         }
 
-
-        private void MoveTo(Node<T> root, int start)
+        private void PushPathToStart(Node<T> root, int start)
         {
-            while (true)
+            var curr = root;
+            while (curr is not null)
             {
-                if (start < root.LeftLength)
+                if (start < curr.LeftLength)
                 {
-                    AddPath(root);
-                    
-                    var leftNode = root.LeftSubNode;
-                    var leftStart = start;
-                    Debug.Assert(leftNode is not null && leftNode.SubTreeLength > 0);
-                    root = leftNode;
-                    start = leftStart;
-                    
-                    continue;
+                    PushPath(curr);
+                    curr = curr.LeftSubNode;
                 }
-
-                if (start == root.BeforeRightLength)
+                else if (start < curr.BeforeRightLength)
                 {
-                    AddPath(root);
-                    return;
+                    var offsetInNode = start - curr.LeftLength;
+                    if (offsetInNode > 0)
+                    {
+                        var (_, right) = curr.Value.Split(offsetInNode);
+                        PushPath(new Node<T>(right, null, curr.RightSubNode));
+                    }
+                    else
+                    {
+                        PushPath(curr);
+                    }
+                    break;
                 }
-                if (start < root.BeforeRightLength)
+                else
                 {
-                    var (leftValue, rightValue) = root.Value.Split(start - root.BeforeRightLength);
-                    var node = new Node<T>(rightValue, null, null);
-                    AddPath(node);
-                    return;
+                    start -= curr.BeforeRightLength;
+                    curr = curr.RightSubNode;
                 }
-                
-                var rightNode = root.RightSubNode;
-                var rightStart = start - root.BeforeRightLength;
-                Debug.Assert(rightNode is not null && rightNode.SubTreeLength > 0);
-                root = rightNode;
-                start = rightStart;
             }
         }
 
-        private void MoveToLeftest(Node<T> root) => MoveTo(root, 0);
-
-        private void AddPath(Node<T> node)
+        private void PushPath(Node<T> node)
         {
-            _depth++;
-            _paths[_depth - 1] = node;
+            _paths[_depth++] = node;
         }
 
-        private void PopPath()
+        private Node<T> PopPath()
         {
-            _depth--;
+            return _paths[--_depth];
         }
-
 
         private T GetCurrentValue()
         {
-            var value = CurrentNode.Value;
+            if (_currentNode is null)
+                throw new InvalidOperationException("Enumeration has not started or has already finished.");
+
+            var value = _currentNode.Value;
             if (_remainingLength >= value.Length)
                 return value;
-            
-            var (left, right) = value.Split(_remainingLength);
+
+            var (left, _) = value.Split(_remainingLength);
             return left;
         }
-    
-    
+
         public void Dispose()
         {
-            if (_paths != null) 
+            if (_paths != null)
                 ArrayPool<Node<T>>.Shared.Return(_paths, clearArray: true);
         }
     }
