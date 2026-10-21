@@ -20,7 +20,7 @@ public struct RentedList<T> : IDisposable
     }
     
     
-    public ReadOnlySpan<T> AsSpan() => _buffer.AsSpan();
+    public ReadOnlySpan<T> AsSpan() => _buffer.AsSpan(0, Count);
 
     
     public void Add(T value)
