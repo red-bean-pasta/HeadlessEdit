@@ -4,11 +4,12 @@ public static class VisualGlyphQuery
 {
     public static int GetIndexAt(Document document, float x, float y)
     {
-        var enumerator = document.SliceEnumerateLineVisualGlyphs(y, out var lineStart, out _);
+        var line = document.FindLineWithHeight(y);
+        var enumerator = line.GetEnumerator();
         if (!enumerator.MoveNext())
-            return lineStart;
+            return line.StartIndex;
 
-        var currentIndex = lineStart;
+        var currentIndex = line.StartIndex;
         var clusterStartX = enumerator.Current.X;
         var prevGlyph = enumerator.Current;
 
@@ -26,7 +27,7 @@ public static class VisualGlyphQuery
             prevGlyph = nextGlyph;
         }
 
-        if (prevGlyph.CharCount > 0 && TryMatchInCluster(x, clusterStartX, enumerator.CurrentLineWidth, prevGlyph.CharCount, currentIndex, out var lastMatched))
+        if (prevGlyph.CharCount > 0 && TryMatchInCluster(x, clusterStartX, line.Width, prevGlyph.CharCount, currentIndex, out var lastMatched))
             return lastMatched;
 
         return currentIndex + prevGlyph.CharCount;
@@ -34,14 +35,14 @@ public static class VisualGlyphQuery
 
     public static TextRect GetCharRect(Document document, int charIndex)
     {
-        var enumerator = document.SliceEnumerateLineVisualGlyphs(charIndex, out var lineStart, out var topY);
-        var inLineIndex = charIndex - lineStart;
-        var lineHeight = enumerator.CurrentLineHeight;
+        var line = document.FindLineWithIndex(charIndex);
+        var inLineIndex = charIndex - line.StartIndex;
+        var enumerator = line.GetEnumerator();
 
         if (!enumerator.MoveNext())
         {
             if (inLineIndex == 0)
-                return new TextRect(0f, topY, 0f, lineHeight);
+                return new TextRect(0f, line.TopY, 0f, line.Height);
             throw new ArgumentOutOfRangeException(nameof(charIndex));
         }
 
@@ -55,7 +56,7 @@ public static class VisualGlyphQuery
             if (prevGlyph.CharCount > 0)
             {
                 if (inLineIndex < currentIndex + prevGlyph.CharCount)
-                    return SliceClusterRect(clusterStartX, nextGlyph.X, topY, lineHeight, prevGlyph.CharCount, inLineIndex - currentIndex);
+                    return SliceClusterRect(clusterStartX, nextGlyph.X, line.TopY, line.Height, prevGlyph.CharCount, inLineIndex - currentIndex);
 
                 currentIndex += prevGlyph.CharCount;
                 clusterStartX = nextGlyph.X;
@@ -64,10 +65,10 @@ public static class VisualGlyphQuery
         }
 
         if (prevGlyph.CharCount > 0 && inLineIndex < currentIndex + prevGlyph.CharCount)
-            return SliceClusterRect(clusterStartX, enumerator.CurrentLineWidth, topY, lineHeight, prevGlyph.CharCount, inLineIndex - currentIndex);
+            return SliceClusterRect(clusterStartX, line.Width, line.TopY, line.Height, prevGlyph.CharCount, inLineIndex - currentIndex);
 
         if (inLineIndex == currentIndex + prevGlyph.CharCount)
-            return new TextRect(enumerator.CurrentLineWidth, topY, 0f, lineHeight);
+            return new TextRect(line.Width, line.TopY, 0f, line.Height);
 
         throw new ArgumentOutOfRangeException(nameof(charIndex));
     }
@@ -150,15 +151,13 @@ public static class VisualGlyphQuery
             if (_nextCharIndex > _endIndex)
                 return false;
 
-            var enumerator = _document.SliceEnumerateLineVisualGlyphs(_nextCharIndex, out var lineStart, out var topY);
-            var lineEnd = lineStart + enumerator.CurrentLineCharLength;
-            var lineHeight = enumerator.CurrentLineHeight;
-            var lineWidth = enumerator.CurrentLineWidth;
+            var line = _document.FindLineWithIndex(_nextCharIndex);
+            var lineEnd = line.StartIndex + line.CharLength;
 
-            var startX = _nextCharIndex > lineStart ? GetCharRect(_document, _nextCharIndex).X : 0f;
-            var endX = _endIndex < lineEnd ? GetCharRect(_document, _endIndex).X : lineWidth;
+            var startX = _nextCharIndex > line.StartIndex ? GetCharRect(_document, _nextCharIndex).X : 0f;
+            var endX = _endIndex < lineEnd ? GetCharRect(_document, _endIndex).X : line.Width;
 
-            Current = new TextRect(startX, topY, endX - startX, lineHeight);
+            Current = new TextRect(startX, line.TopY, endX - startX, line.Height);
             _nextCharIndex = Math.Min(_endIndex, lineEnd);
             return true;
         }

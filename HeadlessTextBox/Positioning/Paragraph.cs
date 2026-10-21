@@ -76,19 +76,16 @@ public class Paragraph: IBranch<Paragraph>
     
     public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.LinesAsSpan);
 
-    public VisualGlyphEnumerator SliceEnumerateLineVisualGlyphs(float y, out int startIndex, out float topY)
+    public VisualLine FindLineWithHeight(float y)
     {
-        var lineIndex = _lineManager.FindLineByHeight((int)(y * OptimizeScale), out startIndex, out var rawTopY);
-        topY = (float)rawTopY / OptimizeScale;
-        return new VisualGlyphEnumerator(_lineManager.LinesAsSpan.Slice(lineIndex, 1));
+        var (lineIndex, startIndex, rawTopY) = _lineManager.FindLineWithHeight((int)(y * OptimizeScale));
+        return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), startIndex, (float)rawTopY / OptimizeScale, OptimizeScale);
     }
 
-    public VisualGlyphEnumerator SliceEnumerateLineVisualGlyphs(int charIndex, out int startIndex, out float topY)
+    public VisualLine FindLineWithIndex(int charIndex)
     {
-        var (lineIndex, inLineIndex) = _lineManager.FindIndex(charIndex, out var rawTopY);
-        startIndex = charIndex - inLineIndex;
-        topY = (float)rawTopY / OptimizeScale;
-        return new VisualGlyphEnumerator(_lineManager.LinesAsSpan.Slice(lineIndex, 1));
+        var (lineIndex, inLineIndex, rawTopY) = _lineManager.FindLineWithIndex(charIndex);
+        return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), charIndex - inLineIndex, (float)rawTopY / OptimizeScale, OptimizeScale);
     }
 
 
@@ -108,9 +105,6 @@ public class Paragraph: IBranch<Paragraph>
         private Line CurrentLine => _lines[_lineIndex];
         private LineGlyph CurrentGlyph => CurrentLine.Glyphs[_glyphIndex];
         
-        public int CurrentLineCharLength => CurrentLine.CharLength;
-        public float CurrentLineWidth => (float)CurrentLine.Width / OptimizeScale;
-        public float CurrentLineHeight => (float)CurrentLine.Height / OptimizeScale;
         public VisualGlyph Current => GetCurrentValue();
         
         

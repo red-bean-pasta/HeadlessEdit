@@ -40,15 +40,19 @@ public class LineManager
     }
 
     
-    public (int LineIndex, int InLineIndex) FindIndex(int charIndex) => FindIndex(charIndex, out _);
+    public (int LineIndex, int InLineIndex) FindIndex(int charIndex)
+    {
+        var (lineIndex, inLineIndex, _) = FindLineWithIndex(charIndex);
+        return (lineIndex, inLineIndex);
+    }
 
-    public (int LineIndex, int InLineIndex) FindIndex(int charIndex, out int topY)
+    public (int LineIndex, int InLineIndex, int TopY) FindLineWithIndex(int charIndex)
     {
         if (charIndex < 0)
             throw new IndexOutOfRangeException();
 
         var sum = 0;
-        topY = 0;
+        var topY = 0;
         for (var i = 0; i < _lines.Count; i++)
         {
             sum += _lines[i].CharLength;
@@ -59,24 +63,24 @@ public class LineManager
                 continue;
             }
 
-            return (i, charIndex - sum + _lines[i].CharLength);
+            return (i, charIndex - sum + _lines[i].CharLength, topY);
         }
         
         throw new IndexOutOfRangeException();
     }
 
-    public int FindLineByHeight(int y, out int startCharIndex, out int topY)
+    public (int LineIndex, int StartCharIndex, int TopY) FindLineWithHeight(int y)
     {
         if (y < 0)
             throw new ArgumentOutOfRangeException(nameof(y));
 
-        startCharIndex = 0;
-        topY = 0;
+        var startCharIndex = 0;
+        var topY = 0;
         for (var i = 0; i < _lines.Count; i++)
         {
             var height = _lines[i].Height;
             if (topY + height >= y)
-                return i;
+                return (i, startCharIndex, topY);
 
             topY += height;
             startCharIndex += _lines[i].CharLength;

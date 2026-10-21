@@ -65,28 +65,32 @@ public class Document : Node<Paragraph>
     public DocumentGlyphEnumerator SliceEnumerateVisualGlyphs(float startHeight, float spanHeight) 
         => new(this, startHeight, spanHeight);
 
-    public Paragraph.VisualGlyphEnumerator SliceEnumerateLineVisualGlyphs(float y, out int startIndex, out float topY)
+    public VisualLine FindLineWithHeight(float y)
     {
         if (y < 0 || y > SubTreeHeightY)
             throw new ArgumentOutOfRangeException(nameof(y));
 
         var (paraStart, inParaY, paragraph) = FindParagraphWithHeight(y);
-        var enumerator = paragraph.SliceEnumerateLineVisualGlyphs(inParaY, out var lineStart, out var lineTopY);
-        startIndex = paraStart + lineStart;
-        topY = (y - inParaY) + lineTopY;
-        return enumerator;
+        var line = paragraph.FindLineWithHeight(inParaY);
+        return line with
+        {
+            StartIndex = paraStart + line.StartIndex,
+            TopY = (y - inParaY) + line.TopY
+        };
     }
 
-    public Paragraph.VisualGlyphEnumerator SliceEnumerateLineVisualGlyphs(int charIndex, out int startIndex, out float topY)
+    public VisualLine FindLineWithIndex(int charIndex)
     {
         if (charIndex < 0 || charIndex > SubTreeLength)
             throw new ArgumentOutOfRangeException(nameof(charIndex));
 
         var (paragraph, inParaIndex, paraTopY) = FindParagraphWithIndex(charIndex);
-        var enumerator = paragraph.SliceEnumerateLineVisualGlyphs(inParaIndex, out var lineStart, out var lineTopY);
-        startIndex = (charIndex - inParaIndex) + lineStart;
-        topY = paraTopY + lineTopY;
-        return enumerator;
+        var line = paragraph.FindLineWithIndex(inParaIndex);
+        return line with
+        {
+            StartIndex = (charIndex - inParaIndex) + line.StartIndex,
+            TopY = paraTopY + line.TopY
+        };
     }
 
 
