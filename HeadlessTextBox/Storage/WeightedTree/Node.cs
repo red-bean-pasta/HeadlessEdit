@@ -7,25 +7,25 @@ namespace HeadlessTextBox.Storage.WeightedTree;
 
 public class Node<T> where T : IBranch<T>
 {
-    protected T Value;
+    public T Value;
 
-    protected Node<T>? LeftSubNode;
-    protected Node<T>? RightSubNode;
+    public Node<T>? LeftSubNode;
+    public Node<T>? RightSubNode;
 
-    protected int SubTreeLength;
-    protected int SubTreeHeight;
+    public int SubTreeLength;
+    public int SubTreeHeight;
 
     
-    protected int LeftLength => LeftSubNode?.SubTreeLength ?? 0;
-    protected int BeforeRightLength => LeftLength + Value.Length;
-    protected int LeftHeight => LeftSubNode?.SubTreeHeight ?? 0;
-    protected int RightHeight => RightSubNode?.SubTreeHeight ?? 0;
+    public int LeftLength => LeftSubNode?.SubTreeLength ?? 0;
+    public int BeforeRightLength => LeftLength + Value.Length;
+    public int LeftHeight => LeftSubNode?.SubTreeHeight ?? 0;
+    public int RightHeight => RightSubNode?.SubTreeHeight ?? 0;
     
     
-    protected Node(
+    public Node(
         T value, 
-        Node<T>? leftSubNode, 
-        Node<T>? rightSubNode)
+        Node<T>? leftSubNode = null, 
+        Node<T>? rightSubNode = null)
     {
         Value = value;
         LeftSubNode = leftSubNode;
@@ -35,16 +35,16 @@ public class Node<T> where T : IBranch<T>
     }
     
     [MustDisposeResource]
-    protected NodeEnumerator GetEnumerator(int start = 0, int length = -1) => new(this, start, length);
+    public NodeEnumerator GetEnumerator(int start = 0, int length = -1) => new(this, start, length);
     
     
-    protected (T Value, int RelativeIndex) Find(Index absoluteIndex)
+    public (T Value, int RelativeIndex) Find(Index absoluteIndex)
     {
         var normalized = absoluteIndex.GetOffset(SubTreeLength);
         return Find(normalized);
     }
     
-    protected (T Value, int RelativeIndex) Find(int absoluteIndex)
+    public (T Value, int RelativeIndex) Find(int absoluteIndex)
     {
         switch (CheckLeftRight(absoluteIndex))
         {
@@ -52,28 +52,30 @@ public class Node<T> where T : IBranch<T>
                 Debug.Assert(LeftSubNode is not null);
                 return LeftSubNode.Find(absoluteIndex);
             case 0:
-                return (Value, absoluteIndex);
+                return (Value, absoluteIndex - LeftLength);
             case > 0:
+                if (RightSubNode is null && absoluteIndex == BeforeRightLength)
+                    return (Value, Value.Length);
                 Debug.Assert(RightSubNode is not null);
                 return RightSubNode.Find(absoluteIndex - BeforeRightLength);
         }
     }
 
     
-    protected virtual Node<T> AppendAndBalance(T value)
+    public virtual Node<T> AppendAndBalance(T value)
     {
-        var index = BeforeRightLength + RightSubNode?.SubTreeLength ?? 0;
+        var index = BeforeRightLength + (RightSubNode?.SubTreeLength ?? 0);
         return InsertAndBalance(index, value);
     }
     
     /// <returns>If depth added</returns>
-    protected virtual Node<T> InsertAndBalance(int index, T value)
+    public virtual Node<T> InsertAndBalance(int index, T value)
     {
         Insert(value, index);
         return Balance();
     }
     
-    protected void Insert(T value, int insertIndex)
+    public void Insert(T value, int insertIndex)
     {
         if (value.Length <= 0)
         {
@@ -97,7 +99,7 @@ public class Node<T> where T : IBranch<T>
         Recalculate();
     }
 
-    protected void InsertToCurrentT(T value, int splitIndex)
+    public void InsertToCurrentT(T value, int splitIndex)
     {
         var (leftSplit, rightSplit) = SplitT(Value, splitIndex);
         LeftSubNode = InsertToSubNode(LeftSubNode, leftSplit, LeftLength);
@@ -105,7 +107,7 @@ public class Node<T> where T : IBranch<T>
         Value = value;
     }
 
-    protected static Node<T> InsertToSubNode(Node<T>? subNode, T value, int insertIndex)
+    public static Node<T> InsertToSubNode(Node<T>? subNode, T value, int insertIndex)
     {
         return subNode is null 
             ? new Node<T>(value, null, null) 
@@ -113,7 +115,7 @@ public class Node<T> where T : IBranch<T>
     }
 
     
-    protected virtual Node<T> ChangeAndBalance(T value, int start, int length)
+    public virtual Node<T> ChangeAndBalance(T value, int start, int length)
     {
         var result = this;
         var remainValue = value;
@@ -158,7 +160,7 @@ public class Node<T> where T : IBranch<T>
     }
     
     
-    protected virtual Node<T> ReplaceAndBalance(T value, int index)
+    public virtual Node<T> ReplaceAndBalance(T value, int index)
     {
         if (index < LeftLength)
         {
@@ -180,46 +182,84 @@ public class Node<T> where T : IBranch<T>
     }
     
     
-    protected virtual Node<T>? RemoveAndBalance(int start, int length)
+    public virtual Node<T>? RemoveAndBalance(int start, int length)
     {
-        var result = this;
-        
-        var (leftSlice, middleSlice, rightSlice) = DivideRange(start, length);
-        
-        if (leftSlice.Length > 0)
+        if (length <= 0)
+            return this;
+
+        // 1. Portion in left subtree
+        if (start < LeftLength)
         {
-            Debug.Assert(result.LeftSubNode is not null);
-            result.LeftSubNode = result.LeftSubNode.RemoveAndBalance(leftSlice.Start, leftSlice.Length);
+            var leftRemove = Math.Min(length, LeftLength - start);
+            Debug.Assert(LeftSubNode is not null);
+            LeftSubNode = LeftSubNode.RemoveAndBalance(start, leftRemove);
+            length -= leftRemove;
+            if (length == 0)
+            {
+                Recalculate();
+                return Balance();
+            }
+            // If length remains, start has now advanced to the beginning of this node's Value
+            start = LeftLength;
         }
 
-        if (middleSlice.Length == Value.Length)
+        // 2. If start is beyond this node's Value, it is entirely in right subtree
+        if (start >= BeforeRightLength)
         {
-            Debug.Assert(middleSlice.Length > 0);
-            result = result.PopAndBalance(middleSlice.Start);
-        }
-        else if (middleSlice.Length > 0)
-        {
-            var value = result.Value;
-            var (l, m, r) = TrisectT(value, middleSlice.Start, middleSlice.End);
-            result = result.PopAndBalance(middleSlice.Start);
-            result = result?.InsertAndBalance(middleSlice.Start, r) 
-                     ?? BuildChildNode(r);
-            result = result.InsertAndBalance(middleSlice.Start, m);
-            result = result.InsertAndBalance(middleSlice.Start, l);
+            Debug.Assert(RightSubNode is not null);
+            RightSubNode = RightSubNode.RemoveAndBalance(start - BeforeRightLength, length);
+            Recalculate();
+            return Balance();
         }
 
-        if (rightSlice.Length > 0)
+        // 3. Portion intersects this node's Value
+        var startInValue = start - LeftLength;
+        var middleRemove = Math.Min(length, Value.Length - startInValue);
+
+        if (middleRemove == Value.Length)
         {
-            Debug.Assert(result?.RightSubNode != null);
-            result.RightSubNode = result.RightSubNode.RemoveAndBalance(rightSlice.Start - BeforeRightLength, rightSlice.Length);
+            // The entire Value is removed. Pop this node from the tree.
+            var remainingLength = length - middleRemove;
+            var newRoot = PopAndBalance(LeftLength);
+            if (remainingLength > 0 && newRoot is not null)
+            {
+                newRoot = newRoot.RemoveAndBalance(LeftLength, remainingLength);
+            }
+            return newRoot;
         }
-        
+
+        // Partial removal of Value
+        if (startInValue == 0)
+        {
+            var (_, rightPart) = Value.Split(middleRemove);
+            Value = rightPart;
+        }
+        else if (startInValue + middleRemove == Value.Length)
+        {
+            var (leftPart, _) = Value.Split(startInValue);
+            Value = leftPart;
+        }
+        else
+        {
+            var (leftPart, rest) = Value.Split(startInValue);
+            var (_, rightPart) = rest.Split(middleRemove);
+            Value = leftPart;
+            RightSubNode = InsertToSubNode(RightSubNode, rightPart, 0);
+        }
+
+        var rightRemaining = length - middleRemove;
+        if (rightRemaining > 0)
+        {
+            Debug.Assert(RightSubNode is not null);
+            RightSubNode = RightSubNode.RemoveAndBalance(0, rightRemaining);
+        }
+
         Recalculate();
-        return result?.Balance();
+        return Balance();
     }
 
 
-    protected virtual Node<T>? PopAndBalance(int index)
+    public virtual Node<T>? PopAndBalance(int index)
     {
         if (index < LeftLength)
         {
@@ -251,7 +291,7 @@ public class Node<T> where T : IBranch<T>
         return Balance();
     }
 
-    protected (T Value, Node<T>? Node) PopRightLeaf()
+    public (T Value, Node<T>? Node) PopRightLeaf()
     {
         if (RightSubNode is null)
             return (Value, LeftSubNode);
@@ -262,7 +302,7 @@ public class Node<T> where T : IBranch<T>
         return (leaf, Balance());
     }
     
-    protected (T Value, Node<T>? Node) PopLeftLeaf()
+    public (T Value, Node<T>? Node) PopLeftLeaf()
     {
         if (LeftSubNode is null)
             return (Value, RightSubNode);
@@ -279,7 +319,7 @@ public class Node<T> where T : IBranch<T>
     // a -> b -> c
     // =>
     // a <- b -> c
-    protected virtual Node<T> Balance()
+    public virtual Node<T> Balance()
     {
         var difference = LeftHeight - RightHeight;
         switch (difference)
@@ -295,7 +335,7 @@ public class Node<T> where T : IBranch<T>
         }
     }
 
-    protected static Node<T> RotateRight(Node<T> node)
+    public static Node<T> RotateRight(Node<T> node)
     {
         Debug.Assert(node.LeftSubNode is not null);
         
@@ -314,7 +354,7 @@ public class Node<T> where T : IBranch<T>
         return newRoot;
     }
 
-    protected static Node<T> RotateLeft(Node<T> node)
+    public static Node<T> RotateLeft(Node<T> node)
     {
         Debug.Assert(node.RightSubNode is not null);
 
@@ -333,7 +373,7 @@ public class Node<T> where T : IBranch<T>
         return newRoot;
     }
 
-    protected void StraightenLeft()
+    public void StraightenLeft()
     {
         var left = LeftSubNode;
         Debug.Assert(left is not null);
@@ -343,7 +383,7 @@ public class Node<T> where T : IBranch<T>
             : left;
     }
     
-    protected void StraightenRight()
+    public void StraightenRight()
     {
         var right = RightSubNode;
         Debug.Assert(right is not null);
@@ -367,13 +407,13 @@ public class Node<T> where T : IBranch<T>
             + (RightSubNode?.SubTreeLength ?? 0);
     }
     
-    protected virtual void Recalculate() => InitCalculate();
+    public virtual void Recalculate() => InitCalculate();
 
 
     // left subtree: [0, leftLength)
     // current value: [leftLength, leftLength + T.Length)
     // right subtree: [starts at leftLength + T.Length, ...)
-    protected int CheckLeftRight(int index)
+    public int CheckLeftRight(int index)
     {
         if (index < LeftLength)
             return -1;
@@ -384,32 +424,42 @@ public class Node<T> where T : IBranch<T>
         return 1;
     }
 
-    protected static (T Left, T Right) SplitT(T value, int index)
+    public static (T Left, T Right) SplitT(T value, int index)
     {
         Debug.Assert(0 < index && index < value.Length);
         return value.Split(index);
     }
     
-    protected (T Left, T Middle, T Right) TrisectT(T value, int start, int end)
+    public (T Left, T Middle, T Right) TrisectT(T value, int start, int end)
     {
         var (l, r) = value.Split(start);
         var (middle, right) = r.Split(end - start);
         return (l, middle, right);
     }
 
-    protected (Slice Left, Slice Middle, Slice Right) DivideRange(int start, int length)
+    public (Slice Left, Slice Middle, Slice Right) DivideRange(int start, int length)
     {
-        var leftSplitPoint = Math.Max(start, LeftLength);
-        var rightSplitPoint = Math.Min(start + length, BeforeRightLength);
-        
-        var left = new Slice(start, leftSplitPoint - start);
-        var middle = new Slice(leftSplitPoint, rightSplitPoint - leftSplitPoint);
-        var right = new Slice(rightSplitPoint, start + length - rightSplitPoint);
-        
+        var end = start + length;
+
+        var leftStart = Math.Max(start, 0);
+        var leftEnd = Math.Min(end, LeftLength);
+        var leftLen = Math.Max(0, leftEnd - leftStart);
+        var left = new Slice(leftStart, leftLen);
+
+        var midStart = Math.Max(start, LeftLength);
+        var midEnd = Math.Min(end, BeforeRightLength);
+        var midLen = Math.Max(0, midEnd - midStart);
+        var middle = new Slice(midStart, midLen);
+
+        var rightStart = Math.Max(start, BeforeRightLength);
+        var rightEnd = Math.Min(end, SubTreeLength);
+        var rightLen = Math.Max(0, rightEnd - rightStart);
+        var right = new Slice(rightStart, rightLen);
+
         return (left, middle, right);
     }
 
-    protected static Node<T> BuildChildNode(T value, Node<T>? leftSubNode = null, Node<T>? rightSubNode = null)
+    public static Node<T> BuildChildNode(T value, Node<T>? leftSubNode = null, Node<T>? rightSubNode = null)
     {
         return new Node<T>(value, leftSubNode, rightSubNode);
     }

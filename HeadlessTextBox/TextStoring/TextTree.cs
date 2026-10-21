@@ -3,103 +3,67 @@ using JetBrains.Annotations;
 
 namespace HeadlessTextBox.TextStoring;
 
-public class TextTree: Node<TextPiece>
+public class TextTree
 {
-    public int Length => SubTreeLength;
-    
+    private Node<TextPiece>? _root;
+
+    public int Length => _root?.SubTreeLength ?? 0;
+
+    public TextTree(Node<TextPiece>? root = null)
+    {
+        _root = root;
+    }
+
     public TextTree(
         TextPiece value, 
-        TextTree? leftSubNode, 
-        TextTree? rightSubNode
-    ) : base(value, leftSubNode, rightSubNode)
-    { }
+        Node<TextPiece>? leftSubNode = null, 
+        Node<TextPiece>? rightSubNode = null)
+    {
+        _root = new Node<TextPiece>(value, leftSubNode, rightSubNode);
+    }
     
     public static TextTree Empty => new(new TextPiece(0, 0, TextPiece.SourceType.Original), null, null);
     
-    
     [MustDisposeResource]
-    public NodeEnumerator GetEnumerator() => base.GetEnumerator();
+    public NodeEnumerator GetEnumerator() => new(_root is null ? default : _root.GetEnumerator());
 
     [MustDisposeResource]
-    public NodeEnumerator SlicedEnumerate(int start, int length) => new(this, start, length);
+    public NodeEnumerator SlicedEnumerate(int start, int length) => new(_root is null ? default : _root.GetEnumerator(start, length));
 
-
-    public (TextPiece Value, int RelativeIndex) Locate(Index position) => base.Find(position);
-
+    public (TextPiece Value, int RelativeIndex) Locate(Index position) => _root!.Find(position);
 
     public TextTree Insert(int position, TextPiece value)
     {
-        return this.InsertAndBalance(position, value);
+        _root = _root is null 
+            ? new Node<TextPiece>(value, null, null) 
+            : _root.InsertAndBalance(position, value);
+        return this;
     }
-
 
     public TextTree Remove(int start, int length)
     {
-        return (TextTree?)base.RemoveAndBalance(start, length) ?? Empty;
+        _root = _root?.RemoveAndBalance(start, length);
+        if (_root is null)
+            _root = new Node<TextPiece>(new TextPiece(0, 0, TextPiece.SourceType.Original), null, null);
+        return this;
     }
 
-
-    protected override TextTree InsertAndBalance(int index, TextPiece value)
+    [MustDisposeResource]
+    public ref struct NodeEnumerator
     {
-        OptimizedInsert(value, index);
-        return (TextTree)Balance();
-    }
-    
-    private void OptimizedInsert(TextPiece value, int insertIndex)
-    {
-        if (value.Length <= 0 
-            || insertIndex <= LeftLength 
-            || insertIndex >= BeforeRightLength)
+        private Node<TextPiece>.NodeEnumerator _inner;
+
+        public TextPiece Current => _inner.Current;
+
+        public NodeEnumerator(Node<TextPiece>.NodeEnumerator inner)
         {
-            base.Insert(value, insertIndex);
-            return;
+            _inner = inner;
         }
 
-        MergeInsert(value, insertIndex);
-        Recalculate();
-    }
+        public bool MoveNext() => _inner.MoveNext();
 
-    private void MergeInsert(TextPiece piece, int absoluteIndex)
-    {
-        if (!TryMergePieces(Value, piece, out var merged))
-        {
-            base.InsertToCurrentT(piece, absoluteIndex - LeftLength);
-            return;
-        }
-        
-        base.ReplaceAndBalance(merged, absoluteIndex);
-    }
-    
-    private static bool TryMergePieces(TextPiece a, TextPiece b, out TextPiece merged)
-    {
-        if (a.Source != b.Source)
-        {
-            merged = default;
-            return false;
-        }
+        public NodeEnumerator GetEnumerator() => this;
 
-        TextPiece left, right;
-        if (a.Start <= b.Start)
-        {
-            left = a; 
-            right = b;
-        }
-        else
-        {
-            left = b; 
-            right = a;
-        }
-
-        if (left.Start + left.Length < right.Start)
-        {
-            merged = default;
-            return false;
-        }
-        
-        var start = left.Start;
-        var end = Math.Max(left.Start + left.Length, right.Start + right.Length);
-        var length = end - start;
-        merged = new TextPiece(start, length, left.Source);
-        return true;
+        public void Dispose() => _inner.Dispose();
     }
 }

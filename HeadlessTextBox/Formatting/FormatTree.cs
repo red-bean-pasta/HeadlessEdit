@@ -4,109 +4,117 @@ using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Formatting;
 
-public class FormatTree: Node<FormatPiece>
+public class FormatTree
 {
-    public int Length => SubTreeLength;
-    
-    
-    public FormatTree(): this(default, null, null)
-    { }
-    
+    private Node<FormatPiece>? _root;
+
+    public int Length => _root?.SubTreeLength ?? 0;
+
+    public FormatTree() : this(null) { }
+
+    public FormatTree(Node<FormatPiece>? root)
+    {
+        _root = root;
+    }
+
     public FormatTree(
         FormatPiece value, 
-        FormatTree? leftSubNode, 
-        FormatTree? rightSubNode) 
-        : base(value, leftSubNode, rightSubNode)
-    { }
+        Node<FormatPiece>? leftSubNode = null, 
+        Node<FormatPiece>? rightSubNode = null)
+    {
+        _root = new Node<FormatPiece>(value, leftSubNode, rightSubNode);
+    }
     
     public static FormatTree Empty => new(default, null, null);
 
+    [MustDisposeResource]
+    public NodeEnumerator GetEnumerator() => new(_root is null ? default : _root.GetEnumerator());
     
     [MustDisposeResource]
-    public NodeEnumerator GetEnumerator() => base.GetEnumerator();
-    
-    [MustDisposeResource]
-    public NodeEnumerator SliceEnumerate(int start, int length) => base.GetEnumerator(start, length);
-    
+    public NodeEnumerator SliceEnumerate(int start, int length) => new(_root is null ? default : _root.GetEnumerator(start, length));
 
-    
-    public (FormatPiece Value, int RelativeIndex) Locate(Index position) => base.Find(position);
-    
+    public (FormatPiece Value, int RelativeIndex) Locate(Index position) => _root!.Find(position);
 
     public FormatTree Append(FormatPiece value)
     {
-        return (FormatTree)base.AppendAndBalance(value);
+        _root = _root is null ? new Node<FormatPiece>(value, null, null) : _root.AppendAndBalance(value);
+        return this;
     }
-
-
-    public (FormatTree Tree, IFormat Format) Extend(int index, int length)
-    {
-        IFormat format;
-        
-        if (index <= LeftLength)
-        {
-            Debug.Assert(LeftSubNode is not null);
-            (LeftSubNode, format) = ((FormatTree)LeftSubNode).Extend(index, length);
-        }
-        else if (index > BeforeRightLength)
-        {
-            Debug.Assert(RightSubNode is not null);
-            (RightSubNode, format) = ((FormatTree)RightSubNode).Extend(index, length);
-        }
-        else
-        {
-            format = Value.Format;
-            Value = Value with { Length = Value.Length + length };
-        }
-        
-        Recalculate();
-        return (this, format);
-    }
-
 
     public FormatTree Insert(int index, FormatPiece value)
     {
-        return InsertAndBalance(index, value);
+        _root = _root is null ? new Node<FormatPiece>(value, null, null) : _root.InsertAndBalance(index, value);
+        return this;
     }
 
-    protected override FormatTree InsertAndBalance(
-        int index, 
-        FormatPiece value)
-    {
-        OptimizedInsert(index, value);
-        return (FormatTree)Balance();
-    }
-
-    private void OptimizedInsert(int index, FormatPiece value)
-    {
-        if (value.Length <= 0
-            || index < LeftLength
-            || index > BeforeRightLength)
-        {
-            base.Insert(value, index);
-            return;
-        }
-        
-        if (!Value.Format.Equals(value.Format))
-        {
-            base.Insert(value, index);
-            return;
-        }
-        
-        Value = Value with { Length = Value.Length + value.Length };
-        Recalculate();
-    }
-    
-    
     public FormatTree Remove(int start, int length)
     {
-        return (FormatTree?)base.RemoveAndBalance(start, length) ?? Empty;
+        _root = _root?.RemoveAndBalance(start, length);
+        if (_root is null)
+            _root = new Node<FormatPiece>(default, null, null);
+        return this;
     }
-
 
     public FormatTree Change(int start, int length, IFormat format)
     {
         var piece = new FormatPiece(format, length);
-        return (FormatTree)ChangeAndBalance(piece, start, length);
+        _root = _root?.ChangeAndBalance(piece, start, length);
+        return this;
+    }
+
+    public (FormatTree Tree, IFormat Format) Extend(int index, int length)
+    {
+        if (_root is null)
+            throw new InvalidOperationException("Cannot extend empty FormatTree");
+
+        var (newRoot, format) = ExtendNode(_root, index, length);
+        _root = newRoot;
+        return (this, format);
+    }
+
+    private static (Node<FormatPiece> Node, IFormat Format) ExtendNode(Node<FormatPiece> node, int index, int length)
+    {
+        IFormat format;
+        if (index <= node.LeftLength)
+        {
+            Debug.Assert(node.LeftSubNode is not null);
+            var (newLeft, f) = ExtendNode(node.LeftSubNode, index, length);
+            node.LeftSubNode = newLeft;
+            format = f;
+        }
+        else if (index > node.BeforeRightLength)
+        {
+            Debug.Assert(node.RightSubNode is not null);
+            var (newRight, f) = ExtendNode(node.RightSubNode, index - node.BeforeRightLength, length);
+            node.RightSubNode = newRight;
+            format = f;
+        }
+        else
+        {
+            format = node.Value.Format;
+            node.Value = node.Value with { Length = node.Value.Length + length };
+        }
+
+        node.Recalculate();
+        return (node, format);
+    }
+
+    [MustDisposeResource]
+    public ref struct NodeEnumerator
+    {
+        private Node<FormatPiece>.NodeEnumerator _inner;
+
+        public FormatPiece Current => _inner.Current;
+
+        public NodeEnumerator(Node<FormatPiece>.NodeEnumerator inner)
+        {
+            _inner = inner;
+        }
+
+        public bool MoveNext() => _inner.MoveNext();
+
+        public NodeEnumerator GetEnumerator() => this;
+
+        public void Dispose() => _inner.Dispose();
     }
 }

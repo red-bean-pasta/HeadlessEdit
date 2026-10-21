@@ -40,7 +40,7 @@ public class CeiledStack<T>
     {
         if (Count <= 0)
         {
-            value = default;
+            value = default!;
             return false;
         }
 
@@ -52,7 +52,7 @@ public class CeiledStack<T>
     {
         if (Count <= 0)
         {
-            value = default;
+            value = default!;
             return false;
         }
 
