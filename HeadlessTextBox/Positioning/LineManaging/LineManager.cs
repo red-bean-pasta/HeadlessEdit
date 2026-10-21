@@ -160,13 +160,17 @@ public struct Line
             BelowBaseline = below;
         
         Width += xOffset;
+        var baseCluster = extent.GlyphLength > 0 ? (int)extent.GlyphInfos[0].Cluster : 0;
         for (var i = 0; i < extent.GlyphLength; i++)
         {
             var info = extent.GlyphInfos[i];
             var position = extent.GlyphPositions[i];
+            var nextCluster = i + 1 < extent.GlyphLength
+                ? (int)extent.GlyphInfos[i + 1].Cluster
+                : baseCluster + extent.CharLength;
             var glyph = new LineGlyph(
                 info.Codepoint,
-                info.Cluster,
+                nextCluster - (int)info.Cluster,
                 Width,
                 position.XOffset,
                 position.YOffset

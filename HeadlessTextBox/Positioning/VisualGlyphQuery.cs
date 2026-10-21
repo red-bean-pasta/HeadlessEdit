@@ -9,21 +9,27 @@ public static class VisualGlyphQuery
             return lineStart;
 
         var currentIndex = lineStart;
+        var clusterStartX = enumerator.Current.X;
         var prevGlyph = enumerator.Current;
 
         while (enumerator.MoveNext())
         {
             var nextGlyph = enumerator.Current;
-            var midX = (prevGlyph.X + nextGlyph.X) * 0.5f;
-            if (x <= midX)
-                return currentIndex;
+            if (prevGlyph.CharCount > 0)
+            {
+                if (TryMatchInCluster(x, clusterStartX, nextGlyph.X, prevGlyph.CharCount, currentIndex, out var matched))
+                    return matched;
 
-            currentIndex++;
+                currentIndex += prevGlyph.CharCount;
+                clusterStartX = nextGlyph.X;
+            }
             prevGlyph = nextGlyph;
         }
 
-        var lastMidX = (prevGlyph.X + enumerator.CurrentLineWidth) * 0.5f;
-        return x <= lastMidX ? currentIndex : currentIndex + 1;
+        if (prevGlyph.CharCount > 0 && TryMatchInCluster(x, clusterStartX, enumerator.CurrentLineWidth, prevGlyph.CharCount, currentIndex, out var lastMatched))
+            return lastMatched;
+
+        return currentIndex + prevGlyph.CharCount;
     }
 
     public static TextRect GetCharRect(Document document, int charIndex)
@@ -32,21 +38,72 @@ public static class VisualGlyphQuery
         var inLineIndex = charIndex - lineStart;
         var lineHeight = enumerator.CurrentLineHeight;
 
-        var i = 0;
-        while (enumerator.MoveNext())
+        if (!enumerator.MoveNext())
         {
-            var glyph = enumerator.Current;
-            if (i == inLineIndex)
-            {
-                var nextX = enumerator.MoveNext() ? enumerator.Current.X : enumerator.CurrentLineWidth;
-                return new TextRect(glyph.X, topY, nextX - glyph.X, lineHeight);
-            }
-            i++;
+            if (inLineIndex == 0)
+                return new TextRect(0f, topY, 0f, lineHeight);
+            throw new ArgumentOutOfRangeException(nameof(charIndex));
         }
 
-        if (i == inLineIndex)
+        var currentIndex = 0;
+        var clusterStartX = enumerator.Current.X;
+        var prevGlyph = enumerator.Current;
+
+        while (enumerator.MoveNext())
+        {
+            var nextGlyph = enumerator.Current;
+            if (prevGlyph.CharCount > 0)
+            {
+                if (inLineIndex < currentIndex + prevGlyph.CharCount)
+                    return SliceClusterRect(clusterStartX, nextGlyph.X, topY, lineHeight, prevGlyph.CharCount, inLineIndex - currentIndex);
+
+                currentIndex += prevGlyph.CharCount;
+                clusterStartX = nextGlyph.X;
+            }
+            prevGlyph = nextGlyph;
+        }
+
+        if (prevGlyph.CharCount > 0 && inLineIndex < currentIndex + prevGlyph.CharCount)
+            return SliceClusterRect(clusterStartX, enumerator.CurrentLineWidth, topY, lineHeight, prevGlyph.CharCount, inLineIndex - currentIndex);
+
+        if (inLineIndex == currentIndex + prevGlyph.CharCount)
             return new TextRect(enumerator.CurrentLineWidth, topY, 0f, lineHeight);
 
         throw new ArgumentOutOfRangeException(nameof(charIndex));
+    }
+
+    private static bool TryMatchInCluster(
+        float x,
+        float startX,
+        float endX,
+        int charCount,
+        int baseCharIndex,
+        out int matchedIndex)
+    {
+        var subWidth = (endX - startX) / charCount;
+        for (var k = 0; k < charCount; k++)
+        {
+            var midX = startX + (k + 0.5f) * subWidth;
+            if (x <= midX)
+            {
+                matchedIndex = baseCharIndex + k;
+                return true;
+            }
+        }
+
+        matchedIndex = default;
+        return false;
+    }
+
+    private static TextRect SliceClusterRect(
+        float startX,
+        float endX,
+        float topY,
+        float height,
+        int charCount,
+        int offsetInCluster)
+    {
+        var subWidth = (endX - startX) / charCount;
+        return new TextRect(startX + offsetInCluster * subWidth, topY, subWidth, height);
     }
 }

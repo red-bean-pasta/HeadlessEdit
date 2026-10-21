@@ -90,7 +90,7 @@ public ref struct FormatPieceExtent
         var charStart = (int)GlyphInfos[start].Cluster;
         var charLength = start + length >= GlyphInfos.Length
             ? CharLength - charStart
-            : (int)GlyphInfos[start + length].Cluster;
+            : (int)GlyphInfos[start + length].Cluster - charStart;
         
         return new FormatPieceExtent(FontExtents,
             GlyphInfos.Slice(start, length), _glyphPositions.Slice(start, length), new Headings(Metadata.SourceChars.Slice(charStart, charLength), Metadata.Format, Metadata.Scale));
