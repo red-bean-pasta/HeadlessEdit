@@ -136,6 +136,12 @@ public class TextBox
             Y = rect.Y + Y + Scrolled
         };
     }
+
+    public TextBoxSelectionRectEnumerator GetSelectionRects()
+        => new(X, Y, Scrolled, Buffer.GetSelectionRects());
+
+    public TextBoxSelectionRectEnumerator GetSelectionRects(int start, int length)
+        => new(X, Y, Scrolled, Buffer.GetSelectionRects(start, length));
 }
 
 
@@ -178,4 +184,42 @@ public ref struct TextBoxGlyphEnumerator
     }
     
     public void Dispose() => _glyphEnumerator.Dispose();
+}
+
+
+public ref struct TextBoxSelectionRectEnumerator
+{
+    private readonly float _boxX;
+    private readonly float _boxY;
+    private readonly float _scrolledY;
+
+    private VisualGlyphQuery.SelectionRectEnumerator _rectEnumerator;
+
+    public TextRect Current => GetCurrentValue();
+
+    public TextBoxSelectionRectEnumerator(
+        float boxX,
+        float boxY,
+        float scrolledY,
+        VisualGlyphQuery.SelectionRectEnumerator rectEnumerator)
+    {
+        _boxX = boxX;
+        _boxY = boxY;
+        _scrolledY = scrolledY;
+        _rectEnumerator = rectEnumerator;
+    }
+
+    public TextBoxSelectionRectEnumerator GetEnumerator() => this;
+
+    public bool MoveNext() => _rectEnumerator.MoveNext();
+
+    private TextRect GetCurrentValue()
+    {
+        var raw = _rectEnumerator.Current;
+        return raw with
+        {
+            X = raw.X + _boxX,
+            Y = raw.Y + _boxY + _scrolledY
+        };
+    }
 }

@@ -90,6 +90,12 @@ public class TextManager
 
     public TextRect GetCharRect(int charIndex) => VisualGlyphQuery.GetCharRect(_document, charIndex);
 
+    public VisualGlyphQuery.SelectionRectEnumerator GetSelectionRects()
+        => VisualGlyphQuery.GetSelectionRects(_document, _caret.Left, _caret.Length);
+
+    public VisualGlyphQuery.SelectionRectEnumerator GetSelectionRects(int start, int length)
+        => VisualGlyphQuery.GetSelectionRects(_document, start, length);
+
     public void UpdateCaret(float x, float y)
     {
         var index = GetIndexAt(x, y);

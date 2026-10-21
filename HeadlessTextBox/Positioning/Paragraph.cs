@@ -104,6 +104,7 @@ public class Paragraph: IBranch<Paragraph>
         private Line CurrentLine => _lines[_lineIndex];
         private LineGlyph CurrentGlyph => CurrentLine.Glyphs[_glyphIndex];
         
+        public int CurrentLineCharLength => CurrentLine.CharLength;
         public float CurrentLineWidth => (float)CurrentLine.Width / OptimizeScale;
         public float CurrentLineHeight => (float)CurrentLine.Height / OptimizeScale;
         public VisualGlyph Current => GetCurrentValue();
