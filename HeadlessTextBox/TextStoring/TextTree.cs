@@ -36,8 +36,79 @@ public class TextTree
     {
         _root = _root is null 
             ? new Node<TextPiece>(value, null, null) 
-            : _root.InsertAndBalance(position, value);
+            : OptimizedInsertAndBalance(_root, position, value);
         return this;
+    }
+
+    private static Node<TextPiece> OptimizedInsertAndBalance(Node<TextPiece> node, int index, TextPiece value)
+    {
+        if (value.Length <= 0)
+        {
+            node.Insert(value, index);
+            return node.Balance();
+        }
+
+        if (index <= node.LeftLength)
+        {
+            node.LeftSubNode = node.LeftSubNode is null
+                ? new Node<TextPiece>(value, null, null)
+                : OptimizedInsertAndBalance(node.LeftSubNode, index, value);
+            node.Recalculate();
+            return node.Balance();
+        }
+
+        if (index >= node.BeforeRightLength)
+        {
+            node.RightSubNode = node.RightSubNode is null
+                ? new Node<TextPiece>(value, null, null)
+                : OptimizedInsertAndBalance(node.RightSubNode, index - node.BeforeRightLength, value);
+            node.Recalculate();
+            return node.Balance();
+        }
+
+        if (!TryMergePieces(node.Value, value, out var merged))
+        {
+            node.InsertToCurrentT(value, index - node.LeftLength);
+            node.Recalculate();
+            return node.Balance();
+        }
+
+        node.Value = merged;
+        node.Recalculate();
+        return node.Balance();
+    }
+
+    public static bool TryMergePieces(TextPiece a, TextPiece b, out TextPiece merged)
+    {
+        if (a.Source != b.Source)
+        {
+            merged = default;
+            return false;
+        }
+
+        TextPiece left, right;
+        if (a.Start <= b.Start)
+        {
+            left = a; 
+            right = b;
+        }
+        else
+        {
+            left = b; 
+            right = a;
+        }
+
+        if (left.Start + left.Length < right.Start)
+        {
+            merged = default;
+            return false;
+        }
+        
+        var start = left.Start;
+        var end = Math.Max(left.Start + left.Length, right.Start + right.Length);
+        var length = end - start;
+        merged = new TextPiece(start, length, left.Source);
+        return true;
     }
 
     public TextTree Remove(int start, int length)

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.SpanEnumerating;
-using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Utils;
 using Icu;
 using JetBrains.Annotations;

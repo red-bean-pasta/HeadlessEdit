@@ -10,7 +10,7 @@ public class LineManager
     
     private readonly List<Line> _lines = new(16);
 
-    private Line LastLine => _lines[^1];
+    private ref Line LastLine => ref CollectionsMarshal.AsSpan(_lines)[^1];
     public int LastLineWidth => _lines.Count == 0 ? 0 : LastLine.Width;
     public int TotalHeight => CalculateHeight();
     public IReadOnlyList<Line> Lines => _lines;
@@ -31,12 +31,13 @@ public class LineManager
             AddNewLine();
 
         var xOffset = 0;
-        if (LastLine.IsEmpty)
+        ref var lastLine = ref LastLine;
+        if (lastLine.IsEmpty)
         {
             var leftBearing = GetFirstCharLeftBearing(extent);
             if (leftBearing < 0) xOffset = -leftBearing;
         }
-        LastLine.Append(extent, xOffset);
+        lastLine.Append(extent, xOffset);
 
         Height = CalculateHeight();
     }
@@ -127,7 +128,7 @@ public class LineManager
 }
 
 
-public class Line
+public struct Line
 {
     public int Width { get; private set; } = 0;
     

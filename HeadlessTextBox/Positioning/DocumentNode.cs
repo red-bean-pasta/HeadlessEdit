@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using JetBrains.Annotations;
 
@@ -267,9 +268,10 @@ public class DocumentNode
     [MustDisposeResource]
     public DocumentNodeEnumerator GetEnumerator() => new(this);
 
+    [MustDisposeResource]
     public ref struct DocumentNodeEnumerator
     {
-        private readonly DocumentNode[] _paths;
+        private readonly DocumentNode[]? _paths;
         private int _depth;
         private DocumentNode? _current;
 
@@ -279,7 +281,15 @@ public class DocumentNode
 
         public DocumentNodeEnumerator(DocumentNode? root)
         {
-            _paths = new DocumentNode[64];
+            if (root is null)
+            {
+                _paths = null;
+                _depth = 0;
+                _current = null;
+                return;
+            }
+
+            _paths = ArrayPool<DocumentNode>.Shared.Rent(root.Depth + 2);
             _depth = 0;
             _current = null;
             PushLeft(root);
@@ -287,6 +297,7 @@ public class DocumentNode
 
         private void PushLeft(DocumentNode? node)
         {
+            if (_paths is null) return;
             while (node is not null)
             {
                 _paths[_depth++] = node;
@@ -296,7 +307,7 @@ public class DocumentNode
 
         public bool MoveNext()
         {
-            if (_depth == 0)
+            if (_depth == 0 || _paths is null)
             {
                 _current = null;
                 return false;
@@ -308,6 +319,10 @@ public class DocumentNode
             return true;
         }
 
-        public void Dispose() { }
+        public void Dispose()
+        {
+            if (_paths != null)
+                ArrayPool<DocumentNode>.Shared.Return(_paths, clearArray: true);
+        }
     }
 }

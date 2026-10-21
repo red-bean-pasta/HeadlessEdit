@@ -43,8 +43,46 @@ public class FormatTree
 
     public FormatTree Insert(int index, FormatPiece value)
     {
-        _root = _root is null ? new Node<FormatPiece>(value, null, null) : _root.InsertAndBalance(index, value);
+        _root = _root is null ? new Node<FormatPiece>(value, null, null) : OptimizedInsertAndBalance(_root, index, value);
         return this;
+    }
+
+    private static Node<FormatPiece> OptimizedInsertAndBalance(Node<FormatPiece> node, int index, FormatPiece value)
+    {
+        if (value.Length <= 0)
+        {
+            node.Insert(value, index);
+            return node.Balance();
+        }
+
+        if (index <= node.LeftLength)
+        {
+            node.LeftSubNode = node.LeftSubNode is null
+                ? new Node<FormatPiece>(value, null, null)
+                : OptimizedInsertAndBalance(node.LeftSubNode, index, value);
+            node.Recalculate();
+            return node.Balance();
+        }
+
+        if (index >= node.BeforeRightLength)
+        {
+            node.RightSubNode = node.RightSubNode is null
+                ? new Node<FormatPiece>(value, null, null)
+                : OptimizedInsertAndBalance(node.RightSubNode, index - node.BeforeRightLength, value);
+            node.Recalculate();
+            return node.Balance();
+        }
+
+        if (!node.Value.Format.Equals(value.Format))
+        {
+            node.InsertToCurrentT(value, index - node.LeftLength);
+            node.Recalculate();
+            return node.Balance();
+        }
+
+        node.Value = node.Value with { Length = node.Value.Length + value.Length };
+        node.Recalculate();
+        return node.Balance();
     }
 
     public FormatTree Remove(int start, int length)
