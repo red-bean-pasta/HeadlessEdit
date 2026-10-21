@@ -11,7 +11,7 @@ public class LineManager
     private readonly List<Line> _lines = new(16);
 
     private ref Line LastLine => ref CollectionsMarshal.AsSpan(_lines)[^1];
-    public int LastLineWidth => _lines.Count == 0 ? 0 : LastLine.Width;
+    public int LastLineWidth => LastLine.Width;
     public int TotalHeight => CalculateHeight();
     public IReadOnlyList<Line> Lines => _lines;
     public ReadOnlySpan<Line> LinesAsSpan => CollectionsMarshal.AsSpan(_lines);
@@ -26,9 +26,6 @@ public class LineManager
     {
         if (extent.GlyphLength <= 0)
             return;
-
-        if (_lines.Count == 0)
-            AddNewLine();
 
         var xOffset = 0;
         ref var lastLine = ref LastLine;
@@ -48,7 +45,7 @@ public class LineManager
     public (int LineIndex, int InLineIndex) FindIndex(int charIndex, out int topY)
     {
         if (charIndex < 0)
-            throw new ArgumentOutOfRangeException(nameof(charIndex));
+            throw new IndexOutOfRangeException();
 
         var sum = 0;
         topY = 0;
@@ -164,7 +161,7 @@ public struct Line
             BelowBaseline = below;
         
         Width += xOffset;
-        var baseCluster = extent.GlyphLength > 0 ? (int)extent.GlyphInfos[0].Cluster : 0;
+        var baseCluster = (int)extent.GlyphInfos[0].Cluster;
         for (var i = 0; i < extent.GlyphLength; i++)
         {
             var info = extent.GlyphInfos[i];

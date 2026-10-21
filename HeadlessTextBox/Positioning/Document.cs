@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.SpanEnumerating;
+using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Utils;
 using Icu;
 using JetBrains.Annotations;
@@ -9,28 +10,33 @@ namespace HeadlessTextBox.Positioning;
 
 // Changing locale and width is effectively the same as calculating a new Document,
 // therefore not implemented
-public class Document
+public class Document : Node<Paragraph>
 {
-    private DocumentNode? _root;
     private readonly float _width;
+
     private readonly Locale? _locale;
 
+    
     /// <summary>
-    /// Positional height in Y (pixels) across all paragraphs in the document
+    /// To distinguish with <see cref="Node{T}.SubTreeHeight"/>: <br/>
+    /// <see cref="SubTreeHeightY"/>: positional height in Y <br/>
+    /// <see cref="Node{T}.SubTreeHeight"/>: node tree "depth"
     /// </summary>
-    public float SubTreeHeightY => _root?.SubTreeHeightY ?? 0f;
+    public float SubTreeHeightY { get; private set; }
+    
 
-    public int SubTreeLength => _root?.SubTreeLength ?? 0;
-    public int Length => SubTreeLength;
-
-    public Document(
-        DocumentNode? root,
+    private Document(
+        Paragraph branch,
         float width,
-        Locale? locale)
+        Locale? locale,
+        Document? leftSubNode = null,
+        Document? rightSubNode = null)
+        : base(branch, leftSubNode, rightSubNode)
     {
-        _root = root;
         _width = width;
         _locale = locale;
+        
+        CalculateHeight();
     }
 
     public static Document Build(
@@ -38,36 +44,26 @@ public class Document
         SourceBuffer doc,
         Locale? locale = null)
     {
-        DocumentNode? root = null;
+        Document? result = null;
 
         foreach (var slice in doc[..].GetTextSpan().EnumerateNewLines())
         {
             var paragraph = Paragraph.Build(width, doc.Slice(slice), locale);
 
-            if (root is null)
-                root = new DocumentNode(paragraph);
+            if (result is null)
+                result = new Document(paragraph, width, locale);
             else
-                root = root.AppendAndBalance(paragraph);
+                result = (Document)result.AppendAndBalance(paragraph);
         }
 
-        Debug.Assert(root is not null);
-        return new Document(root, width, locale);
+        Debug.Assert(result is not null);
+        return result;
     }
+
 
     [MustDisposeResource]
     public DocumentGlyphEnumerator SliceEnumerateVisualGlyphs(float startHeight, float spanHeight) 
         => new(this, startHeight, spanHeight);
-
-    public Paragraph.VisualGlyphEnumerator SliceEnumerateParagraphVisualGlyphs(float y, out int startIndex, out float topY)
-    {
-        if (y < 0 || y > SubTreeHeightY)
-            throw new ArgumentOutOfRangeException(nameof(y));
-
-        var (paraStart, inParaY, paragraph) = FindParagraphWithHeight(y);
-        startIndex = paraStart;
-        topY = y - inParaY;
-        return paragraph.GetEnumerator();
-    }
 
     public Paragraph.VisualGlyphEnumerator SliceEnumerateLineVisualGlyphs(float y, out int startIndex, out float topY)
     {
@@ -79,17 +75,6 @@ public class Document
         startIndex = paraStart + lineStart;
         topY = (y - inParaY) + lineTopY;
         return enumerator;
-    }
-
-    public Paragraph.VisualGlyphEnumerator SliceEnumerateParagraphVisualGlyphs(int charIndex, out int startIndex, out float topY)
-    {
-        if (charIndex < 0 || charIndex > SubTreeLength)
-            throw new ArgumentOutOfRangeException(nameof(charIndex));
-
-        var (paragraph, inParaIndex, paraTopY) = FindParagraphWithIndex(charIndex);
-        startIndex = charIndex - inParaIndex;
-        topY = paraTopY;
-        return paragraph.GetEnumerator();
     }
 
     public Paragraph.VisualGlyphEnumerator SliceEnumerateLineVisualGlyphs(int charIndex, out int startIndex, out float topY)
@@ -104,6 +89,14 @@ public class Document
         return enumerator;
     }
 
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="start"></param>
+    /// <param name="length"></param>
+    /// <param name="doc">Result doc after inserting</param>
+    /// <returns></returns>
     public Document Insert(int start, int length, SourceBuffer doc)
     {
         var inserted = doc.Slice(start, length);
@@ -120,13 +113,14 @@ public class Document
         var updatedParagraph = doc.Slice(paraStart, paraLength);
 
         paragraph.Update(_width, updatedParagraph, index, _locale);
-        _root?.Recalculate();
 
-        return this;
+        return (Document)ReplaceAndBalance(paragraph, paraStart);
     }
 
     private Document InsertMultiLines(int start, int length, SourceBuffer doc)
     {
+        var result = this;
+        
         var (paragraph, inParaIndex) = Find(start);
         var originalLeftLength = inParaIndex - 0;
         var originalRightLength = paragraph.Length - inParaIndex;
@@ -147,6 +141,7 @@ public class Document
                 var leftContent = doc.Slice(leftSlice);
                 var leftParagraph = paragraph; 
                 leftParagraph.Update(_width, leftContent, inParaIndex, _locale);
+                result = (Document)result.ReplaceAndBalance(leftParagraph, leftSlice.Start);
                 isFirst = false;
                 continue;
             }
@@ -154,17 +149,24 @@ public class Document
             var middleSlice = slice.Offset(start);
             var middleContent = doc.Slice(middleSlice);
             var middleParagraph = Paragraph.Build(_width, middleContent, _locale);
-            _root = _root?.InsertAndBalance(middleSlice.Start, middleParagraph);
+            result = (Document)result.InsertAndBalance(middleSlice.Start, middleParagraph);
         }
         var rightSlice = lastSlice.Offset(start).Extend(originalRightLength);
         var rightContent = doc.Slice(rightSlice);
         var rightParagraph = Paragraph.Build(_width, rightContent, _locale);
-        _root = _root?.InsertAndBalance(rightSlice.Start, rightParagraph);
+        result = (Document)result.InsertAndBalance(rightSlice.Start, rightParagraph);
 
-        _root?.Recalculate();
-        return this;
+        return result;
     }
 
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="start"></param>
+    /// <param name="removed"></param>
+    /// <param name="doc">Result doc after removing</param>
+    /// <returns></returns>
     public Document Remove(
         int start,
         ReadOnlySpan<char> removed,
@@ -175,40 +177,58 @@ public class Document
             : RemoveMultiLines(start, removed, doc);
     }
 
+    public Document UpdateFormat(int start, int length, SourceBuffer doc)
+    {
+        var result = this;
+        var remaining = length;
+        var pos = start;
+        while (remaining > 0)
+        {
+            var (paragraph, inParaIndex) = result.Find(pos);
+            var paraStart = pos - inParaIndex;
+            paragraph.Update(_width, doc.Slice(paraStart, paragraph.Length), inParaIndex, _locale);
+            result = (Document)result.ReplaceAndBalance(paragraph, paraStart);
+            var consumed = paragraph.Length - inParaIndex;
+            pos += consumed;
+            remaining -= consumed;
+        }
+        return result;
+    }
+
     private Document RemoveInLine(int start, ReadOnlySpan<char> removed, SourceBuffer doc)
     {
         var absoluteIndex = start;
         var (paragraph, relativeIndex) = Find(absoluteIndex);
         RemoveParagraphLine(doc, absoluteIndex, paragraph, relativeIndex, removed.Length);
-        _root?.Recalculate();
-        return this;
+        return (Document)ReplaceAndBalance(paragraph, absoluteIndex - relativeIndex);
     }
 
     private Document RemoveMultiLines(int start, ReadOnlySpan<char> removed, SourceBuffer doc)
     {
-        var (first, last) = RemoveLinesAndPop(start, removed, doc);
+        var (document, first, last) = RemoveLinesAndPop(start, removed, doc);
 
         var firstStart = start - first.Length;
         var merged = MergeParagraph(doc, firstStart, first, last);
-        _root = _root?.InsertAndBalance(firstStart, merged);
-        _root?.Recalculate();
-        
-        return this;
+        return document is null
+            ? new Document(merged, _width, _locale)
+            : (Document)document.InsertAndBalance(firstStart, merged);
     }
 
-    private (Paragraph First, Paragraph Last) RemoveLinesAndPop(
+    private (Document? Doc, Paragraph First, Paragraph Last) RemoveLinesAndPop(
         int start,
         ReadOnlySpan<char> removed,
         SourceBuffer doc)
     {
+        Document? document = this;
         Paragraph? first = null;
         Paragraph? last = null;
         foreach (var slice in removed.EnumerateNewLines())
         {
+            Debug.Assert(document is not null);
             var absoluteStart = start;
             var length = slice.Length;
 
-            var (paragraph, relativeStart) = Find(absoluteStart);
+            var (paragraph, relativeStart) = document.Find(absoluteStart);
 
             if (length > 0)
                 RemoveParagraphLine(doc, absoluteStart, paragraph, relativeStart, length);
@@ -216,11 +236,11 @@ public class Document
                 first = paragraph;
             else
                 last = paragraph;
-            _root = _root?.PopAndBalance(absoluteStart);
+            document = (Document?)document.PopAndBalance(absoluteStart);
         }
 
-        Debug.Assert(first is not null && last is not null && _root is not null);
-        return (first, last);
+        Debug.Assert(first is not null && last is not null);
+        return (document, first, last);
     }
 
     private void RemoveParagraphLine(
@@ -238,6 +258,35 @@ public class Document
         paragraph.Update(_width, updated, relativeIndex, _locale);
     }
 
+
+    protected override Node<Paragraph> BuildChildNode(
+        Paragraph value,
+        Node<Paragraph>? leftSubNode = null,
+        Node<Paragraph>? rightSubNode = null)
+    {
+        return new Document(value, _width, _locale, (Document?)leftSubNode, (Document?)rightSubNode);
+    }
+
+    protected override void InsertToCurrentT(Paragraph value, int splitIndex)
+    {
+        RightSubNode = InsertToSubNode(RightSubNode, value, 0);
+    }
+
+    protected override void Recalculate()
+    {
+        base.Recalculate();
+        CalculateHeight();
+    }
+
+    private void CalculateHeight()
+    {
+        SubTreeHeightY = 
+            Value.Height
+            + (((Document?)LeftSubNode)?.SubTreeHeightY ?? 0)
+            + (((Document?)RightSubNode)?.SubTreeHeightY ?? 0);
+    }
+    
+
     private Paragraph MergeParagraph(
         SourceBuffer doc,
         int start,
@@ -249,48 +298,69 @@ public class Document
         return Paragraph.Build(_width, content, _locale);
     }
 
+
     private static bool HasNewLine(ReadOnlySpan<char> text) => text.IndexNewLine() >= 0;
 
-    public (int Start, float InParagraphHeight, Paragraph Paragraph) FindParagraphWithHeight(float startY)
+
+    private (int Start, float InParagraphHeight, Paragraph Paragraph) FindParagraphWithHeight(float startY)
     {
-        Debug.Assert(_root is not null);
-        return _root.FindParagraphWithHeight(startY);
+        Debug.Assert(startY >= 0);
+        
+        var left = (Document?)LeftSubNode;
+        var leftHeight = left?.SubTreeHeightY ?? 0;
+        if (startY < leftHeight)
+        {
+            Debug.Assert(left is not null);
+            return left.FindParagraphWithHeight(startY);
+        }
+
+        var right = (Document?)RightSubNode;
+        var beforeRightHeight = Value.Height + leftHeight;
+        if (right is not null && startY >= beforeRightHeight)
+        {
+            var (rightStart, inParaHeight, para) = right.FindParagraphWithHeight(startY - beforeRightHeight);
+            return (BeforeRightLength + rightStart, inParaHeight, para);
+        }
+
+        return (LeftLength, startY - leftHeight, Value);
     }
 
-    public (Paragraph Paragraph, int RelativeIndex, float TopY) FindParagraphWithIndex(int absoluteIndex)
+    private (Paragraph Paragraph, int RelativeIndex, float TopY) FindParagraphWithIndex(int absoluteIndex)
     {
-        Debug.Assert(_root is not null);
-        return _root.FindParagraphWithIndex(absoluteIndex);
+        var leftHeight = ((Document?)LeftSubNode)?.SubTreeHeightY ?? 0;
+        switch (CheckLeftRight(absoluteIndex))
+        {
+            case < 0:
+                Debug.Assert(LeftSubNode is not null);
+                return ((Document)LeftSubNode).FindParagraphWithIndex(absoluteIndex);
+            case 0:
+                return (Value, absoluteIndex - LeftLength, leftHeight);
+            case > 0:
+                Debug.Assert(RightSubNode is not null);
+                var (para, relIndex, rightTopY) = ((Document)RightSubNode).FindParagraphWithIndex(absoluteIndex - BeforeRightLength);
+                return (para, relIndex, leftHeight + Value.Height + rightTopY);
+        }
     }
 
-    public (Paragraph Paragraph, int RelativeIndex) Find(int absoluteIndex)
-    {
-        Debug.Assert(_root is not null);
-        return _root.Find(absoluteIndex);
-    }
-
-    [MustDisposeResource]
-    public DocumentNode.DocumentNodeEnumerator GetEnumerator() => _root is null ? default : _root.GetEnumerator();
 
     [MustDisposeResource]
     public ref struct DocumentGlyphEnumerator
     {
-        private DocumentNode.DocumentNodeEnumerator _paragraphEnumerator;
+        private NodeEnumerator _paragraphEnumerator;
         private Paragraph.VisualGlyphEnumerator _paraGlyphEnumerator;
         
         public VisualGlyph Current => _paraGlyphEnumerator.Current;
         
         public DocumentGlyphEnumerator(Document document, float startHeight, float spanHeight)
         {
-            _paragraphEnumerator = document.GetEnumerator();
-            if (_paragraphEnumerator.MoveNext())
-            {
-                _paraGlyphEnumerator = _paragraphEnumerator.Current.GetEnumerator();
-            }
-            else
-            {
-                _paraGlyphEnumerator = default;
-            }
+            var (startIndex, inStartHeight, startParagraph) = document.FindParagraphWithHeight(startHeight);
+            var (endIndex, inEndHeight, endParagraph) = document.FindParagraphWithHeight(startHeight + spanHeight);
+            var start = startIndex;
+            var length = endIndex + endParagraph.Length - start;
+
+            _paragraphEnumerator = document.GetEnumerator(start, length);
+            _paragraphEnumerator.MoveNext();
+            _paraGlyphEnumerator = _paragraphEnumerator.Current.GetEnumerator();
         }
 
         public bool MoveNext()

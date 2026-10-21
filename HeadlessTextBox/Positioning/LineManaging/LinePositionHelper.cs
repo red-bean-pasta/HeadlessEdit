@@ -28,6 +28,7 @@ public static class LinePositionHelper
         Locale? locale,
         int scale)
     {
+        lines.AddNewLine();
         using var breakPoints = GetBreakPoints(locale, source);
         
         var addedCharCount = 0;
@@ -59,51 +60,16 @@ public static class LinePositionHelper
         }
         
         var breakpoint = FindBreakPoint(room, startCharIndex, breakPoints, extent);
-        if (breakpoint == startCharIndex)
-        {
-            if (lines.LastLineWidth > 0)
-            {
-                lines.AddNewLine();
-                ShapeExtentToLine(width, extent, lines, breakPoints, startCharIndex);
-                return;
-            }
-
-            breakpoint = FindOverflowBreakPoint(startCharIndex, breakPoints, extent.CharLength);
-        }
-
-        var glyphBreakPoint = extent.GetGlyphIndex(breakpoint - startCharIndex);
-        SplitExtent(extent, glyphBreakPoint, out var left, out var right);
+        var relativeBreakPoint = breakpoint - startCharIndex;
+        SplitExtent(extent, relativeBreakPoint, out var left, out var right);
         lines.AppendExtent(left);
 
-        AppendTrailingWhitespace(ref right, lines, room);
+        SplitByWhitespace(right, out left, out right);
+        ClampWhitespaceExtent(room, left);
+        lines.AppendExtent(left);
 
         lines.AddNewLine();
-        if (right.CharLength > 0)
-            ShapeExtentToLine(width, right, lines, breakPoints, startCharIndex + extent.CharLength - right.CharLength);
-    }
-
-    private static int FindOverflowBreakPoint(
-        int startCharIndex, 
-        ReadOnlySpan<int> breakPoints, 
-        int extentCharLength)
-    {
-        var nextBpIndex = breakPoints.FindFirstGreater(startCharIndex);
-        return nextBpIndex >= 0 && nextBpIndex < breakPoints.Length
-            ? Math.Min(breakPoints[nextBpIndex], startCharIndex + extentCharLength)
-            : startCharIndex + extentCharLength;
-    }
-
-    private static void AppendTrailingWhitespace(
-        ref FormatPieceExtent extent, 
-        LineManager lines, 
-        int room)
-    {
-        SplitByWhitespace(extent, out var whitespaceExtent, out extent);
-        if (whitespaceExtent.CharLength > 0)
-        {
-            ClampWhitespaceExtent(room, whitespaceExtent);
-            lines.AppendExtent(whitespaceExtent);
-        }
+        ShapeExtentToLine(width, right, lines, breakPoints, startCharIndex + extent.CharLength - right.CharLength);
     }
 
     
@@ -112,11 +78,11 @@ public static class LinePositionHelper
         in SourceRef sourceRef)
     {
         var lineBreaker = LineBreakerManager.Get(locale);
-        var breakPoints = new RentedArray<int>(sourceRef.Length + 1);
+        var breakPoints = new RentedArray<int>(sourceRef.Length);
         fixed (char* ptr = sourceRef.GetTextSpan())
         {
             foreach (var slice in lineBreaker.Enumerate(ptr, sourceRef.Length))
-                breakPoints.Add(slice.Start + slice.Length);
+                breakPoints.Add(slice.End);
         }
         return breakPoints;
     }
@@ -127,31 +93,25 @@ public static class LinePositionHelper
         ReadOnlySpan<int> breakPoints,
         FormatPieceExtent extent)
     {
+        var width = 0;
         var breakPointIndex = breakPoints.FindFirstGreater(charStart);
         var lastValidBreakPoint = charStart;
         
         while (breakPointIndex >= 0 && breakPointIndex < breakPoints.Length)
         {
             var currentBreakPoint = breakPoints[breakPointIndex];
-            if (currentBreakPoint > charStart + extent.CharLength)
-            {
-                var remainingGlyphs = extent.GlyphLength;
-                if (extent.CalculateSliceWidth(0, remainingGlyphs) <= room)
-                    return charStart + extent.CharLength;
-                return lastValidBreakPoint;
-            }
-
-            var relCharEnd = currentBreakPoint - charStart;
-            var glyphEnd = extent.GetGlyphIndex(relCharEnd);
-            var width = extent.CalculateSliceWidth(0, glyphEnd);
+            
+            var localStart = lastValidBreakPoint - charStart;
+            var length = Math.Min(currentBreakPoint - lastValidBreakPoint, extent.CharLength - localStart);
+            width += extent.CalculateSliceWidth(localStart, length);
 
             if (width > room)
                 return lastValidBreakPoint;
             
+            if (currentBreakPoint >= charStart + extent.CharLength)
+                return charStart + extent.CharLength;
+            
             lastValidBreakPoint = currentBreakPoint;
-            if (currentBreakPoint == charStart + extent.CharLength)
-                return currentBreakPoint;
-
             breakPointIndex++;
         }
         
@@ -174,17 +134,17 @@ public static class LinePositionHelper
         out FormatPieceExtent left, 
         out FormatPieceExtent right)
     {
-        var charBreakpoint = 0;
+        // var breakpoint = extent.SourceChars.IndexOfAnyExceptWhiteSpaces();
+        var breakpoint = 0;
         for (var i = 0; i < extent.CharLength; i++)
         {
             if (char.IsWhiteSpace(extent.Metadata.SourceChars[i]))
-                charBreakpoint = i + 1;
+                breakpoint = i + 1;
             else
                 break;
         }
 
-        var glyphBreakpoint = extent.GetGlyphIndex(charBreakpoint);
-        SplitExtent(extent, glyphBreakpoint, out left, out right);
+        SplitExtent(extent, breakpoint, out left, out right);
     }
     
     private static void ClampWhitespaceExtent(

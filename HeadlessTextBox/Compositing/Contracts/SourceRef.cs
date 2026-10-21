@@ -64,9 +64,6 @@ public readonly ref struct SourceRef
 
     public SourceRef Slice(int offset, int length)
     {
-        if (offset < 0 || length < 0 || offset + length > Length)
-            throw new ArgumentOutOfRangeException();
-
         var newOffset = Offset + offset;
         var newTextCache = _textCache.Slice(offset, length);
         return new SourceRef(newOffset, newTextCache, _formatStorage);

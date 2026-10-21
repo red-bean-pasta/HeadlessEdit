@@ -45,21 +45,7 @@ public class Paragraph: IBranch<Paragraph>
     {
         Debug.Assert(!paragraph.GetTextSpan().IsWhiteSpace());
         
-        var updateIndex = 0;
-        if (_lineManager.Lines.Count > 0)
-        {
-            var (lineIndex, inLineIndex) = _lineManager.FindIndex(changeIndex);
-            // Rewrap to the start of previous line
-            if (lineIndex > 0)
-            {
-                updateIndex = changeIndex - inLineIndex - _lineManager.Lines[lineIndex - 1].CharLength;
-                _lineManager.InvalidateAndRemoveLines(lineIndex - 1);
-            }
-            else
-            {
-                _lineManager.InvalidateAndRemoveLines(0);
-            }
-        }
+        var updateIndex = InvalidateLinesFromPrevious(changeIndex);
         
         var updateRef = paragraph[updateIndex..];
         if (updateRef.Length == 0) 
@@ -67,6 +53,24 @@ public class Paragraph: IBranch<Paragraph>
         LinePositionHelper.ShapeSourceAndAppendToLine(lineWidth, updateRef, _lineManager, locale, OptimizeScale);
         
         CharCount = paragraph.Length;
+    }
+
+    private int InvalidateLinesFromPrevious(int changeIndex)
+    {
+        if (_lineManager.Lines.Count == 0)
+            return 0;
+
+        var (lineIndex, inLineIndex) = _lineManager.FindIndex(changeIndex);
+        if (lineIndex == 0)
+        {
+            _lineManager.InvalidateAndRemoveLines(0);
+            return 0;
+        }
+
+        // Rewrap to the start of previous line
+        var updateIndex = changeIndex - inLineIndex - _lineManager.Lines[lineIndex - 1].CharLength;
+        _lineManager.InvalidateAndRemoveLines(lineIndex - 1);
+        return updateIndex;
     }
     
     

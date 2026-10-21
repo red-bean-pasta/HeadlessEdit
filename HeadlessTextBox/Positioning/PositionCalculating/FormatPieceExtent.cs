@@ -79,38 +79,22 @@ public ref struct FormatPieceExtent
     }
 
 
-    public int GetGlyphIndex(int charOffset)
-    {
-        if (GlyphLength == 0 || charOffset <= 0) return 0;
-        if (charOffset >= CharLength) return GlyphLength;
-        var targetCluster = (int)GlyphInfos[0].Cluster + charOffset;
-        for (var i = 0; i < GlyphLength; i++)
-        {
-            if ((int)GlyphInfos[i].Cluster >= targetCluster)
-                return i;
-        }
-        return GlyphLength;
-    }
-
     public FormatPieceExtent Slice(int start, int length = -1)
     {
         if (length < 0) 
             length = GlyphLength - start;
-
-        if (length <= 0 || start >= GlyphLength)
+        
+        if (length == 0)
             return Empty();
-
+        
         var baseCluster = (int)GlyphInfos[0].Cluster;
         var charStart = (int)GlyphInfos[start].Cluster - baseCluster;
-        var charEnd = start + length >= GlyphInfos.Length
-            ? CharLength
-            : (int)GlyphInfos[start + length].Cluster - baseCluster;
-        var charLength = charEnd - charStart;
-
+        var charLength = start + length >= GlyphInfos.Length
+            ? CharLength - charStart
+            : (int)GlyphInfos[start + length].Cluster - baseCluster - charStart;
+        
         return new FormatPieceExtent(FontExtents,
-            GlyphInfos.Slice(start, length),
-            _glyphPositions.Slice(start, length),
-            new Headings(Metadata.SourceChars.Slice(charStart, charLength), Metadata.Format, Metadata.Scale));
+            GlyphInfos.Slice(start, length), _glyphPositions.Slice(start, length), new Headings(Metadata.SourceChars.Slice(charStart, charLength), Metadata.Format, Metadata.Scale));
     }
     
     

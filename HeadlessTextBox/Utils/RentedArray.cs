@@ -21,7 +21,7 @@ public struct RentedArray<T> : IDisposable
     }
     
     
-    public ReadOnlySpan<T> AsSpan() => _buffer != null ? _buffer.AsSpan(0, Count) : ReadOnlySpan<T>.Empty;
+    public ReadOnlySpan<T> AsSpan() => _buffer.AsSpan(0, Count);
 
     
     public void Add(T value)

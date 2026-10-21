@@ -25,7 +25,7 @@ public class AddBuffer<T>
     }
     
     
-    public int Length => ChunkSums.Count == 0 ? 0 : ChunkSums[^1];
+    public int Length => LastChunkSum;
 
 
     public AddBuffer(int chunkSize) 
@@ -40,12 +40,10 @@ public class AddBuffer<T>
     public ReadOnlyMemory<T> GetMemory(int start, int length)
     {
         var chunkIndex = FindChunk(start);
-        if (chunkIndex < 0 || chunkIndex >= Chunks.Count)
-            throw new ArgumentOutOfRangeException(nameof(start));
-
-        var chunkStart = chunkIndex == 0 ? 0 : ChunkSums[chunkIndex - 1];
-        var relativeStart = start - chunkStart;
-        return Chunks[chunkIndex].AsMemory(relativeStart, length);
+        var previousSum = chunkIndex == 0 ? 0 : ChunkSums[chunkIndex - 1];
+        var relativeStart = start - previousSum;
+        var memory = Chunks[chunkIndex].AsMemory(relativeStart, length);
+        return memory;
     }
     
     
@@ -55,7 +53,7 @@ public class AddBuffer<T>
             AddNewChunk();
 
         var start = LastChunkSum;
-        const int length = 1;
+        var length = 1;
         LastChunk[InChunkNextPosition] = value;
         InChunkNextPosition += length;
         LastChunkSum += length;
@@ -77,8 +75,7 @@ public class AddBuffer<T>
     
     protected void AddNewChunk() {
         Chunks.Add(new T[ChunkSize]);
-        var previousSum = ChunkSums.Count == 0 ? 0 : ChunkSums[^1];
-        ChunkSums.Add(previousSum);
+        ChunkSums.Add(ChunkSums.Count == 0 ? 0 : LastChunkSum);
         InChunkNextPosition = 0;
     }
     
@@ -87,13 +84,12 @@ public class AddBuffer<T>
     {
         var start = 0 + length;
         var chunkIndex = FindChunk(start);
-        if (chunkIndex <= 0) return;
-        var removedCount = ChunkSums[chunkIndex - 1];
+        var chunkSum = chunkIndex == 0 ? 0 : ChunkSums[chunkIndex - 1];
         
         Chunks.RemoveRange(0, chunkIndex);
         ChunkSums.RemoveRange(0, chunkIndex);
         for (var i = 0; i < ChunkSums.Count; i++) 
-            ChunkSums[i] -= removedCount;
+            ChunkSums[i] -= chunkSum;
     }
 
 

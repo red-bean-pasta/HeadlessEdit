@@ -48,7 +48,7 @@ public struct RentedList<T> : IDisposable
         set => _buffer[index] = value;
     }
     
-    public ReadOnlySpan<T> this[Range range] => _buffer.AsSpan()[range];
+    public ReadOnlySpan<T> this[Range range] => AsSpan()[range];
     
     
     public void Dispose()

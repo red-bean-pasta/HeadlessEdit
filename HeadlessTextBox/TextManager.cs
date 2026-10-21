@@ -224,12 +224,8 @@ public class TextManager
         if (_storage.Length - _caret.Left < 1)
             return;
 
-        var deleteLength = Math.Max(1, _caret.Length);
-        var slice = _storage.Slice(_caret.Left, deleteLength);
-        var removed = slice.GetTextSpan();
-
-        RecordDelete(slice);
-        _storage.Remove(_caret.Left, deleteLength);
+        var removed = RecordDelete();
+        _storage.Remove(_caret.Left, Math.Max(1, _caret.Length));
         _document = _document.Remove(_caret.Left, removed, _storage);
         
         _caret = new Caret(_caret.Left, 0);
@@ -246,15 +242,11 @@ public class TextManager
         if (_caret.Left <= 0)
             return;
 
-        var removeIndex = _caret.Left - 1;
-        var slice = _storage.Slice(removeIndex, 1);
-        var removed = slice.GetTextSpan();
-
-        RecordBackspace(slice);
-        _storage.Remove(removeIndex, 1);
-        _document = _document.Remove(removeIndex, removed, _storage);
+        var removed = RecordBackspace();
+        _storage.Remove(_caret.Left - 1, 1);
+        _document = _document.Remove(_caret.Left - 1, removed, _storage);
         
-        _caret = new Caret(removeIndex, 0);
+        _caret = new Caret(_caret.Left - 1, 0);
     }
 
     public void Move(int dest)
@@ -281,14 +273,12 @@ public class TextManager
 
     public void Undo()
     {
-        _undoRedoManager.Undo(_storage);
-        _document = Document.Build(Width, _storage, Locale);
+        _document = _undoRedoManager.Undo(_storage, _document);
     }
 
     public void Redo()
     {
-        _undoRedoManager.Redo(_storage);
-        _document = Document.Build(Width, _storage, Locale);
+        _document = _undoRedoManager.Redo(_storage, _document);
     }
 
 
@@ -310,11 +300,13 @@ public class TextManager
         return true;
     }
     
-    private void RecordDelete(in SourceRef slice)
+    private ReadOnlySpan<char> RecordDelete()
     {
+        var slice = _storage.Slice(_caret.Left, Math.Max(_caret.Length, 1));
         var deletedText = slice.GetTextSpan();
         using var deletedFormats = FlattenFormatPieces(slice);
         _undoRedoManager.Delete(_caret, deletedText, deletedFormats.AsSpan(), !CheckAppendDeleteUndo(_caret));
+        return deletedText;
     }
     
     private bool CheckAppendDeleteUndo(Caret caretBefore)
@@ -332,11 +324,15 @@ public class TextManager
         return true;
     }
     
-    private void RecordBackspace(in SourceRef slice)
+    private ReadOnlySpan<char> RecordBackspace()
     {
+        var slice = _caret.Length == 0 
+            ? _storage.Slice(_caret.Left - 1, 1)
+            : _storage.Slice(_caret.Left, _caret.Length);
         var backspacedText = slice.GetTextSpan();
         using var backspacedFormats = FlattenFormatPieces(slice);
         _undoRedoManager.Backspace(_caret, backspacedText, backspacedFormats.AsSpan(), !CheckAppendBackspaceUndo(_caret));
+        return backspacedText;
     }
 
     private bool CheckAppendBackspaceUndo(Caret caretBefore)

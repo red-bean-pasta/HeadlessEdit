@@ -1,108 +1,127 @@
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing.Recording;
+using HeadlessTextBox.Positioning;
 
 namespace HeadlessTextBox.Editing;
 
 public static class UndoRedoHelper
 {
-    public static void Undo(
+    public static Document Undo(
         Record record, 
         TextRecorder textRecorder, 
         FormatRecorder formatRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
         if (record.InsertedText.Count > 0 || record.RemovedText.Count > 0)
         {
-            UndoInsert(record.InsertedText, textRecorder, storage);
-            UndoRemove(record.RemovedText, textRecorder, storage);
+            document = UndoInsert(record.InsertedText, textRecorder, storage, document);
+            document = UndoRemove(record.RemovedText, textRecorder, storage, document);
+            return document;
         }
-        else
-        {
-            UndoFormat(record.RemovedFormat, formatRecorder, storage);
-        }
+
+        return UndoFormat(record.RemovedFormat, formatRecorder, storage, document);
     }
     
-    public static void Redo(
+    public static Document Redo(
         Record record, 
         TextRecorder textRecorder, 
         FormatRecorder formatRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
         if (record.InsertedText.Count > 0 || record.RemovedText.Count > 0)
         {
-            RedoRemove(record.RemovedText, textRecorder, storage);
-            RedoInsert(record.InsertedText, textRecorder, storage);
+            document = RedoRemove(record.RemovedText, textRecorder, storage, document);
+            document = RedoInsert(record.InsertedText, textRecorder, storage, document);
+            return document;
         }
-        else
-        {
-            RedoFormat(record.AppliedFormat, formatRecorder, storage);
-        }
+
+        return RedoFormat(record.AppliedFormat, formatRecorder, storage, document);
     }
     
     
-    private static void UndoInsert(
+    private static Document UndoInsert(
         TextUnit insertUnit,
         TextRecorder textRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
         var refs = textRecorder.GetRefs(insertUnit.Start, insertUnit.Count);
-        foreach (var r in refs) 
+        foreach (var r in refs)
+        {
+            var chars = textRecorder.GetChars(r.Start, r.Length);
             storage.Remove(r.Position, r.Length);
+            document = document.Remove(r.Position, chars, storage);
+        }
+        return document;
     }
 
-    private static void UndoRemove(
+    private static Document UndoRemove(
         TextUnit removeUnit,
         TextRecorder textRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
-        RedoInsert(removeUnit, textRecorder, storage);
+        return RedoInsert(removeUnit, textRecorder, storage, document);
     }
     
-    private static void RedoInsert(
+    private static Document RedoInsert(
         TextUnit insertUnit,
         TextRecorder textRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
         var refs = textRecorder.GetRefs(insertUnit.Start, insertUnit.Count);
         foreach (var r in refs)
         {
             var chars = textRecorder.GetChars(r.Start, r.Length);
             storage.Insert(r.Position, chars);
+            document = document.Insert(r.Position, chars.Length, storage);
         }
+        return document;
     }
     
-    private static void RedoRemove(
+    private static Document RedoRemove(
         TextUnit removeUnit,
         TextRecorder textRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
-        UndoInsert(removeUnit, textRecorder, storage);
+        return UndoInsert(removeUnit, textRecorder, storage, document);
     }
 
-    private static void UndoFormat(
+    private static Document UndoFormat(
         FormatUnit removeUnit,
         FormatRecorder formatRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
-        ApplyFormat(removeUnit, formatRecorder, storage);
+        return ApplyFormat(removeUnit, formatRecorder, storage, document);
     }
     
-    private static void RedoFormat(
+    private static Document RedoFormat(
         FormatUnit applyUnit,
         FormatRecorder formatRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
-        ApplyFormat(applyUnit, formatRecorder, storage);
+        return ApplyFormat(applyUnit, formatRecorder, storage, document);
     }
 
     
-    private static void ApplyFormat(
+    private static Document ApplyFormat(
         FormatUnit unit,
         FormatRecorder formatRecorder,
-        SourceBuffer storage)
+        SourceBuffer storage,
+        Document document)
     {
         var formats = formatRecorder.GetPieces(unit.Start, unit.Count);
         foreach (var f in formats)
+        {
             storage.ChangeFormat(f.Position, f.Length, f.Format);
+            document = document.UpdateFormat(f.Position, f.Length, storage);
+        }
+        return document;
     }
 }

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing.Recording;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Storage;
 
 namespace HeadlessTextBox.Editing;
@@ -23,22 +24,24 @@ public class RecordManager: CeiledStack<Record>
     }
 
 
-    public void Undo(SourceBuffer storage)
+    public Document Undo(SourceBuffer storage, Document document)
     {
         if (!Pop(out var record))
-            return;
+            return document;
 
-        UndoRedoHelper.Undo(record, _textRecorder, _formatRecorder, storage);
+        document = UndoRedoHelper.Undo(record, _textRecorder, _formatRecorder, storage, document);
         _redoStack.Add(record);
+        return document;
     }
     
-    public void Redo(SourceBuffer storage)
+    public Document Redo(SourceBuffer storage, Document document)
     {
         if (!_redoStack.Pop(out var record))
-            return;
+            return document;
 
-        UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage);
+        document = UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage, document);
         Add(record);
+        return document;
     }
     
     
