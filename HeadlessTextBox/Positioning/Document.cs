@@ -262,10 +262,11 @@ public class Document : Node<Paragraph>
         if (right is not null && startY >= beforeRightHeight)
         {
             Debug.Assert(right is not null);
-            return right.FindParagraphWithHeight(startY - beforeRightHeight);
+            var (rightStart, inParaHeight, para) = right.FindParagraphWithHeight(startY - beforeRightHeight);
+            return (BeforeRightLength + rightStart, inParaHeight, para);
         }
 
-        return (LeftLength, Value.Length, Value);
+        return (LeftLength, startY - leftHeight, Value);
     }
 
 

@@ -39,9 +39,6 @@ public class LineManager
     
     public (int LineIndex, int InLineIndex) FindIndex(int charIndex)
     {
-        if (_lines.Count <= 2)
-            return (0, 0);
-
         var sum = 0;
         for (var i = 0; i < _lines.Count; i++)
         {
