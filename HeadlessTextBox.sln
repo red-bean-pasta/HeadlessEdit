@@ -1,6 +1,11 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
+# 
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeadlessTextBox", "HeadlessTextBox\HeadlessTextBox.csproj", "{D99D8A2E-8AE7-43BB-A1B1-F84B91C9B137}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeadlessTextBox.Workbench", "HeadlessTextBox.Workbench\HeadlessTextBox.Workbench.csproj", "{2998C083-2591-4D57-AA75-5B7385E9682C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeadlessTextBox.Tests", "HeadlessTextBox.Tests\HeadlessTextBox.Tests.csproj", "{42BD7A4B-876F-4862-9518-56904DAFC79E}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -12,5 +17,13 @@ Global
 		{D99D8A2E-8AE7-43BB-A1B1-F84B91C9B137}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{D99D8A2E-8AE7-43BB-A1B1-F84B91C9B137}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{D99D8A2E-8AE7-43BB-A1B1-F84B91C9B137}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2998C083-2591-4D57-AA75-5B7385E9682C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2998C083-2591-4D57-AA75-5B7385E9682C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2998C083-2591-4D57-AA75-5B7385E9682C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2998C083-2591-4D57-AA75-5B7385E9682C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{42BD7A4B-876F-4862-9518-56904DAFC79E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{42BD7A4B-876F-4862-9518-56904DAFC79E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{42BD7A4B-876F-4862-9518-56904DAFC79E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{42BD7A4B-876F-4862-9518-56904DAFC79E}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

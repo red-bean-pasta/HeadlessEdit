@@ -7,3 +7,4 @@ obj/
 /Directory.Build.props
 
 /.agents/
+.local_share/
