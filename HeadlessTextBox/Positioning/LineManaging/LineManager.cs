@@ -11,7 +11,7 @@ public class LineManager
     private readonly List<Line> _lines = new(16);
 
     private Line LastLine => _lines[^1];
-    public int LastLineWidth => LastLine.Width;
+    public int LastLineWidth => _lines.Count == 0 ? 0 : LastLine.Width;
     public int TotalHeight => CalculateHeight();
     public IReadOnlyList<Line> Lines => _lines;
     public ReadOnlySpan<Line> LinesAsSpan => CollectionsMarshal.AsSpan(_lines);
@@ -26,6 +26,9 @@ public class LineManager
     {
         if (extent.GlyphLength <= 0)
             return;
+
+        if (_lines.Count == 0)
+            AddNewLine();
 
         var xOffset = 0;
         if (LastLine.IsEmpty)
@@ -124,7 +127,7 @@ public class LineManager
 }
 
 
-public struct Line
+public class Line
 {
     public int Width { get; private set; } = 0;
     
