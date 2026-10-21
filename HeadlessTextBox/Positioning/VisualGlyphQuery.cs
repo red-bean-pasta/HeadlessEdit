@@ -5,69 +5,72 @@ public static class VisualGlyphQuery
     public static int GetIndexAt(Document document, float x, float y)
     {
         var line = document.FindLineWithHeight(y);
-        var enumerator = line.GetEnumerator();
-        if (!enumerator.MoveNext())
+        var glyphs = line.Glyphs;
+        if (glyphs.Count == 0)
             return line.StartIndex;
 
-        var currentIndex = line.StartIndex;
-        var clusterStartX = enumerator.Current.X;
-        var prevGlyph = enumerator.Current;
+        var scale = (float)line.Scale;
+        var clusterStart = (int)glyphs[0].Cluster;
+        var clusterStartX = glyphs[0].X / scale;
 
-        while (enumerator.MoveNext())
+        for (var i = 1; i < glyphs.Count; i++)
         {
-            var nextGlyph = enumerator.Current;
-            if (prevGlyph.CharCount > 0)
+            var nextCluster = (int)glyphs[i].Cluster;
+            if (nextCluster > clusterStart)
             {
-                if (TryMatchInCluster(x, clusterStartX, nextGlyph.X, prevGlyph.CharCount, currentIndex, out var matched))
+                var nextX = glyphs[i].X / scale;
+                var charCount = nextCluster - clusterStart;
+                if (TryMatchInCluster(x, clusterStartX, nextX, charCount, line.StartIndex + clusterStart, out var matched))
                     return matched;
 
-                currentIndex += prevGlyph.CharCount;
-                clusterStartX = nextGlyph.X;
+                clusterStart = nextCluster;
+                clusterStartX = nextX;
             }
-            prevGlyph = nextGlyph;
         }
 
-        if (prevGlyph.CharCount > 0 && TryMatchInCluster(x, clusterStartX, line.Width, prevGlyph.CharCount, currentIndex, out var lastMatched))
+        var lastCharCount = line.CharLength - clusterStart;
+        if (lastCharCount > 0 && TryMatchInCluster(x, clusterStartX, line.Width, lastCharCount, line.StartIndex + clusterStart, out var lastMatched))
             return lastMatched;
 
-        return currentIndex + prevGlyph.CharCount;
+        return line.StartIndex + line.CharLength;
     }
 
     public static TextRect GetCharRect(Document document, int charIndex)
     {
         var line = document.FindLineWithIndex(charIndex);
         var inLineIndex = charIndex - line.StartIndex;
-        var enumerator = line.GetEnumerator();
+        var glyphs = line.Glyphs;
 
-        if (!enumerator.MoveNext())
+        if (glyphs.Count == 0)
         {
             if (inLineIndex == 0)
                 return new TextRect(0f, line.TopY, 0f, line.Height);
             throw new ArgumentOutOfRangeException(nameof(charIndex));
         }
 
-        var currentIndex = 0;
-        var clusterStartX = enumerator.Current.X;
-        var prevGlyph = enumerator.Current;
+        var scale = (float)line.Scale;
+        var clusterStart = (int)glyphs[0].Cluster;
+        var clusterStartX = glyphs[0].X / scale;
 
-        while (enumerator.MoveNext())
+        for (var i = 1; i < glyphs.Count; i++)
         {
-            var nextGlyph = enumerator.Current;
-            if (prevGlyph.CharCount > 0)
+            var nextCluster = (int)glyphs[i].Cluster;
+            if (nextCluster > clusterStart)
             {
-                if (inLineIndex < currentIndex + prevGlyph.CharCount)
-                    return SliceClusterRect(clusterStartX, nextGlyph.X, line.TopY, line.Height, prevGlyph.CharCount, inLineIndex - currentIndex);
+                var nextX = glyphs[i].X / scale;
+                if (inLineIndex < nextCluster)
+                    return SliceClusterRect(clusterStartX, nextX, line.TopY, line.Height, nextCluster - clusterStart, inLineIndex - clusterStart);
 
-                currentIndex += prevGlyph.CharCount;
-                clusterStartX = nextGlyph.X;
+                clusterStart = nextCluster;
+                clusterStartX = nextX;
             }
-            prevGlyph = nextGlyph;
         }
 
-        if (prevGlyph.CharCount > 0 && inLineIndex < currentIndex + prevGlyph.CharCount)
-            return SliceClusterRect(clusterStartX, line.Width, line.TopY, line.Height, prevGlyph.CharCount, inLineIndex - currentIndex);
+        var lastCharCount = line.CharLength - clusterStart;
+        if (lastCharCount > 0 && inLineIndex < line.CharLength)
+            return SliceClusterRect(clusterStartX, line.Width, line.TopY, line.Height, lastCharCount, inLineIndex - clusterStart);
 
-        if (inLineIndex == currentIndex + prevGlyph.CharCount)
+        if (inLineIndex == line.CharLength)
             return new TextRect(line.Width, line.TopY, 0f, line.Height);
 
         throw new ArgumentOutOfRangeException(nameof(charIndex));

@@ -144,10 +144,9 @@ public class Paragraph: IBranch<Paragraph>
         private VisualGlyph GetCurrentValue()
         {
             const float scale = OptimizeScale;
-            var (id, charCount, x, xOffset, yOffset) = CurrentGlyph;
+            var (id, cluster, x, xOffset, yOffset) = CurrentGlyph;
             return new VisualGlyph(
                 id,
-                charCount,
                 x / scale,
                 _y / scale,
                 xOffset / scale,

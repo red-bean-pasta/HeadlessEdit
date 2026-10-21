@@ -155,6 +155,7 @@ public struct Line
         FormatPieceExtent extent, 
         int xOffset = 0)
     {
+        var charOffset = CharLength;
         CharLength += extent.CharLength;
 
         var above = extent.FontExtents.LineGap / 2 + Math.Abs(extent.FontExtents.Ascender);
@@ -170,12 +171,10 @@ public struct Line
         {
             var info = extent.GlyphInfos[i];
             var position = extent.GlyphPositions[i];
-            var nextCluster = i + 1 < extent.GlyphLength
-                ? (int)extent.GlyphInfos[i + 1].Cluster
-                : baseCluster + extent.CharLength;
+            var cluster = (uint)(charOffset + (int)info.Cluster - baseCluster);
             var glyph = new LineGlyph(
                 info.Codepoint,
-                nextCluster - (int)info.Cluster,
+                cluster,
                 Width,
                 position.XOffset,
                 position.YOffset
