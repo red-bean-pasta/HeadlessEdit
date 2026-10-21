@@ -27,7 +27,7 @@ public static class SpanExtensions
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    private static OffsetResult EnumerateNewLine(OffsetContext context)
+    private static OffsetResult EnumerateNewLine(ref OffsetContext context)
     {
         if (context.IsFinished) 
             return OffsetResult.Finish;
@@ -36,14 +36,12 @@ public static class SpanExtensions
         
         if (index == -1)
         {
-            context.Finish();
-            return new OffsetResult(
-                true, 
-                new Slice(
-                    context.AbsoluteOffset, 
-                    context.Remains.Length
-                )
+            var lastSlice = new Slice(
+                context.AbsoluteOffset, 
+                context.Remains.Length
             );
+            context.Finish();
+            return new OffsetResult(true, lastSlice);
         }
 
         var offset = new Slice(

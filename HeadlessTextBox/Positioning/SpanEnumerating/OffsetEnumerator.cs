@@ -3,7 +3,7 @@ using HeadlessTextBox.Utils;
 namespace HeadlessTextBox.Positioning.SpanEnumerating;
 
 
-public ref struct OffsetResult
+public readonly struct OffsetResult
 {
     public bool IsMoved { get; }
     public Slice Current { get; }
@@ -56,12 +56,12 @@ public ref struct OffsetContext
 }
 
 
-public delegate OffsetResult MoveNext(OffsetContext context);
+public delegate OffsetResult MoveNext(ref OffsetContext context);
 
 
 public ref struct OffsetEnumerator
 {
-    private readonly OffsetContext _context;
+    private OffsetContext _context;
     
     private readonly MoveNext _moveNext;
 
@@ -86,7 +86,7 @@ public ref struct OffsetEnumerator
 
     public bool MoveNext()
     {
-        var result = _moveNext.Invoke(_context);
+        var result = _moveNext.Invoke(ref _context);
         Current = result.Current;
         return result.IsMoved;
     }
