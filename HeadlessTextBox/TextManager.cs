@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Compositing.Serialization;
@@ -85,6 +86,8 @@ public class TextManager
     // Caret management
     public int GetIndexAt(float x, float y) => VisualGlyphQuery.GetIndexAt(_document, x, y);
 
+    public int GetIndexAt(Vector2 position) => GetIndexAt(position.X, position.Y);
+
     public TextRect GetCharRect(int charIndex) => VisualGlyphQuery.GetCharRect(_document, charIndex);
 
     public void UpdateCaret(float x, float y)
@@ -93,9 +96,45 @@ public class TextManager
         OnCaretMoved(index, 0);
     }
 
+    public void UpdateCaret(Vector2 position) => UpdateCaret(position.X, position.Y);
+
+    public void UpdateCaret(float startX, float startY, float endX, float endY)
+    {
+        var start = GetIndexAt(startX, startY);
+        var end = GetIndexAt(endX, endY);
+        OnCaretMoved(start, end - start);
+    }
+
+    public void UpdateCaret(Vector2 startPosition, Vector2 endPosition)
+        => UpdateCaret(startPosition.X, startPosition.Y, endPosition.X, endPosition.Y);
+
     public void UpdateCaret(int start, int length, bool toLeft)
     {
         OnCaretMoved(start, toLeft ? -length : length);
+    }
+
+    public void ExtendCaret(float x, float y)
+    {
+        var end = GetIndexAt(x, y);
+        OnCaretMoved(_caret.Start, end - _caret.Start);
+    }
+
+    public void ExtendCaret(Vector2 position) => ExtendCaret(position.X, position.Y);
+
+    public void ExtendCaretLeft()
+    {
+        if (_caret.End <= 0)
+            return;
+
+        OnCaretMoved(_caret.Start, _caret.Selection - 1);
+    }
+
+    public void ExtendCaretRight()
+    {
+        if (_caret.End >= _storage.Length)
+            return;
+
+        OnCaretMoved(_caret.Start, _caret.Selection + 1);
     }
 
     public void MoveCaretLeft()
