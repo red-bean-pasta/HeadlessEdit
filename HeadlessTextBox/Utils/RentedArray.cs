@@ -21,7 +21,7 @@ public struct RentedArray<T> : IDisposable
     }
     
     
-    public ReadOnlySpan<T> AsSpan() => _buffer.AsSpan();
+    public ReadOnlySpan<T> AsSpan() => _buffer != null ? _buffer.AsSpan(0, Count) : ReadOnlySpan<T>.Empty;
 
     
     public void Add(T value)
@@ -37,7 +37,7 @@ public struct RentedArray<T> : IDisposable
         set => _buffer[index] = value;
     }
     
-    public ReadOnlySpan<T> this[Range range] => _buffer.AsSpan()[range];
+    public ReadOnlySpan<T> this[Range range] => AsSpan()[range];
     
     
     public void Dispose()

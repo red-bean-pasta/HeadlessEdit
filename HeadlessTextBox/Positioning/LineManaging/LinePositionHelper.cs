@@ -77,7 +77,7 @@ public static class LinePositionHelper
         in SourceRef sourceRef)
     {
         var lineBreaker = LineBreakerManager.Get(locale);
-        var breakPoints = new RentedArray<int>();
+        var breakPoints = new RentedArray<int>(sourceRef.Length + 1);
         fixed (char* ptr = sourceRef.GetTextSpan())
         {
             foreach (var slice in lineBreaker.Enumerate(ptr, sourceRef.Length))
