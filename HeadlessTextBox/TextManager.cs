@@ -83,6 +83,16 @@ public class TextManager
 
 
     // Caret management
+    public int GetIndexAt(float x, float y) => VisualGlyphQuery.GetIndexAt(_document, x, y);
+
+    public TextRect GetCharRect(int charIndex) => VisualGlyphQuery.GetCharRect(_document, charIndex);
+
+    public void UpdateCaret(float x, float y)
+    {
+        var index = GetIndexAt(x, y);
+        OnCaretMoved(index, 0);
+    }
+
     public void UpdateCaret(int start, int length, bool toLeft)
     {
         OnCaretMoved(start, toLeft ? -length : length);
@@ -139,6 +149,7 @@ public class TextManager
         }
         
         var format = _storage.Insert(_caret.Left, text);
+        _document = _document.Insert(_caret.Left, text.Length, _storage);
 
         var formatPiece = new FormatPiece(format, text.Length);
         var formatSpan = MemoryMarshal.CreateReadOnlySpan(ref formatPiece, 1);
@@ -156,6 +167,7 @@ public class TextManager
         }
         
         _storage.Insert(_caret.Left, text);
+        _document = _document.Insert(_caret.Left, text.Length, _storage);
 
         RecordInsert(text, formats);
         
@@ -166,10 +178,14 @@ public class TextManager
     {
         if (_storage.Length - _caret.Left < 1)
             return;
-        
-        _storage.Remove(_caret.Left, Math.Max(1, _caret.Length));
-        
-        RecordDelete();
+
+        var deleteLength = Math.Max(1, _caret.Length);
+        var slice = _storage.Slice(_caret.Left, deleteLength);
+        var removed = slice.GetTextSpan();
+
+        RecordDelete(slice);
+        _storage.Remove(_caret.Left, deleteLength);
+        _document = _document.Remove(_caret.Left, removed, _storage);
         
         _caret = new Caret(_caret.Left, 0);
     }
@@ -184,12 +200,16 @@ public class TextManager
 
         if (_caret.Left <= 0)
             return;
-        
-        RecordBackspace();
 
-        _storage.Remove(_caret.Left - 1, 1);
+        var removeIndex = _caret.Left - 1;
+        var slice = _storage.Slice(removeIndex, 1);
+        var removed = slice.GetTextSpan();
+
+        RecordBackspace(slice);
+        _storage.Remove(removeIndex, 1);
+        _document = _document.Remove(removeIndex, removed, _storage);
         
-        _caret = new Caret(_caret.Left - 1, 0);
+        _caret = new Caret(removeIndex, 0);
     }
 
     public void Move(int dest)
@@ -217,11 +237,13 @@ public class TextManager
     public void Undo()
     {
         _undoRedoManager.Undo(_storage);
+        _document = Document.Build(Width, _storage, Locale);
     }
 
     public void Redo()
     {
         _undoRedoManager.Redo(_storage);
+        _document = Document.Build(Width, _storage, Locale);
     }
 
 
@@ -243,9 +265,8 @@ public class TextManager
         return true;
     }
     
-    private void RecordDelete()
+    private void RecordDelete(in SourceRef slice)
     {
-        var slice = _storage.Slice(_caret.Left, Math.Max(_caret.Length, 1));
         var deletedText = slice.GetTextSpan();
         using var deletedFormats = FlattenFormatPieces(slice);
         _undoRedoManager.Delete(_caret, deletedText, deletedFormats.AsSpan(), !CheckAppendDeleteUndo(_caret));
@@ -266,11 +287,8 @@ public class TextManager
         return true;
     }
     
-    private void RecordBackspace()
+    private void RecordBackspace(in SourceRef slice)
     {
-        var slice = _caret.Length == 0 
-            ? _storage.Slice(_caret.Left - 1, 1)
-            : _storage.Slice(_caret.Left, _caret.Length);
         var backspacedText = slice.GetTextSpan();
         using var backspacedFormats = FlattenFormatPieces(slice);
         _undoRedoManager.Backspace(_caret, backspacedText, backspacedFormats.AsSpan(), !CheckAppendBackspaceUndo(_caret));

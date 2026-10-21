@@ -70,7 +70,22 @@ public class Paragraph: IBranch<Paragraph>
     }
     
     
-    public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.Lines);
+    public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.LinesAsSpan);
+
+    public VisualGlyphEnumerator SliceEnumerateLineVisualGlyphs(float y, out int startIndex, out float topY)
+    {
+        var lineIndex = _lineManager.FindLineByHeight((int)(y * OptimizeScale), out startIndex, out var rawTopY);
+        topY = (float)rawTopY / OptimizeScale;
+        return new VisualGlyphEnumerator(_lineManager.LinesAsSpan.Slice(lineIndex, 1));
+    }
+
+    public VisualGlyphEnumerator SliceEnumerateLineVisualGlyphs(int charIndex, out int startIndex, out float topY)
+    {
+        var (lineIndex, inLineIndex) = _lineManager.FindIndex(charIndex, out var rawTopY);
+        startIndex = charIndex - inLineIndex;
+        topY = (float)rawTopY / OptimizeScale;
+        return new VisualGlyphEnumerator(_lineManager.LinesAsSpan.Slice(lineIndex, 1));
+    }
 
 
     [Obsolete("Splitting without SourceRef results in incorrect position")]
@@ -83,34 +98,41 @@ public class Paragraph: IBranch<Paragraph>
         
         private int _lineIndex = 0;
         private int _glyphIndex = -1;
-        private readonly IReadOnlyList<Line> _lines;
+        private readonly ReadOnlySpan<Line> _lines;
 
         
         private Line CurrentLine => _lines[_lineIndex];
         private LineGlyph CurrentGlyph => CurrentLine.Glyphs[_glyphIndex];
         
+        public float CurrentLineWidth => (float)CurrentLine.Width / OptimizeScale;
+        public float CurrentLineHeight => (float)CurrentLine.Height / OptimizeScale;
         public VisualGlyph Current => GetCurrentValue();
         
         
-        public VisualGlyphEnumerator(IReadOnlyList<Line> lines)
+        public VisualGlyphEnumerator(ReadOnlySpan<Line> lines)
         {
             _lines = lines;
             _lineIndex = 0;
             _glyphIndex = -1;
-            _y = _lines.Count > 0 ? _lines[_lineIndex].AboveBaseline : 0;
+            _y = _lines.Length > 0 ? _lines[_lineIndex].AboveBaseline : 0;
         }
+
+        public VisualGlyphEnumerator(List<Line> lines) : this(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(lines))
+        { }
+
+        public VisualGlyphEnumerator GetEnumerator() => this;
 
         
         public bool MoveNext()
         {
-            if (_lineIndex >= _lines.Count)
+            if (_lineIndex >= _lines.Length)
                 return false;
             
             _glyphIndex++;
             if (_glyphIndex < CurrentLine.GlyphLength)
                 return true;
         
-            if (_lineIndex + 1 >= _lines.Count)
+            if (_lineIndex + 1 >= _lines.Length)
                 return false;
             
             _y += CurrentLine.BelowBaseline;

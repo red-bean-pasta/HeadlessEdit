@@ -93,6 +93,22 @@ public class TextBox
         offset = Math.Clamp(offset, 0 - Scrolled, Buffer.Height - Scrolled - Height);
         Scrolled += offset;
     }
+
+    public int GetIndexAt(float x, float y) 
+        => Buffer.GetIndexAt(x - X, y - Y - Scrolled);
+
+    public void UpdateCaret(float x, float y) 
+        => Buffer.UpdateCaret(x - X, y - Y - Scrolled);
+
+    public TextRect GetCharRect(int charIndex)
+    {
+        var rect = Buffer.GetCharRect(charIndex);
+        return rect with
+        {
+            X = rect.X + X,
+            Y = rect.Y + Y + Scrolled
+        };
+    }
 }
 
 

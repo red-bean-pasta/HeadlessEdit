@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning.PositionCalculating;
 
@@ -13,6 +14,7 @@ public class LineManager
     public int LastLineWidth => LastLine.Width;
     public int TotalHeight => CalculateHeight();
     public IReadOnlyList<Line> Lines => _lines;
+    public ReadOnlySpan<Line> LinesAsSpan => CollectionsMarshal.AsSpan(_lines);
 
     
     public void AddNewLine()
@@ -37,20 +39,49 @@ public class LineManager
     }
 
     
-    public (int LineIndex, int InLineIndex) FindIndex(int charIndex)
+    public (int LineIndex, int InLineIndex) FindIndex(int charIndex) => FindIndex(charIndex, out _);
+
+    public (int LineIndex, int InLineIndex) FindIndex(int charIndex, out int topY)
     {
+        if (charIndex < 0)
+            throw new ArgumentOutOfRangeException(nameof(charIndex));
+
         var sum = 0;
+        topY = 0;
         for (var i = 0; i < _lines.Count; i++)
         {
             sum += _lines[i].CharLength;
             
             if (sum < charIndex)
+            {
+                topY += _lines[i].Height;
                 continue;
+            }
 
             return (i, charIndex - sum + _lines[i].CharLength);
         }
         
         throw new IndexOutOfRangeException();
+    }
+
+    public int FindLineByHeight(int y, out int startCharIndex, out int topY)
+    {
+        if (y < 0)
+            throw new ArgumentOutOfRangeException(nameof(y));
+
+        startCharIndex = 0;
+        topY = 0;
+        for (var i = 0; i < _lines.Count; i++)
+        {
+            var height = _lines[i].Height;
+            if (topY + height >= y)
+                return i;
+
+            topY += height;
+            startCharIndex += _lines[i].CharLength;
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(y));
     }
     
     
