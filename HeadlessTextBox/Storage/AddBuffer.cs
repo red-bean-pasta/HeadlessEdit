@@ -25,6 +25,9 @@ public class AddBuffer<T>
     }
     
     
+    public int Length => ChunkSums.Count == 0 ? 0 : ChunkSums[^1];
+
+
     public AddBuffer(int chunkSize) 
     {
         ChunkSize = chunkSize;
@@ -37,9 +40,12 @@ public class AddBuffer<T>
     public ReadOnlyMemory<T> GetMemory(int start, int length)
     {
         var chunkIndex = FindChunk(start);
-        var relativeStart = start - ChunkSums[chunkIndex];
-        var memory = Chunks[chunkIndex].AsMemory(relativeStart, length);
-        return memory;
+        if (chunkIndex < 0 || chunkIndex >= Chunks.Count)
+            throw new ArgumentOutOfRangeException(nameof(start));
+
+        var chunkStart = chunkIndex == 0 ? 0 : ChunkSums[chunkIndex - 1];
+        var relativeStart = start - chunkStart;
+        return Chunks[chunkIndex].AsMemory(relativeStart, length);
     }
     
     
@@ -48,8 +54,8 @@ public class AddBuffer<T>
         if (InChunkNextPosition + 1 > ChunkSize) 
             AddNewChunk();
 
-        var start = InChunkNextPosition;
-        var length = 1;
+        var start = LastChunkSum;
+        const int length = 1;
         LastChunk[InChunkNextPosition] = value;
         InChunkNextPosition += length;
         LastChunkSum += length;
@@ -60,10 +66,10 @@ public class AddBuffer<T>
         if (InChunkNextPosition + values.Length > ChunkSize) 
             AddNewChunk();
 
-        var start = InChunkNextPosition;
+        var start = LastChunkSum;
         var length = values.Length;
         
-        values.CopyTo(LastChunk.AsSpan(start));
+        values.CopyTo(LastChunk.AsSpan(InChunkNextPosition));
         InChunkNextPosition += values.Length;
         LastChunkSum += values.Length;
         return (start, length);
@@ -71,7 +77,8 @@ public class AddBuffer<T>
     
     protected void AddNewChunk() {
         Chunks.Add(new T[ChunkSize]);
-        ChunkSums.Add(0);
+        var previousSum = ChunkSums.Count == 0 ? 0 : ChunkSums[^1];
+        ChunkSums.Add(previousSum);
         InChunkNextPosition = 0;
     }
     
@@ -80,12 +87,13 @@ public class AddBuffer<T>
     {
         var start = 0 + length;
         var chunkIndex = FindChunk(start);
-        var chunkSum = ChunkSums[chunkIndex];
+        if (chunkIndex <= 0) return;
+        var removedCount = ChunkSums[chunkIndex - 1];
         
         Chunks.RemoveRange(0, chunkIndex);
-        ChunkSums.RemoveRange(0, chunkSum);
+        ChunkSums.RemoveRange(0, chunkIndex);
         for (var i = 0; i < ChunkSums.Count; i++) 
-            ChunkSums[i] -= chunkSum;
+            ChunkSums[i] -= removedCount;
     }
 
 

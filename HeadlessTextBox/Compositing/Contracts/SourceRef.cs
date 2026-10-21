@@ -64,8 +64,11 @@ public readonly ref struct SourceRef
 
     public SourceRef Slice(int offset, int length)
     {
+        if (offset < 0 || length < 0 || offset + length > Length)
+            throw new ArgumentOutOfRangeException();
+
         var newOffset = Offset + offset;
-        var newTextCache = _textCache.Slice(newOffset, length);
+        var newTextCache = _textCache.Slice(offset, length);
         return new SourceRef(newOffset, newTextCache, _formatStorage);
     }
 
@@ -79,8 +82,13 @@ public readonly ref struct SourceRef
         int length, 
         Span<char> span)
     {
-        foreach (var pieceSpan in storage.SlicedEnumerate(start, length)) 
-            pieceSpan.CopyTo(span);
+        var written = 0;
+        foreach (var pieceSpan in storage.SlicedEnumerate(start, length))
+        {
+            pieceSpan.CopyTo(span.Slice(written));
+            written += pieceSpan.Length;
+        }
+        System.Diagnostics.Debug.Assert(written == length);
         return span;
     }
 }
@@ -114,7 +122,7 @@ public ref struct SourceSliceEnumerator
     {
         AssertException.ThrowIf(textCache.Length != length);
         
-        _index = 0;
+        _index = -1;
         _textCache = textCache;
         _formatEnumerator = formatStorage.SliceEnumerate(offset, length);
     }
@@ -130,8 +138,12 @@ public ref struct SourceSliceEnumerator
     public bool MoveNext()
     {
         _index++;
-        _formatEnumerator.MoveNext();
-        return _index <= _textCache.Length;
+        if (_index < _textCache.Length)
+        {
+            _formatEnumerator.MoveNext();
+            return true;
+        }
+        return false;
     }
 
 

@@ -70,14 +70,13 @@ public class FormatRecorder
         ReadOnlySpan<FormatPiece> formats, 
         FormatUnit unit)
     {
-        Debug.Assert(unit.Start + unit.Count != _formatBuffer.Length);
-        
         if (unit.Count <= 0)
         {
             var (addStart, addLength) = AppendFormatsToBuffer(position, formats);
             return unit with { Start = addStart, Count = addLength };
         }
-    
+
+        Debug.Assert(unit.Start + unit.Count == _formatBuffer.Length);
         var extended = MergeAppendFormatsToBuffer(position, formats);
         return unit with { Count = unit.Count + extended };
     }

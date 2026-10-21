@@ -42,7 +42,6 @@ public readonly record struct FormatBufferPiece(
 
 public class TextRefBuffer: AddBuffer<TextBufferRef>
 {
-    public int Length => InChunkNextPosition;
     public TextBufferRef LastRef => LastItem;
     
     public TextRefBuffer(int chunkSize = 64 * 1024 / 8) : base(chunkSize)
@@ -57,8 +56,6 @@ public class TextRefBuffer: AddBuffer<TextBufferRef>
 
 public class TextBuffer: AddBuffer<char>
 {
-    public int Length => InChunkNextPosition;
-    
     public TextBuffer(int chunkSize = 64 * 1024) : base(chunkSize)
     {}
 }
@@ -66,8 +63,6 @@ public class TextBuffer: AddBuffer<char>
 
 public class FormatBuffer : AddBuffer<FormatBufferPiece>
 {
-    public int Length => InChunkNextPosition;
-    
     public FormatBuffer(int size = 64 * 1024 / 8) : base(size)
     {}
 
