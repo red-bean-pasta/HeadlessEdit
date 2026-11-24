@@ -140,4 +140,169 @@ public class TextBoxLayoutTests
 
         Assert.True(rectCount >= 1);
     }
+
+    [Fact]
+    public void BlankParagraph_PreservesLineHeight_AndEnumeratesSurroundingGlyphs()
+    {
+        var box = CreateTextBox("Header\n\nBody", width: 200f, height: 100f, x: 0f, y: 0f);
+
+        Assert.Equal(60f, box.Buffer.Height);
+
+        var glyphCount = 0;
+        using (var enumerator = box.EnumerateInScope())
+        {
+            while (enumerator.MoveNext())
+                glyphCount++;
+        }
+
+        Assert.Equal(10, glyphCount);
+
+        var blankLineRect = box.GetCharRect(7);
+        Assert.Equal(0f, blankLineRect.X);
+        Assert.Equal(20f, blankLineRect.Y);
+        Assert.Equal(0f, blankLineRect.Width);
+        Assert.Equal(20f, blankLineRect.Height);
+
+        for (var i = 8; i <= 12; i++)
+        {
+            var bodyRect = box.GetCharRect(i);
+            Assert.Equal(40f, bodyRect.Y);
+            Assert.Equal(20f, bodyRect.Height);
+            Assert.Equal((i - 8) * 10f, bodyRect.X);
+        }
+    }
+
+    [Fact]
+    public void CrlfParagraphs_HandleBreakIndices_AndHitTestBeforeBreak()
+    {
+        var box = CreateTextBox("Line 1\r\n\r\nLine 2", width: 200f, height: 100f, x: 0f, y: 0f);
+
+        Assert.Equal(60f, box.Buffer.Height);
+
+        var crRect = box.GetCharRect(6);
+        Assert.Equal(60f, crRect.X);
+        Assert.Equal(0f, crRect.Y);
+        Assert.Equal(0f, crRect.Width);
+
+        var lfRect = box.GetCharRect(7);
+        Assert.Equal(60f, lfRect.X);
+        Assert.Equal(0f, lfRect.Y);
+        Assert.Equal(0f, lfRect.Width);
+
+        foreach (var blankIndex in new[] { 8, 9 })
+        {
+            var blankRect = box.GetCharRect(blankIndex);
+            Assert.Equal(0f, blankRect.X);
+            Assert.Equal(20f, blankRect.Y);
+            Assert.Equal(0f, blankRect.Width);
+            Assert.Equal(20f, blankRect.Height);
+        }
+
+        for (var i = 10; i <= 16; i++)
+        {
+            var line2Rect = box.GetCharRect(i);
+            Assert.Equal(40f, line2Rect.Y);
+            Assert.Equal((i - 10) * 10f, line2Rect.X);
+        }
+
+        Assert.Equal(6, box.GetIndexAt(150f, 10f));
+    }
+
+    [Fact]
+    public void TrailingNewLine_MaintainsEmptyFinalLine()
+    {
+        const string singleNewLine = "Line 1\n";
+        var singleBox = CreateTextBox(singleNewLine, width: 200f, height: 100f, x: 0f, y: 0f);
+
+        Assert.Equal(40f, singleBox.Buffer.Height);
+        var singleEndRect = singleBox.GetCharRect(singleNewLine.Length);
+        Assert.Equal(0f, singleEndRect.X);
+        Assert.Equal(20f, singleEndRect.Y);
+        Assert.True(singleEndRect.Height > 0f);
+        Assert.Equal(singleNewLine.Length, singleBox.GetIndexAt(50f, 25f));
+
+        const string multiNewLine = "Line 1\nLine 2\n";
+        var multiBox = CreateTextBox(multiNewLine, width: 200f, height: 100f, x: 0f, y: 0f);
+
+        Assert.Equal(60f, multiBox.Buffer.Height);
+        var glyphCount = 0;
+        using (var enumerator = multiBox.EnumerateInScope())
+        {
+            while (enumerator.MoveNext())
+                glyphCount++;
+        }
+
+        Assert.Equal(12, glyphCount);
+        var multiEndRect = multiBox.GetCharRect(multiNewLine.Length);
+        Assert.Equal(0f, multiEndRect.X);
+        Assert.Equal(40f, multiEndRect.Y);
+        Assert.True(multiEndRect.Height > 0f);
+        Assert.Equal(multiNewLine.Length, multiBox.GetIndexAt(50f, 45f));
+    }
+
+    [Fact]
+    public void EmptyAndWhitespaceOnlyDocuments_SupportLayoutAndQueries()
+    {
+        var emptyBox = CreateTextBox(string.Empty, width: 200f, height: 100f, x: 0f, y: 0f);
+        Assert.Equal(0f, emptyBox.Buffer.Height);
+        using (var emptyEnum = emptyBox.EnumerateInScope())
+        {
+            Assert.False(emptyEnum.MoveNext());
+        }
+
+        var emptyRect = emptyBox.GetCharRect(0);
+        Assert.Equal(0f, emptyRect.X);
+        Assert.Equal(0f, emptyRect.Y);
+
+        var emptySelectionCount = 0;
+        foreach (var rect in emptyBox.GetSelectionRects())
+        {
+            emptySelectionCount++;
+            Assert.Equal(0f, rect.Width);
+        }
+        Assert.Equal(1, emptySelectionCount);
+
+        var defaultEmptyBox = new TextBox(0f, 0f, 200f, 100f);
+        Assert.Equal(0f, defaultEmptyBox.Buffer.Height);
+        Assert.Equal(0f, defaultEmptyBox.GetCharRect(0).Height);
+
+        var spaceBox = CreateTextBox("   ", width: 200f, height: 100f, x: 0f, y: 0f);
+        var spaceGlyphCount = 0;
+        using (var spaceEnum = spaceBox.EnumerateInScope())
+        {
+            while (spaceEnum.MoveNext())
+                spaceGlyphCount++;
+        }
+        Assert.Equal(3, spaceGlyphCount);
+        Assert.True(spaceBox.GetCharRect(0).Width > 0f);
+
+        var spaceSelectionCount = 0;
+        foreach (var _ in spaceBox.GetSelectionRects(0, 3))
+            spaceSelectionCount++;
+        Assert.Equal(1, spaceSelectionCount);
+    }
+
+    [Fact]
+    public void GetSelectionRects_AcrossNewLinesAndSoftWraps_TerminatesWithExpectedRectCount()
+    {
+        const string blankMiddle = "Line 1\n\nLine 2";
+        var blankMiddleBox = CreateTextBox(blankMiddle, width: 200f, height: 100f, x: 0f, y: 0f);
+        Assert.Equal(3, CountSelectionRects(blankMiddleBox, 0, blankMiddle.Length));
+
+        const string crlfText = "Line 1\r\nLine 2";
+        var crlfBox = CreateTextBox(crlfText, width: 200f, height: 100f, x: 0f, y: 0f);
+        Assert.Equal(2, CountSelectionRects(crlfBox, 0, crlfText.Length));
+
+        const string wrappedText = "Hello World Testing";
+        var wrappedBox = CreateTextBox(wrappedText, width: 100f, height: 100f, x: 0f, y: 0f);
+        Assert.True(CountSelectionRects(wrappedBox, 0, wrappedText.Length) >= 2);
+    }
+
+    private static int CountSelectionRects(TextBox box, int start, int length)
+    {
+        var count = 0;
+        foreach (var _ in box.GetSelectionRects(start, length))
+            count++;
+        return count;
+    }
 }

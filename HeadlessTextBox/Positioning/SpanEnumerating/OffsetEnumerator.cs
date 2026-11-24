@@ -29,19 +29,17 @@ public ref struct OffsetContext
     public ReadOnlySpan<char> Remains { get; private set; }
     
     
-    public OffsetContext(bool isFinished, int absoluteOffset, ReadOnlySpan<char> remains)
+    public OffsetContext(int absoluteOffset, ReadOnlySpan<char> remains)
     {
-        IsFinished = isFinished;
+        IsFinished = false;
         AbsoluteOffset = absoluteOffset;
         Remains = remains;
     }
 
     public void Update(
-        bool isFinished,
         int absoluteOffset,
         ReadOnlySpan<char> remains)
     {
-        IsFinished = isFinished;
         AbsoluteOffset = absoluteOffset;
         Remains = remains;
     }
@@ -73,8 +71,8 @@ public ref struct OffsetEnumerator
         ReadOnlySpan<char> input,
         MoveNext moveNext)
     {
-        var finished = input.IsEmpty;
-        _context = new OffsetContext(finished, 0, input);
+        // Let the MoveNext delegate decide termination so empty input still yields a single (0, 0) slice for newline partitioning.
+        _context = new OffsetContext(0, input);
         
         Current = default;
         

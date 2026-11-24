@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using HeadlessTextBox.Compositing.Serialization;
 using HeadlessTextBox.Formatting;
 using JetBrains.Annotations;
@@ -30,6 +31,21 @@ public class FormatStorage
 
     [MustDisposeResource]
     public FormatTree.NodeEnumerator SliceEnumeratePieces(int start, int length) => _formatTree.SliceEnumerate(start, length);
+
+    public bool TryGetFormatAt(int index, [NotNullWhen(true)] out IFormat? format)
+    {
+        if (index < 0 || index > Length)
+            throw new ArgumentOutOfRangeException(nameof(index));
+
+        if (Length == 0)
+        {
+            format = null;
+            return false;
+        }
+
+        format = _formatTree.Locate(index).Value.Format;
+        return true;
+    }
     
     
     public string Serialize() => FormatSerializer.SerializeV1(_formatTree);

@@ -10,6 +10,7 @@ public readonly ref struct VisualLine
     public int Scale { get; }
 
     public int CharLength => _line[0].CharLength;
+    public int VisibleCharLength => _line[0].VisibleCharLength;
     public float Width => (float)_line[0].Width / Scale;
     public float Height => (float)_line[0].Height / Scale;
     public IReadOnlyList<LineGlyph> Glyphs => _line[0].Glyphs;

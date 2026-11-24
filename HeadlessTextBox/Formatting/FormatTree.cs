@@ -87,10 +87,18 @@ public class FormatTree: Node<FormatPiece>
 
     private void OptimizedInsert(int index, FormatPiece value)
     {
-        if (Value.Length <= 0
-            || value.Length <= 0
-            || index < LeftLength
-            || index > BeforeRightLength)
+        if (Value.Length <= 0)
+        {
+            Debug.Assert(LeftSubNode is null && RightSubNode is null);
+            Value = value;
+            Recalculate();
+            return;
+        }
+
+        if (value.Length <= 0)
+            return;
+
+        if (index < LeftLength || index > BeforeRightLength)
         {
             base.Insert(value, index);
             return;

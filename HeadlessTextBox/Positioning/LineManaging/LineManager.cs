@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using HarfBuzzSharp;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning.PositionCalculating;
 
@@ -22,7 +24,7 @@ public class LineManager
         _lines.Add(new Line());
     }
     
-    public void AppendExtent(FormatPieceExtent extent)
+    public void Append(FormatPieceExtent extent)
     {
         if (extent.GlyphLength <= 0)
             return;
@@ -36,6 +38,13 @@ public class LineManager
         }
         lastLine.Append(extent, xOffset);
 
+        Height = CalculateHeight();
+    }
+
+    public void Append(int newLineLength, FontExtents fontExtents)
+    {
+        ref var lastLine = ref LastLine;
+        lastLine.Append(newLineLength, fontExtents);
         Height = CalculateHeight();
     }
 
@@ -57,7 +66,7 @@ public class LineManager
         {
             sum += _lines[i].CharLength;
             
-            if (sum < charIndex)
+            if (sum < charIndex || (sum == charIndex && i < _lines.Count - 1))
             {
                 topY += _lines[i].Height;
                 continue;
@@ -79,7 +88,7 @@ public class LineManager
         for (var i = 0; i < _lines.Count; i++)
         {
             var height = _lines[i].Height;
-            if (topY + height >= y)
+            if (topY + height > y || (topY + height == y && i == _lines.Count - 1))
                 return (i, startCharIndex, topY);
 
             topY += height;
@@ -96,6 +105,7 @@ public class LineManager
             length = _lines.Count - lineIndex;
         
         _lines.RemoveRange(lineIndex, length);
+        Height = CalculateHeight();
     }
 
 
@@ -134,6 +144,8 @@ public struct Line
     public int Width { get; private set; } = 0;
     
     public int CharLength { get; private set; } = 0;
+    public int NewLineLength { get; private set; } = 0;
+    public int VisibleCharLength => CharLength - NewLineLength;
     
     private readonly List<LineGlyph> _glyphs = new(128);
 
@@ -158,12 +170,7 @@ public struct Line
         var charOffset = CharLength;
         CharLength += extent.CharLength;
 
-        var above = extent.FontExtents.LineGap / 2 + Math.Abs(extent.FontExtents.Ascender);
-        var below = extent.FontExtents.LineGap / 2 + Math.Abs(extent.FontExtents.Descender);
-        if (above > AboveBaseline)
-            AboveBaseline = above;
-        if (below > BelowBaseline)
-            BelowBaseline = below;
+        UpdateVerticalMetrics(extent.FontExtents);
         
         Width += xOffset;
         var baseCluster = (int)extent.GlyphInfos[0].Cluster;
@@ -183,5 +190,23 @@ public struct Line
             
             Width += position.XAdvance;
         }
+    }
+
+    public void Append(int newLineLength, FontExtents fontExtents)
+    {
+        Debug.Assert(newLineLength is >= 0 and <= 2);
+        CharLength += newLineLength;
+        NewLineLength += newLineLength;
+        UpdateVerticalMetrics(fontExtents);
+    }
+
+    private void UpdateVerticalMetrics(FontExtents fontExtents)
+    {
+        var above = fontExtents.LineGap / 2 + Math.Abs(fontExtents.Ascender);
+        var below = fontExtents.LineGap / 2 + Math.Abs(fontExtents.Descender);
+        if (above > AboveBaseline)
+            AboveBaseline = above;
+        if (below > BelowBaseline)
+            BelowBaseline = below;
     }
 }

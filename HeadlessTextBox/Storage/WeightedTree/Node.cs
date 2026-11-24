@@ -75,12 +75,7 @@ public class Node<T> where T : IBranch<T>
     
     protected void Insert(T value, int insertIndex)
     {
-        if (Value.Length <= 0 || value.Length <= 0)
-        {
-            Debug.Assert(LeftSubNode is null && RightSubNode is null);
-            Value = value;
-        }
-        else if (insertIndex <= LeftLength)
+        if (insertIndex <= LeftLength)
         {
             LeftSubNode = InsertToSubNode(LeftSubNode, value, insertIndex);
         }
@@ -169,19 +164,19 @@ public class Node<T> where T : IBranch<T>
     
     protected virtual Node<T> ReplaceAndBalance(T value, int index)
     {
-        if (index < LeftLength)
+        switch (CheckLeftRight(index))
         {
-            Debug.Assert(LeftSubNode is not null);
-            LeftSubNode = LeftSubNode.ReplaceAndBalance(value, index);
-        }
-        else if (index >= BeforeRightLength)
-        {
-            Debug.Assert(RightSubNode is not null);
-            RightSubNode = RightSubNode.ReplaceAndBalance(value, index - BeforeRightLength);
-        }
-        else
-        {
-            Value = value;
+            case < 0:
+                Debug.Assert(LeftSubNode is not null);
+                LeftSubNode = LeftSubNode.ReplaceAndBalance(value, index);
+                break;
+            case 0:
+                Value = value;
+                break;
+            case > 0:
+                Debug.Assert(RightSubNode is not null);
+                RightSubNode = RightSubNode.ReplaceAndBalance(value, index - BeforeRightLength);
+                break;
         }
         
         Recalculate();
@@ -235,30 +230,34 @@ public class Node<T> where T : IBranch<T>
 
     protected virtual Node<T>? PopAndBalance(int index)
     {
-        if (index < LeftLength)
+        switch (CheckLeftRight(index))
         {
-            Debug.Assert(LeftSubNode is not null);
-            LeftSubNode = LeftSubNode.PopAndBalance(index);
-        }
-        else if (index >= BeforeRightLength)
-        {
-            RightSubNode = RightSubNode?.PopAndBalance(index - BeforeRightLength);
-        }
-        else if (LeftSubNode is not null)
-        {
-            var (value, left) = LeftSubNode.PopRightLeaf();
-            LeftSubNode = left;
-            Value = value;
-        }
-        else if (RightSubNode is not null)
-        {
-            var (value, right) = RightSubNode.PopLeftLeaf();
-            RightSubNode = right;
-            Value = value;
-        }
-        else
-        {
-            return null;
+            case < 0:
+                Debug.Assert(LeftSubNode is not null);
+                LeftSubNode = LeftSubNode.PopAndBalance(index);
+                break;
+            case > 0:
+                Debug.Assert(RightSubNode is not null);
+                RightSubNode = RightSubNode.PopAndBalance(index - BeforeRightLength);
+                break;
+            case 0:
+                if (LeftSubNode is not null)
+                {
+                    var (value, left) = LeftSubNode.PopRightLeaf();
+                    LeftSubNode = left;
+                    Value = value;
+                }
+                else if (RightSubNode is not null)
+                {
+                    var (value, right) = RightSubNode.PopLeftLeaf();
+                    RightSubNode = right;
+                    Value = value;
+                }
+                else
+                {
+                    return null;
+                }
+                break;
         }
         
         Recalculate();

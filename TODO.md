@@ -1,0 +1,1 @@
+- [x] Remove redundant `bool isFinished` parameter from `OffsetContext` constructor and `OffsetContext.Update(...)` in `HeadlessTextBox/Positioning/SpanEnumerating/OffsetEnumerator.cs` (`IsFinished` should start `false` and only flip via `Finish()`).

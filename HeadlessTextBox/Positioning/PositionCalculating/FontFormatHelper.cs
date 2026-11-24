@@ -12,6 +12,12 @@ public static class FontFormatHelper
         trackAllValues: true
     );
 
+    public static FontExtents CalculateFontExtents(IFontFormat format, int scale)
+    {
+        format.Font.SetScale(format.FontSize * scale, format.FontSize * scale);
+        return format.Font.GetFontExtentsForDirection(Direction.LeftToRight);
+    }
+
     /// <param name="characters"></param>
     /// <param name="format"></param>
     /// <param name="scale"></param>
@@ -28,7 +34,7 @@ public static class FontFormatHelper
         buffer.ClearContents();
         if (reset) buffer.Reset();
         
-        format.Font.SetScale(format.FontSize * scale, format.FontSize * scale);
+        var extents = CalculateFontExtents(format, scale);
         
         buffer.AddUtf16(characters);
         buffer.GuessSegmentProperties();
@@ -36,7 +42,6 @@ public static class FontFormatHelper
         var infos = buffer.GlyphInfos;
         var positions = buffer.GlyphPositions;
 
-        var extents = format.Font.GetFontExtentsForDirection(Direction.LeftToRight);
         return FormatPieceExtent.Build(extents, infos, positions, format, scale, characters);
     }
 }

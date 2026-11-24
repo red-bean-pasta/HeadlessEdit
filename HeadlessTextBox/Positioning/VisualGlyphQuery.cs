@@ -28,11 +28,11 @@ public static class VisualGlyphQuery
             }
         }
 
-        var lastCharCount = line.CharLength - clusterStart;
+        var lastCharCount = line.VisibleCharLength - clusterStart;
         if (lastCharCount > 0 && TryMatchInCluster(x, clusterStartX, line.Width, lastCharCount, line.StartIndex + clusterStart, out var lastMatched))
             return lastMatched;
 
-        return line.StartIndex + line.CharLength;
+        return line.StartIndex + line.VisibleCharLength;
     }
 
     public static TextRect GetCharRect(Document document, int charIndex)
@@ -43,7 +43,7 @@ public static class VisualGlyphQuery
 
         if (glyphs.Count == 0)
         {
-            if (inLineIndex == 0)
+            if (inLineIndex >= 0 && inLineIndex <= line.CharLength)
                 return new TextRect(0f, line.TopY, 0f, line.Height);
             throw new ArgumentOutOfRangeException(nameof(charIndex));
         }
@@ -66,11 +66,11 @@ public static class VisualGlyphQuery
             }
         }
 
-        var lastCharCount = line.CharLength - clusterStart;
-        if (lastCharCount > 0 && inLineIndex < line.CharLength)
+        var lastCharCount = line.VisibleCharLength - clusterStart;
+        if (lastCharCount > 0 && inLineIndex < line.VisibleCharLength)
             return SliceClusterRect(clusterStartX, line.Width, line.TopY, line.Height, lastCharCount, inLineIndex - clusterStart);
 
-        if (inLineIndex == line.CharLength)
+        if (inLineIndex >= line.VisibleCharLength && inLineIndex <= line.CharLength)
             return new TextRect(line.Width, line.TopY, 0f, line.Height);
 
         throw new ArgumentOutOfRangeException(nameof(charIndex));

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.LineManaging;
+using HeadlessTextBox.Positioning.SpanEnumerating;
 using HeadlessTextBox.Storage.WeightedTree;
 using Icu;
 
@@ -43,13 +44,12 @@ public class Paragraph: IBranch<Paragraph>
         int changeIndex,
         Locale? locale)
     {
-        Debug.Assert(!paragraph.GetTextSpan().IsWhiteSpace());
+        var text = paragraph.GetTextSpan();
+        Debug.Assert(text[..^text.TrailingNewLineLength()].IndexNewLine() < 0);
         
         var updateIndex = InvalidateLinesFromPrevious(changeIndex);
         
         var updateRef = paragraph[updateIndex..];
-        if (updateRef.Length == 0) 
-            return;
         LinePositionHelper.ShapeSourceAndAppendToLine(lineWidth, updateRef, _lineManager, locale, OptimizeScale);
         
         CharCount = paragraph.Length;
@@ -124,21 +124,22 @@ public class Paragraph: IBranch<Paragraph>
         
         public bool MoveNext()
         {
-            if (_lineIndex >= _lines.Length)
-                return false;
-            
-            _glyphIndex++;
-            if (_glyphIndex < CurrentLine.GlyphLength)
-                return true;
-        
-            if (_lineIndex + 1 >= _lines.Length)
-                return false;
-            
-            _y += CurrentLine.BelowBaseline;
-            _lineIndex++;
-            _y += CurrentLine.AboveBaseline;
-            _glyphIndex = 0;
-            return true;
+            while (_lineIndex < _lines.Length)
+            {
+                _glyphIndex++;
+                if (_glyphIndex < CurrentLine.GlyphLength)
+                    return true;
+
+                if (_lineIndex + 1 >= _lines.Length)
+                    return false;
+
+                _y += CurrentLine.BelowBaseline;
+                _lineIndex++;
+                _y += CurrentLine.AboveBaseline;
+                _glyphIndex = -1;
+            }
+
+            return false;
         }
 
         private VisualGlyph GetCurrentValue()

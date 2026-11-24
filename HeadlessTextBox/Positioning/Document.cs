@@ -363,20 +363,22 @@ public class Document : Node<Paragraph>
             var length = endIndex + endParagraph.Length - start;
 
             _paragraphEnumerator = document.GetEnumerator(start, length);
-            _paragraphEnumerator.MoveNext();
-            _paraGlyphEnumerator = _paragraphEnumerator.Current.GetEnumerator();
+            _paraGlyphEnumerator = _paragraphEnumerator.MoveNext()
+                ? _paragraphEnumerator.Current.GetEnumerator()
+                : default;
         }
 
         public bool MoveNext()
         {
-            if (_paraGlyphEnumerator.MoveNext())
-                return true;
+            while (!_paraGlyphEnumerator.MoveNext())
+            {
+                if (!_paragraphEnumerator.MoveNext())
+                    return false;
 
-            if (!_paragraphEnumerator.MoveNext())
-                return false;
+                _paraGlyphEnumerator = _paragraphEnumerator.Current.GetEnumerator();
+            }
 
-            _paraGlyphEnumerator = _paragraphEnumerator.Current.GetEnumerator();
-            return _paraGlyphEnumerator.MoveNext();
+            return true;
         }
         
         public void Dispose() => _paragraphEnumerator.Dispose();

@@ -14,6 +14,18 @@ public static class SpanExtensions
     {
         return text.IndexOfAny('\r', '\n');
     }
+
+    public static int TrailingNewLineLength(this ReadOnlySpan<char> text)
+    {
+        if (text.Length == 0)
+            return 0;
+
+        var last = text[^1];
+        if (last == '\n')
+            return text.Length >= 2 && text[^2] == '\r' ? 2 : 1;
+
+        return last == '\r' ? 1 : 0;
+    }
     
     
     public static OffsetEnumerator EnumerateNewLines(this ReadOnlySpan<char> span)
@@ -23,7 +35,7 @@ public static class SpanExtensions
     
     /// <summary>
     /// Example:
-    /// "\nhello\r\nworld\n" => "" "hello" "world" ""
+    /// "\nhello\r\nworld\n" => "\n" "hello\r\n" "world\n" ""
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
@@ -44,17 +56,16 @@ public static class SpanExtensions
             return new OffsetResult(true, lastSlice);
         }
 
-        var offset = new Slice(
-            context.AbsoluteOffset,
-            index
-        );
         var stride = 
             context.Remains[index] == '\r' 
             && index + 1 < context.Remains.Length 
             && context.Remains[index + 1] == '\n'
                 ? 2 : 1;
+        var offset = new Slice(
+            context.AbsoluteOffset,
+            index + stride
+        );
         context.Update(
-            false,
             context.AbsoluteOffset + index + stride,
             context.Remains[(index + stride)..]
         );

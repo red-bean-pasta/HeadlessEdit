@@ -52,7 +52,7 @@ public static class MeasurableFormatHelper
         return position;
     }
 
-    private static FontExtents CalculateFontExtents(
+    public static FontExtents CalculateFontExtents(
         IMeasurableFormat format,
         int scale = 1)
     {

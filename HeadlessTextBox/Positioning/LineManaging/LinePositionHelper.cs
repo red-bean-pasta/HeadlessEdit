@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using HarfBuzzSharp;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning.PositionCalculating;
+using HeadlessTextBox.Positioning.SpanEnumerating;
 using HeadlessTextBox.Positioning.WordBreaking;
 using HeadlessTextBox.Utils;
 using HeadlessTextBox.Utils.Extensions;
@@ -29,20 +31,48 @@ public static class LinePositionHelper
         int scale)
     {
         lines.AddNewLine();
-        using var breakPoints = GetBreakPoints(locale, source);
-        
-        var addedCharCount = 0;
-        foreach (var extent in EnumeratePieceExtents(source, scale))
+
+        var newLineLength = source.GetTextSpan().TrailingNewLineLength();
+        var visibleSource = source[..^newLineLength];
+        Debug.Assert(visibleSource.GetTextSpan().IndexNewLine() < 0);
+
+        if (visibleSource.Length > 0)
         {
-            ShapeExtentToLine(
-                (int)(width * scale),
-                extent, 
-                lines, 
-                breakPoints.AsSpan(), 
-                addedCharCount
-            );
-            addedCharCount += extent.CharLength;
+            using var breakPoints = GetBreakPoints(locale, visibleSource);
+
+            var addedCharCount = 0;
+            foreach (var extent in EnumeratePieceExtents(visibleSource, scale))
+            {
+                ShapeExtentToLine(
+                    (int)(width * scale),
+                    extent,
+                    lines,
+                    breakPoints.AsSpan(),
+                    addedCharCount
+                );
+                addedCharCount += extent.CharLength;
+            }
         }
+
+        if (newLineLength > 0 || visibleSource.Length == 0)
+        {
+            var trailingSource = source[^newLineLength..];
+            var extents = trailingSource.TryGetFormat(out var format)
+                ? CalculateFontExtents(format, scale)
+                : default;
+            lines.Append(newLineLength, extents);
+        }
+    }
+
+    private static FontExtents CalculateFontExtents(IFormat format, int scale)
+    {
+        if (format is IFontFormat fontFormat)
+            return FontFormatHelper.CalculateFontExtents(fontFormat, scale);
+
+        if (format is IMeasurableFormat measurableFormat)
+            return MeasurableFormatHelper.CalculateFontExtents(measurableFormat, scale);
+
+        throw new ArgumentException($"Unknown format type: {format.GetType().Name}");
     }
 
     private static void ShapeExtentToLine(
@@ -55,18 +85,18 @@ public static class LinePositionHelper
         var room = width - lines.LastLineWidth;
         if (room - extent.Width >= 0)
         {
-            lines.AppendExtent(extent);
+            lines.Append(extent);
             return;
         }
         
         var breakpoint = FindBreakPoint(room, startCharIndex, breakPoints, extent);
         var relativeBreakPoint = breakpoint - startCharIndex;
         SplitExtent(extent, relativeBreakPoint, out var left, out var right);
-        lines.AppendExtent(left);
+        lines.Append(left);
 
         SplitByWhitespace(right, out left, out right);
         ClampWhitespaceExtent(room, left);
-        lines.AppendExtent(left);
+        lines.Append(left);
 
         lines.AddNewLine();
         ShapeExtentToLine(width, right, lines, breakPoints, startCharIndex + extent.CharLength - right.CharLength);

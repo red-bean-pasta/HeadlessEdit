@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics.CodeAnalysis;
 using HeadlessTextBox.Compositing.Storage;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Utils;
@@ -50,6 +51,9 @@ public readonly ref struct SourceRef
     
     [MustDisposeResource]
     public FormatTree.NodeEnumerator EnumerateFormatPieces() => _formatStorage.SliceEnumeratePieces(Offset, Length);
+
+    public bool TryGetFormat([NotNullWhen(true)] out IFormat? format)
+        => _formatStorage.TryGetFormatAt(Offset, out format);
     
     
     public SourceRef this[Range range] => Slice(range);

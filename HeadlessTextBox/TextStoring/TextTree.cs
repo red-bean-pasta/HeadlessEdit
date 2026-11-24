@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using HeadlessTextBox.Storage.WeightedTree;
 using JetBrains.Annotations;
 
@@ -56,10 +57,18 @@ public class TextTree: Node<TextPiece>
     
     private void OptimizedInsert(TextPiece value, int insertIndex)
     {
-        if (Value.Length <= 0
-            || value.Length <= 0 
-            || insertIndex < LeftLength 
-            || insertIndex > BeforeRightLength)
+        if (Value.Length <= 0)
+        {
+            Debug.Assert(LeftSubNode is null && RightSubNode is null);
+            Value = value;
+            Recalculate();
+            return;
+        }
+
+        if (value.Length <= 0)
+            return;
+
+        if (insertIndex < LeftLength || insertIndex > BeforeRightLength)
         {
             base.Insert(value, insertIndex);
             return;
