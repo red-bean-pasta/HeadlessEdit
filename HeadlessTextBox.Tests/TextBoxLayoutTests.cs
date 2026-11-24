@@ -68,16 +68,35 @@ public class TextBoxLayoutTests
             initialY = initialEnum.Current.Y;
         }
 
-        box.Scroll(20f);
+        // Scroll half a line down: Line 1's first glyph shifts upward by 10px.
+        box.Scroll(10f);
 
-        float scrolledY;
+        float halfScrolledY;
+        using (var halfScrolledEnum = box.EnumerateInScope())
+        {
+            Assert.True(halfScrolledEnum.MoveNext());
+            halfScrolledY = halfScrolledEnum.Current.Y;
+        }
+
+        Assert.Equal(initialY - 10f, halfScrolledY);
+
+        // Scroll another 10px (20px total = 1 line height): Line 2 moves to the top of the viewport.
+        box.Scroll(10f);
+
+        float lineScrolledY;
         using (var scrolledEnum = box.EnumerateInScope())
         {
             Assert.True(scrolledEnum.MoveNext());
-            scrolledY = scrolledEnum.Current.Y;
+            lineScrolledY = scrolledEnum.Current.Y;
         }
 
-        Assert.NotEqual(initialY, scrolledY);
+        Assert.Equal(initialY, lineScrolledY);
+        Assert.Equal(-20f, box.GetCharRect(0).Y);
+        Assert.Equal(0f, box.GetCharRect(7).Y);
+        Assert.Equal(7, box.GetIndexAt(2f, 5f));
+
+        foreach (var selRect in box.GetSelectionRects(0, 1))
+            Assert.Equal(-20f, selRect.Y);
     }
 
     [Fact]
@@ -296,6 +315,27 @@ public class TextBoxLayoutTests
         const string wrappedText = "Hello World Testing";
         var wrappedBox = CreateTextBox(wrappedText, width: 100f, height: 100f, x: 0f, y: 0f);
         Assert.True(CountSelectionRects(wrappedBox, 0, wrappedText.Length) >= 2);
+    }
+
+    [Fact]
+    public void EnumerateInScope_AcrossMultipleParagraphs_AddsCumulativeParagraphY()
+    {
+        var box = CreateTextBox("A\n\nB", width: 200f, height: 100f, x: 0f, y: 0f);
+
+        var ys = new List<float>();
+        using (var enumerator = box.EnumerateInScope())
+        {
+            while (enumerator.MoveNext())
+                ys.Add(enumerator.Current.Y);
+        }
+
+        Assert.Equal(2, ys.Count);
+        Assert.Equal(40f, ys[1] - ys[0]);
+
+        // Starting enumeration mid-document preserves the starting paragraph's document Y offset.
+        using var sliceEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: 40f, spanHeight: 20f);
+        Assert.True(sliceEnum.MoveNext());
+        Assert.Equal(ys[1], sliceEnum.Current.Y);
     }
 
     private static int CountSelectionRects(TextBox box, int start, int length)

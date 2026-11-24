@@ -141,19 +141,22 @@ public class Document : Node<Paragraph>
             
             if (isFirst)
             {
-                var leftSlice = slice.Offset(start).Offset(-inParaIndex).Extend(originalLeftLength);
+                var leftSlice = lastSlice.Offset(start).Offset(-inParaIndex).Extend(originalLeftLength);
                 var leftContent = doc.Slice(leftSlice);
                 var leftParagraph = paragraph; 
                 leftParagraph.Update(_width, leftContent, inParaIndex, _locale);
                 result = (Document)result.ReplaceAndBalance(leftParagraph, leftSlice.Start);
                 isFirst = false;
-                continue;
+            }
+            else
+            {
+                var middleSlice = lastSlice.Offset(start);
+                var middleContent = doc.Slice(middleSlice);
+                var middleParagraph = Paragraph.Build(_width, middleContent, _locale);
+                result = (Document)result.InsertAndBalance(middleSlice.Start, middleParagraph);
             }
 
-            var middleSlice = slice.Offset(start);
-            var middleContent = doc.Slice(middleSlice);
-            var middleParagraph = Paragraph.Build(_width, middleContent, _locale);
-            result = (Document)result.InsertAndBalance(middleSlice.Start, middleParagraph);
+            lastSlice = slice;
         }
         var rightSlice = lastSlice.Offset(start).Extend(originalRightLength);
         var rightContent = doc.Slice(rightSlice);
@@ -350,10 +353,19 @@ public class Document : Node<Paragraph>
     [MustDisposeResource]
     public ref struct DocumentGlyphEnumerator
     {
+        private float _paraTopY;
+        private float _currentParaHeight;
         private NodeEnumerator _paragraphEnumerator;
         private Paragraph.VisualGlyphEnumerator _paraGlyphEnumerator;
         
-        public VisualGlyph Current => _paraGlyphEnumerator.Current;
+        public VisualGlyph Current
+        {
+            get
+            {
+                var raw = _paraGlyphEnumerator.Current;
+                return raw with { Y = raw.Y + _paraTopY };
+            }
+        }
         
         public DocumentGlyphEnumerator(Document document, float startHeight, float spanHeight)
         {
@@ -362,10 +374,19 @@ public class Document : Node<Paragraph>
             var start = startIndex;
             var length = endIndex + endParagraph.Length - start;
 
+            _paraTopY = startHeight - inStartHeight;
             _paragraphEnumerator = document.GetEnumerator(start, length);
-            _paraGlyphEnumerator = _paragraphEnumerator.MoveNext()
-                ? _paragraphEnumerator.Current.GetEnumerator()
-                : default;
+            if (_paragraphEnumerator.MoveNext())
+            {
+                var current = _paragraphEnumerator.Current;
+                _currentParaHeight = current.Height;
+                _paraGlyphEnumerator = current.GetEnumerator();
+            }
+            else
+            {
+                _currentParaHeight = 0f;
+                _paraGlyphEnumerator = default;
+            }
         }
 
         public bool MoveNext()
@@ -375,7 +396,10 @@ public class Document : Node<Paragraph>
                 if (!_paragraphEnumerator.MoveNext())
                     return false;
 
-                _paraGlyphEnumerator = _paragraphEnumerator.Current.GetEnumerator();
+                _paraTopY += _currentParaHeight;
+                var current = _paragraphEnumerator.Current;
+                _currentParaHeight = current.Height;
+                _paraGlyphEnumerator = current.GetEnumerator();
             }
 
             return true;

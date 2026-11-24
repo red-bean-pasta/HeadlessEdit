@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using HarfBuzzSharp;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning.LineManaging;
@@ -79,6 +80,66 @@ public ref struct FormatPieceExtent
     }
 
 
+    /// <summary>
+    /// Maps a local character offset in <c>[0, CharLength]</c> to the cluster-aligned glyph index
+    /// whose cluster starts at or before <paramref name="charOffset"/>.
+    /// </summary>
+    public int FindGlyphIndexForChar(int charOffset)
+    {
+        if (charOffset < 0 || charOffset > CharLength)
+            throw new ArgumentOutOfRangeException(nameof(charOffset));
+
+        if (charOffset == 0 || GlyphInfos.Length == 0)
+            return 0;
+
+        if (charOffset == CharLength)
+            return GlyphInfos.Length;
+
+        var baseCluster = (int)GlyphInfos[0].Cluster;
+        var low = 0;
+        var high = GlyphInfos.Length - 1;
+        var result = 0;
+
+        while (low <= high)
+        {
+            var mid = low + (high - low) / 2;
+            var glyphCharStart = (int)GlyphInfos[mid].Cluster - baseCluster;
+
+            if (glyphCharStart <= charOffset)
+            {
+                result = mid;
+                low = mid + 1;
+            }
+            else
+            {
+                high = mid - 1;
+            }
+        }
+
+        // Snap to the start of the matched cluster so multi-glyph clusters are never split.
+        var targetCluster = GlyphInfos[result].Cluster;
+        while (result > 0 && GlyphInfos[result - 1].Cluster == targetCluster)
+            result--;
+
+        return result;
+    }
+
+    /// <summary>
+    /// Returns the exclusive glyph index marking the end of the cluster starting at <paramref name="glyphIndex"/>.
+    /// </summary>
+    public int GetClusterEndGlyph(int glyphIndex)
+    {
+        if (glyphIndex < 0 || glyphIndex >= GlyphInfos.Length)
+            throw new ArgumentOutOfRangeException(nameof(glyphIndex));
+
+        var cluster = GlyphInfos[glyphIndex].Cluster;
+        var end = glyphIndex + 1;
+        while (end < GlyphInfos.Length && GlyphInfos[end].Cluster == cluster)
+            end++;
+
+        return end;
+    }
+
     public FormatPieceExtent Slice(int start, int length = -1)
     {
         if (length < 0) 
@@ -86,6 +147,9 @@ public ref struct FormatPieceExtent
         
         if (length == 0)
             return Empty();
+
+        Debug.Assert(start == 0 || GlyphInfos[start].Cluster != GlyphInfos[start - 1].Cluster);
+        Debug.Assert(start + length >= GlyphInfos.Length || GlyphInfos[start + length].Cluster != GlyphInfos[start + length - 1].Cluster);
         
         var baseCluster = (int)GlyphInfos[0].Cluster;
         var charStart = (int)GlyphInfos[start].Cluster - baseCluster;

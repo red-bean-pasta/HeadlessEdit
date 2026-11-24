@@ -1,0 +1,216 @@
+using HarfBuzzSharp;
+using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Positioning.PositionCalculating;
+using HeadlessTextBox.Tests.Fixtures;
+using Xunit;
+
+namespace HeadlessTextBox.Tests;
+
+[Collection("ICU Collection")]
+public class LineWrappingTests
+{
+    private static TextBox CreateMeasurableBox(string text, float width, float height = 400f, float charWidth = 10f)
+    {
+        var format = new TestMeasurableFormat(charWidth: charWidth);
+        var formatTree = new FormatTree(new FormatPiece(format, text.Length), null, null);
+        return new TextBox(0f, 0f, width, height, text, formatTree);
+    }
+
+    private static TextBox CreateFontBox(string text, float width, int fontSize = 16, float height = 400f)
+    {
+        var format = new TestFontFormat(fontSize: fontSize);
+        var formatTree = new FormatTree(new FormatPiece(format, text.Length), null, null);
+        return new TextBox(0f, 0f, width, height, text, formatTree);
+    }
+
+    [Fact]
+    public void FormatPieceExtent_ClusterHelpers_HandleLigaturesAndMultiGlyphClusters()
+    {
+        // "fi" (cluster 0..2, 1 glyph) + "a\u0301" (cluster 2..4, 2 glyphs) + "b" (cluster 4..5, 1 glyph)
+        var text = "fia\u0301b";
+        var infos = new[]
+        {
+            new GlyphInfo { Cluster = 0, Codepoint = 1 },
+            new GlyphInfo { Cluster = 2, Codepoint = 2 },
+            new GlyphInfo { Cluster = 2, Codepoint = 3 },
+            new GlyphInfo { Cluster = 4, Codepoint = 4 },
+        };
+        var positions = new[]
+        {
+            new GlyphPosition { XAdvance = 120 },
+            new GlyphPosition { XAdvance = 100 },
+            new GlyphPosition { XAdvance = 0 },
+            new GlyphPosition { XAdvance = 110 },
+        };
+        var format = new TestMeasurableFormat();
+        var extent = FormatPieceExtent.Build(default, infos, positions, format, 10, text);
+
+        // Char offsets inside clusters snap to the start of the cluster.
+        Assert.Equal(0, extent.FindGlyphIndexForChar(0));
+        Assert.Equal(0, extent.FindGlyphIndexForChar(1));
+        Assert.Equal(1, extent.FindGlyphIndexForChar(2));
+        Assert.Equal(1, extent.FindGlyphIndexForChar(3));
+        Assert.Equal(3, extent.FindGlyphIndexForChar(4));
+        Assert.Equal(4, extent.FindGlyphIndexForChar(5));
+
+        // Multi-glyph cluster [1, 3) stays together.
+        Assert.Equal(1, extent.GetClusterEndGlyph(0));
+        Assert.Equal(3, extent.GetClusterEndGlyph(1));
+        Assert.Equal(4, extent.GetClusterEndGlyph(3));
+
+        var left = extent.Slice(0, 1);
+        var middle = extent.Slice(1, 2);
+        var right = extent.Slice(3);
+
+        Assert.Equal(2, left.CharLength);
+        Assert.Equal(1, left.GlyphLength);
+        Assert.Equal(120, left.Width);
+
+        Assert.Equal(2, middle.CharLength);
+        Assert.Equal(2, middle.GlyphLength);
+        Assert.Equal(100, middle.Width);
+
+        Assert.Equal(1, right.CharLength);
+        Assert.Equal(1, right.GlyphLength);
+        Assert.Equal(110, right.Width);
+    }
+
+    [Fact]
+    public void HarfBuzzFont_WrapsLigaturesAndCombiningClusters_WithoutIndexMismatch()
+    {
+        // LiberationSans shapes "fi"/"fl" ligatures (2 chars -> 1 glyph) and combining marks (2 chars -> 2 glyphs).
+        const string text = "fi fl office waffle a\u0301b\u0301c\u0301 final";
+        var box = CreateFontBox(text, width: 70f, fontSize: 16);
+
+        Assert.True(box.Buffer.Height > 0f);
+
+        // Every character index across wrapped lines must resolve cleanly without out-of-range or NaN.
+        var maxLineY = 0f;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var rect = box.GetCharRect(i);
+            Assert.True(rect.Height > 0f);
+            Assert.True(rect.X >= 0f);
+            if (rect.Y > maxLineY)
+                maxLineY = rect.Y;
+        }
+
+        Assert.True(maxLineY > 0f, "Expected text to wrap across multiple lines at width=70.");
+
+        var glyphCount = 0;
+        using var enumerator = box.EnumerateInScope();
+        while (enumerator.MoveNext())
+            glyphCount++;
+
+        Assert.True(glyphCount > 0);
+    }
+
+    [Fact]
+    public void HarfBuzzFont_PreservesMultiCharClusterBoundaries_WhenWrapping()
+    {
+        using var format = new TestFontFormat(fontSize: 20);
+        // Combining marks ('a' + '\u0301' -> single precomposed glyph in HarfBuzz) yield fewer glyphs than UTF-16 chars.
+        const string text = "a\u0301e\u0301 a\u0301e\u0301";
+        var shaped = FontFormatHelper.Calculate(text.AsSpan(), format, scale: 100);
+
+        Assert.True(shaped.GlyphLength < text.Length,
+            $"Expected HarfBuzz cluster composition to yield fewer glyphs ({shaped.GlyphLength}) than chars ({text.Length}).");
+
+        // Width large enough for first "a\u0301e\u0301 " (5 chars), too narrow for both words.
+        var firstWordEndGlyph = shaped.FindGlyphIndexForChar(5);
+        var firstWordPlusSpaceWidth = shaped.CalculateSliceWidth(0, firstWordEndGlyph) / 100f;
+        var fullWidth = shaped.Width / 100f;
+        var wrapWidth = (firstWordPlusSpaceWidth + fullWidth) / 2f;
+
+        var box = CreateFontBox(text, width: wrapWidth, fontSize: 20);
+
+        var line1Y = box.GetCharRect(0).Y;
+        var line2Y = box.GetCharRect(5).Y;
+        Assert.True(line2Y > line1Y, "Expected second word to wrap onto the second line.");
+        Assert.Equal(0f, box.GetCharRect(5).X);
+    }
+
+    [Fact]
+    public void LongWordAfterExistingContent_MovesToNewLineBeforeEmergencyBreaking()
+    {
+        // Line width = 100 (10 chars). "Hi " (30px) fits on line 1.
+        // "Supercalifragilistic" (200px) must NOT split onto the remaining 70px of line 1;
+        // it must move to line 2 and break at 100px ("Supercalif" on line 2, "ragilistic" on line 3).
+        const string text = "Hi Supercalifragilistic";
+        var box = CreateMeasurableBox(text, width: 100f);
+
+        Assert.Equal(60f, box.Buffer.Height);
+
+        // "Hi " on line 1 (Y = 0)
+        Assert.Equal(0f, box.GetCharRect(0).Y);
+        Assert.Equal(0f, box.GetCharRect(0).X);
+
+        // 'S' (index 3) starts line 2 (Y = 20, X = 0)
+        var sRect = box.GetCharRect(3);
+        Assert.Equal(20f, sRect.Y);
+        Assert.Equal(0f, sRect.X);
+
+        // 'r' in "ragilistic" (index 13) starts line 3 (Y = 40, X = 0)
+        var rRect = box.GetCharRect(13);
+        Assert.Equal(40f, rRect.Y);
+        Assert.Equal(0f, rRect.X);
+    }
+
+    [Fact]
+    public void LongWordOnFreshLine_BreaksAtOverflowAndResumesNormalWrapping()
+    {
+        // "Supercalifragilistic ok" at width = 100 (10 chars):
+        // Line 1: "Supercalif" (Y=0)
+        // Line 2: "ragilistic" (Y=20) -- fits exactly 100px, wait: "ragilistic " is 110px > 100px!
+        // With trailing space clamped on line 2, "ok" starts line 3 (Y=40, X=0).
+        const string text = "Supercalifragilistic ok";
+        var box = CreateMeasurableBox(text, width: 100f);
+
+        Assert.Equal(60f, box.Buffer.Height);
+        Assert.Equal(0f, box.GetCharRect(0).Y);
+        Assert.Equal(20f, box.GetCharRect(10).Y);
+        Assert.Equal(0f, box.GetCharRect(10).X);
+        Assert.Equal(40f, box.GetCharRect(21).Y);
+        Assert.Equal(0f, box.GetCharRect(21).X);
+    }
+
+    [Fact]
+    public void WidthNarrowerThanSingleGlyph_AdvancesOneClusterPerLineWithoutOverflowCrash()
+    {
+        const string text = "ABC";
+        var box = CreateMeasurableBox(text, width: 5f, charWidth: 10f);
+
+        Assert.Equal(60f, box.Buffer.Height);
+        Assert.Equal(0f, box.GetCharRect(0).Y);
+        Assert.Equal(20f, box.GetCharRect(1).Y);
+        Assert.Equal(40f, box.GetCharRect(2).Y);
+    }
+
+    [Fact]
+    public void WordFollowedBySpaceExceedingLineWidth_BreaksWordAndClampsSpace()
+    {
+        // "Hello " = 60px > width 55px, "Hello" = 50px <= 55px.
+        // Emergency break keeps "Hello" on line 1, clamps " " to 5px, wraps "World" to line 2.
+        const string text = "Hello World";
+        var box = CreateMeasurableBox(text, width: 55f, charWidth: 10f);
+
+        Assert.Equal(40f, box.Buffer.Height);
+        Assert.Equal(0f, box.GetCharRect(0).Y);
+        Assert.Equal(20f, box.GetCharRect(6).Y);
+        Assert.Equal(0f, box.GetCharRect(6).X);
+    }
+
+    [Fact]
+    public void HarfBuzzFont_NarrowEmergencyWrap_DoesNotRecurseInfinitelyOrSplitClusters()
+    {
+        const string text = "fi\u0301Supercalifragilistic";
+        var box = CreateFontBox(text, width: 25f, fontSize: 16);
+
+        Assert.True(box.Buffer.Height > 0f);
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var rect = box.GetCharRect(i);
+            Assert.True(rect.Height > 0f);
+        }
+    }
+}

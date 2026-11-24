@@ -98,27 +98,27 @@ public class TextBox
     }
 
     public int GetIndexAt(float x, float y) 
-        => Buffer.GetIndexAt(x - X, y - Y - Scrolled);
+        => Buffer.GetIndexAt(x - X, y - Y + Scrolled);
 
     public int GetIndexAt(Vector2 position)
         => GetIndexAt(position.X, position.Y);
 
     public void UpdateCaret(float x, float y) 
-        => Buffer.UpdateCaret(x - X, y - Y - Scrolled);
+        => Buffer.UpdateCaret(x - X, y - Y + Scrolled);
 
     public void UpdateCaret(Vector2 position)
         => UpdateCaret(position.X, position.Y);
 
     public void UpdateCaret(float startX, float startY, float endX, float endY)
         => Buffer.UpdateCaret(
-            startX - X, startY - Y - Scrolled,
-            endX - X, endY - Y - Scrolled);
+            startX - X, startY - Y + Scrolled,
+            endX - X, endY - Y + Scrolled);
 
     public void UpdateCaret(Vector2 startPosition, Vector2 endPosition)
         => UpdateCaret(startPosition.X, startPosition.Y, endPosition.X, endPosition.Y);
 
     public void ExtendCaret(float x, float y)
-        => Buffer.ExtendCaret(x - X, y - Y - Scrolled);
+        => Buffer.ExtendCaret(x - X, y - Y + Scrolled);
 
     public void ExtendCaret(Vector2 position)
         => ExtendCaret(position.X, position.Y);
@@ -133,7 +133,7 @@ public class TextBox
         return rect with
         {
             X = rect.X + X,
-            Y = rect.Y + Y + Scrolled
+            Y = rect.Y + Y - Scrolled
         };
     }
 
@@ -179,7 +179,7 @@ public ref struct TextBoxGlyphEnumerator
         return raw with
         {
             X = raw.X + _boxX,
-            Y = raw.Y + _boxY + _scrolledY
+            Y = raw.Y + _boxY - _scrolledY
         };
     }
     
@@ -219,7 +219,7 @@ public ref struct TextBoxSelectionRectEnumerator
         return raw with
         {
             X = raw.X + _boxX,
-            Y = raw.Y + _boxY + _scrolledY
+            Y = raw.Y + _boxY - _scrolledY
         };
     }
 }
