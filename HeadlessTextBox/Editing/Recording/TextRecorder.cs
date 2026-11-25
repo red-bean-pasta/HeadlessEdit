@@ -46,13 +46,17 @@ public class TextRecorder
         ReadOnlySpan<char> textRemoved, 
         TextUnit backspaceUnit)
     {
-        Debug.Assert(backspaceUnit.Start + backspaceUnit.Count == _refBuffer.Length);
+        if (backspaceUnit.Count > 0)
+            Debug.Assert(backspaceUnit.Start + backspaceUnit.Count == _refBuffer.Length);
 
         var (addStart, addLength) = _textBuffer.Append(textRemoved);
         
         var position = caretBefore.Length > 0 ? caretBefore.Left : caretBefore.Start - 1;
         Debug.Assert(position >= 0);
         var (refStart, refCount) = _refBuffer.Append(new TextBufferRef(position, addStart, addLength));
+
+        if (backspaceUnit.Count <= 0)
+            return backspaceUnit with { Start = refStart, Count = refCount };
         
         return backspaceUnit with { Count = backspaceUnit.Count + refCount };
     }
@@ -61,6 +65,9 @@ public class TextRecorder
     public void Prune(TextUnit baseUnit)
     {
         var firstRefIndex = baseUnit.Start;
+        if (firstRefIndex >= _refBuffer.Length)
+            return;
+
         var firstCharIndex = _refBuffer.GetSpan(firstRefIndex, 1)[0].Start;
         
         var pruneRefLength = firstRefIndex - 0;
@@ -75,11 +82,12 @@ public class TextRecorder
         ReadOnlySpan<char> text, 
         TextUnit unit)
     {
-        Debug.Assert(unit.Start + unit.Count == _refBuffer.Length);
+        if (unit.Count > 0)
+            Debug.Assert(unit.Start + unit.Count == _refBuffer.Length);
         
         var (addStart, addLength) = _textBuffer.Append(text);
         
-        if (unit.Count > 0 && CheckIfExtendable(caretBefore))
+        if (unit.Count > 0 && CheckIfExtendable(caretBefore, addStart, addLength))
         {
             _refBuffer.ExtendLastRef(text.Length);
             return unit;
@@ -94,12 +102,14 @@ public class TextRecorder
         return unit with { Count = unit.Count + refCount };
     }
 
-    private bool CheckIfExtendable(Caret caret)
+    private bool CheckIfExtendable(Caret caret, int addStart, int addLength)
     {
         var last = _refBuffer.LastRef;
         if (last.Position + last.Length != caret.Left)
             return false;
-        if (last.Start + last.Length != _refBuffer.Length)
+        if (last.Start + last.Length != addStart)
+            return false;
+        if (!_textBuffer.IsContiguous(last.Start, last.Length + addLength))
             return false;
         return true;
     }

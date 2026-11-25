@@ -24,24 +24,40 @@ public class RecordManager: CeiledStack<Record>
     }
 
 
-    public Document Undo(SourceBuffer storage, Document document)
+    public bool TryUndo(
+        SourceBuffer storage,
+        Document document,
+        out Document updatedDocument,
+        out Caret updatedCaret)
     {
         if (!Pop(out var record))
-            return document;
+        {
+            updatedDocument = document;
+            updatedCaret = default;
+            return false;
+        }
 
-        document = UndoRedoHelper.Undo(record, _textRecorder, _formatRecorder, storage, document);
+        (updatedDocument, updatedCaret) = UndoRedoHelper.Undo(record, _textRecorder, _formatRecorder, storage, document);
         _redoStack.Add(record);
-        return document;
+        return true;
     }
-    
-    public Document Redo(SourceBuffer storage, Document document)
+
+    public bool TryRedo(
+        SourceBuffer storage,
+        Document document,
+        out Document updatedDocument,
+        out Caret updatedCaret)
     {
         if (!_redoStack.Pop(out var record))
-            return document;
+        {
+            updatedDocument = document;
+            updatedCaret = default;
+            return false;
+        }
 
-        document = UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage, document);
+        (updatedDocument, updatedCaret) = UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage, document);
         Add(record);
-        return document;
+        return true;
     }
     
     
@@ -62,7 +78,7 @@ public class RecordManager: CeiledStack<Record>
         ReadOnlySpan<FormatPiece> format,
         bool forceNewRecord)
     {
-        if (forceNewRecord || !CheckInsertMergeable()) 
+        if (forceNewRecord || !CheckInsertMergeable(caretBefore)) 
             AddNewEmptyRecord(caretBefore);
         
         GetCurrentValue(out var record);
@@ -74,12 +90,15 @@ public class RecordManager: CeiledStack<Record>
         UpdateCurrentRecord(updatedRecord);
     }
 
-    private bool CheckInsertMergeable()
+    private bool CheckInsertMergeable(Caret caretBefore)
     {
         if (!base.GetCurrentValue(out var last))
             return false;
 
         if (CheckIfFormatChangeOnly(last))
+            return false;
+
+        if (last.CaretBefore.Left + _textRecorder.CalculateUnitLength(last.InsertedText) != caretBefore.Left)
             return false;
         
         return true;
@@ -99,19 +118,23 @@ public class RecordManager: CeiledStack<Record>
         ReadOnlySpan<FormatPiece> formatAttached,
         bool forceNewRecord)
     {
-        if (forceNewRecord || !CheckDeleteMergeable()) 
+        if (forceNewRecord || !CheckDeleteMergeable(caretBefore)) 
             AddNewEmptyRecord(caretBefore);
         
         GetCurrentValue(out var record);
+        var removedLengthBefore = _textRecorder.CalculateUnitLength(record.RemovedText);
         var updatedRecord = record with
         {
             RemovedText = _textRecorder.ExtendDelete(caretBefore, textDeleted, record.RemovedText),
-            RemovedFormat = _formatRecorder.ExtendRemove(caretBefore.Left, formatAttached, record.RemovedFormat)
+            RemovedFormat = _formatRecorder.ExtendRemove(
+                caretBefore.Left + removedLengthBefore,
+                formatAttached,
+                record.RemovedFormat)
         };
         UpdateCurrentRecord(updatedRecord);
     }
 
-    private bool CheckDeleteMergeable()
+    private bool CheckDeleteMergeable(Caret caretBefore)
     {
         if (!GetCurrentValue(out var last))
             return false;
@@ -120,6 +143,9 @@ public class RecordManager: CeiledStack<Record>
             return false;
 
         if (CheckIfFormatChangeOnly(last))
+            return false;
+
+        if (last.CaretBefore.Left != caretBefore.Left)
             return false;
 
         return true;
@@ -132,21 +158,34 @@ public class RecordManager: CeiledStack<Record>
         ReadOnlySpan<FormatPiece> formatAttached,
         bool forceNewRecord)
     {
-        if (forceNewRecord || !CheckBackspaceMergeable()) 
+        if (forceNewRecord || !CheckBackspaceMergeable(caretBefore)) 
             AddNewEmptyRecord(caretBefore);
         
         GetCurrentValue(out var record);
+        var position = caretBefore.Length > 0 ? caretBefore.Left : caretBefore.Start - 1;
         var updatedRecord = record with
         {
             RemovedText = _textRecorder.ExtendBackspace(caretBefore, textRemoved, record.RemovedText),
-            RemovedFormat = _formatRecorder.ExtendBackspace(caretBefore.Left, formatAttached, record.RemovedFormat)
+            RemovedFormat = _formatRecorder.ExtendBackspace(position, formatAttached, record.RemovedFormat)
         };
         UpdateCurrentRecord(updatedRecord);
     }
     
-    private bool CheckBackspaceMergeable()
+    private bool CheckBackspaceMergeable(Caret caretBefore)
     {
-        return CheckDeleteMergeable();
+        if (!GetCurrentValue(out var last))
+            return false;
+
+        if (last.InsertedText.Count > 0)
+            return false;
+
+        if (CheckIfFormatChangeOnly(last))
+            return false;
+
+        if (caretBefore.Left + _textRecorder.CalculateUnitLength(last.RemovedText) != last.CaretBefore.Right)
+            return false;
+
+        return true;
     }
 
 
@@ -159,7 +198,7 @@ public class RecordManager: CeiledStack<Record>
         bool forceNewRecord)
     {
         Delete(caretBefore, textDeleted, formatDeleted, forceNewRecord);
-        Insert(caretBefore, textInserted, formatInserted, forceNewRecord);
+        Insert(caretBefore, textInserted, formatInserted, forceNewRecord: false);
     }
     
     public void Replace(
@@ -171,7 +210,7 @@ public class RecordManager: CeiledStack<Record>
         bool forceNewRecord)
     {
         Delete(caretBefore, textDeleted, formatDeleted, forceNewRecord);
-        Insert(caretBefore, textInserted, formatInserted, forceNewRecord);
+        Insert(caretBefore, textInserted, formatInserted, forceNewRecord: false);
     }
 
 
@@ -199,7 +238,7 @@ public class RecordManager: CeiledStack<Record>
         var updatedRecord = record with
         {
             RemovedFormat = _formatRecorder.ExtendRemove(caretBefore.Left, formatOverriden, record.RemovedFormat),
-            AppliedFormat = _formatRecorder.ExtendApply(caretBefore.Left, formatApplied, record.RemovedFormat)
+            AppliedFormat = _formatRecorder.ExtendApply(caretBefore.Left, formatApplied, record.AppliedFormat)
         };
         UpdateCurrentRecord(updatedRecord);
     }
@@ -257,7 +296,7 @@ public class RecordManager: CeiledStack<Record>
 
     private static bool CheckIfFormatChangeOnly(Record record)
     {
-        if (record.InsertedText.Count > 0 || record.RemovedFormat.Count > 0)
+        if (record.InsertedText.Count > 0 || record.RemovedText.Count > 0)
             return false;
 
         if (record.RemovedFormat.Count > 0 || record.AppliedFormat.Count > 0)

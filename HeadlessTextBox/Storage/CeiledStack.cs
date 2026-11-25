@@ -56,13 +56,7 @@ public class CeiledStack<T>
             return false;
         }
 
-        if (Count < Capacity)
-        {
-            value = Items[0];
-            return true;
-        }
-        
-        value = Items[CurrentIndex + 1];
+        value = Items[Wrap(Next - Count, Capacity)];
         return true;
     }
     
@@ -80,7 +74,7 @@ public class CeiledStack<T>
         
         Count--;
         Next--;
-        Wrap(Next, Capacity);
+        Next = Wrap(Next, Capacity);
     }
     
     protected void MoveToNextSlot()

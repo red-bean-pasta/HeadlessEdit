@@ -2,6 +2,7 @@ using System.Diagnostics;
 using HeadlessTextBox.Compositing.Storage;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Utils;
+using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Compositing.Contracts;
 
@@ -54,20 +55,105 @@ public class SourceBuffer
         _format.Insert(index, text.Length, format);
     }
     
-    public void Insert(
-        int index, 
-        ReadOnlySpan<char> text,
-        IEnumerable<FormatPiece> format)
+    public static void ValidateFormatPieces(int expectedLength, ReadOnlySpan<FormatPiece> format)
     {
+        var totalLength = 0;
+        foreach (var piece in format)
+        {
+            AssertException.ThrowIf(piece.Length < 0, "FormatPiece length cannot be negative.");
+            totalLength += piece.Length;
+        }
+
+        AssertException.ThrowIf(
+            totalLength != expectedLength,
+            "Total format length must match text length.");
+    }
+
+    public void Insert(
+        int index,
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<FormatPiece> format)
+    {
+        if (index < 0 || index > Length)
+            throw new ArgumentOutOfRangeException(nameof(index));
+
+        ValidateFormatPieces(text.Length, format);
+        if (text.IsEmpty)
+            return;
+
         _text.Insert(index, text);
 
         var pos = index;
         foreach (var piece in format)
         {
+            if (piece.Length == 0)
+                continue;
+
             _format.Insert(pos, piece.Length, piece.Format);
             pos += piece.Length;
         }
     }
+
+    public void Insert(
+        int index, 
+        ReadOnlySpan<char> text,
+        IEnumerable<FormatPiece> format)
+    {
+        if (index < 0 || index > Length)
+            throw new ArgumentOutOfRangeException(nameof(index));
+
+        if (text.IsEmpty)
+        {
+            foreach (var piece in format)
+            {
+                AssertException.ThrowIf(piece.Length < 0, "FormatPiece length cannot be negative.");
+                AssertException.ThrowIf(piece.Length != 0, "Total format length must match text length.");
+            }
+            return;
+        }
+
+        _text.Insert(index, text);
+
+        var pos = index;
+        foreach (var piece in format)
+        {
+            AssertException.ThrowIf(piece.Length < 0, "FormatPiece length cannot be negative.");
+            if (piece.Length == 0)
+                continue;
+
+            _format.Insert(pos, piece.Length, piece.Format);
+            pos += piece.Length;
+        }
+
+        AssertException.ThrowIf(
+            pos - index != text.Length,
+            "Total format length must match text length.");
+    }
+
+    public void CopyTextTo(int start, int length, Span<char> destination)
+    {
+        if (start < 0 || length < 0 || start + length > Length)
+            throw new ArgumentOutOfRangeException(nameof(start));
+        if (destination.Length < length)
+            throw new ArgumentException("Destination span is shorter than requested slice length.", nameof(destination));
+
+        if (length == 0)
+            return;
+
+        var written = 0;
+        using var enumerator = _text.SlicedEnumerate(start, length);
+        foreach (var pieceSpan in enumerator)
+        {
+            pieceSpan.CopyTo(destination.Slice(written));
+            written += pieceSpan.Length;
+        }
+
+        AssertException.ThrowIf(written != length);
+    }
+
+    [MustDisposeResource]
+    public FormatTree.NodeEnumerator SliceEnumerateFormatPieces(int start, int length)
+        => _format.SliceEnumeratePieces(start, length);
 
     public void Remove(int index, int length)
     {

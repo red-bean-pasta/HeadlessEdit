@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Compositing.Contracts;
@@ -192,6 +193,9 @@ public class TextManager
             // EnforceNextUndoNew(); // Selection already triggered OnCaretMoved() and EnforceNextUndoNew()
             Delete();
         }
+
+        if (text.IsEmpty)
+            return;
         
         var format = _storage.Insert(_caret.Left, text);
         _document = _document.Insert(_caret.Left, text.Length, _storage);
@@ -205,13 +209,18 @@ public class TextManager
     
     public void Insert(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
     {
+        SourceBuffer.ValidateFormatPieces(text.Length, formats);
+
         if (_caret.Length > 0)
         {
             // EnforceNextUndoNew(); // Selection already triggered OnCaretMoved() and EnforceNextUndoNew()
             Delete();
         }
+
+        if (text.IsEmpty)
+            return;
         
-        _storage.Insert(_caret.Left, text);
+        _storage.Insert(_caret.Left, text, formats);
         _document = _document.Insert(_caret.Left, text.Length, _storage);
 
         RecordInsert(text, formats);
@@ -251,15 +260,44 @@ public class TextManager
 
     public void Move(int dest)
     {
-        AssertException.ThrowIf(_caret.Selection <= 0);
-        
-        EnforceNextUndoNew();
-        var moved = _storage.Slice(_caret.Left, _caret.Length);
-        Delete();
-        _caret = new Caret(dest, 0);
-        Insert(moved.GetTextSpan());
-        
-        EnforceNextUndoNew();
+        AssertException.ThrowIf(_caret.Length <= 0);
+        if (dest < 0 || dest > _storage.Length)
+            throw new ArgumentOutOfRangeException(nameof(dest));
+
+        if (_caret.CheckInRange(dest))
+            return;
+
+        var originalCaret = _caret;
+        var movedLength = originalCaret.Length;
+
+        var rentedText = ArrayPool<char>.Shared.Rent(movedLength);
+        try
+        {
+            var movedText = rentedText.AsSpan(0, movedLength);
+            _storage.CopyTextTo(originalCaret.Left, movedLength, movedText);
+            using var movedFormats = FlattenFormatPieces(
+                _storage.SliceEnumerateFormatPieces(originalCaret.Left, movedLength));
+
+            var adjustedDest = dest > originalCaret.Right
+                ? dest - movedLength
+                : dest;
+
+            EnforceNextUndoNew();
+            Delete();
+
+            EnforceNextUndoNew();
+            _caret = new Caret(adjustedDest, 0);
+            Insert(movedText, movedFormats.AsSpan());
+
+            // Preserve both moved range and original selection direction.
+            var movedStart = adjustedDest + (originalCaret.Start - originalCaret.Left);
+            _caret = new Caret(movedStart, originalCaret.Selection);
+            EnforceNextUndoNew();
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rentedText, clearArray: true);
+        }
     }
 
     public void Paste(ReadOnlySpan<char> text)
@@ -273,31 +311,29 @@ public class TextManager
 
     public void Undo()
     {
-        _document = _undoRedoManager.Undo(_storage, _document);
+        if (!_undoRedoManager.TryUndo(_storage, _document, out var document, out var caret))
+            return;
+
+        _document = document;
+        _caret = caret;
+        EnforceNextUndoNew();
     }
 
     public void Redo()
     {
-        _document = _undoRedoManager.Redo(_storage, _document);
+        if (!_undoRedoManager.TryRedo(_storage, _document, out var document, out var caret))
+            return;
+
+        _document = document;
+        _caret = caret;
+        EnforceNextUndoNew();
     }
 
 
     // Undo and redo management
     private void RecordInsert(ReadOnlySpan<char> inserted, ReadOnlySpan<FormatPiece> formats)
     {
-        _undoRedoManager.Insert(_caret, inserted, formats, !CheckAppendInsertUndo(_caret));
-    }
-    
-    private bool CheckAppendInsertUndo(Caret caretBefore)
-    {
-        if (!CheckAppendUndoBase())
-            return false;
-
-        _undoRedoManager.GetCurrentValue(out var record);
-        if (record.CaretBefore.Left + record.InsertedText.Count != caretBefore.Left)
-            return false;
-        
-        return true;
+        _undoRedoManager.Insert(_caret, inserted, formats, ConsumeForceNewRecord());
     }
     
     private ReadOnlySpan<char> RecordDelete()
@@ -305,23 +341,8 @@ public class TextManager
         var slice = _storage.Slice(_caret.Left, Math.Max(_caret.Length, 1));
         var deletedText = slice.GetTextSpan();
         using var deletedFormats = FlattenFormatPieces(slice);
-        _undoRedoManager.Delete(_caret, deletedText, deletedFormats.AsSpan(), !CheckAppendDeleteUndo(_caret));
+        _undoRedoManager.Delete(_caret, deletedText, deletedFormats.AsSpan(), ConsumeForceNewRecord());
         return deletedText;
-    }
-    
-    private bool CheckAppendDeleteUndo(Caret caretBefore)
-    {
-        if (!CheckAppendUndoBase())
-            return false;
-
-        _undoRedoManager.GetCurrentValue(out var record);
-        if (record.InsertedText.Count > 0)
-            return false;
-        
-        if (record.CaretBefore.Left != caretBefore.Left)
-            return false;
-        
-        return true;
     }
     
     private ReadOnlySpan<char> RecordBackspace()
@@ -331,36 +352,16 @@ public class TextManager
             : _storage.Slice(_caret.Left, _caret.Length);
         var backspacedText = slice.GetTextSpan();
         using var backspacedFormats = FlattenFormatPieces(slice);
-        _undoRedoManager.Backspace(_caret, backspacedText, backspacedFormats.AsSpan(), !CheckAppendBackspaceUndo(_caret));
+        _undoRedoManager.Backspace(_caret, backspacedText, backspacedFormats.AsSpan(), ConsumeForceNewRecord());
         return backspacedText;
     }
-
-    private bool CheckAppendBackspaceUndo(Caret caretBefore)
+    
+    private bool ConsumeForceNewRecord()
     {
-        if (!CheckAppendUndoBase())
-            return false;
-        
-        _undoRedoManager.GetCurrentValue(out var record);
-        if (record.InsertedText.Count > 0)
-            return false;
-    
-        if (caretBefore.Left + record.RemovedText.Count != record.CaretBefore.Right)
-            return false;
-    
-        return true;
-    }
-    
-    private bool CheckAppendUndoBase()
-    {
-        if (_newRecordForced)
-        {
-            _newRecordForced = false;
-            return false;
-        }
-    
-        if (!_undoRedoManager.GetCurrentValue(out _))
+        if (!_newRecordForced)
             return false;
 
+        _newRecordForced = false;
         return true;
     }
     
@@ -372,11 +373,17 @@ public class TextManager
 
     [MustDisposeResource]
     private static RentedList<FormatPiece> FlattenFormatPieces(in SourceRef source)
+        => FlattenFormatPieces(source.EnumerateFormatPieces());
+
+    [MustDisposeResource]
+    private static RentedList<FormatPiece> FlattenFormatPieces(FormatTree.NodeEnumerator enumerator)
     {
         var rented = new RentedList<FormatPiece>(8);
-        using var enumerator = source.EnumerateFormatPieces();
-        foreach (var piece in enumerator)
-            rented.Add(piece);
+        using (enumerator)
+        {
+            foreach (var piece in enumerator)
+                rented.Add(piece);
+        }
         return rented;
     }
 }

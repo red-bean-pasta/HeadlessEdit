@@ -60,6 +60,9 @@ public class FormatRecorder
     public void Prune(FormatUnit baseUnit)
     {
         var firstIndex = baseUnit.Start;
+        if (firstIndex >= _formatBuffer.Length)
+            return;
+
         var pruneLength = firstIndex - 0;
         _formatBuffer.Prune(pruneLength);
     }
@@ -73,7 +76,7 @@ public class FormatRecorder
         if (unit.Count <= 0)
         {
             var (addStart, addLength) = AppendFormatsToBuffer(position, formats);
-            return unit with { Start = addStart, Count = addLength };
+            return addLength > 0 ? unit with { Start = addStart, Count = addLength } : unit;
         }
 
         Debug.Assert(unit.Start + unit.Count == _formatBuffer.Length);
@@ -87,13 +90,18 @@ public class FormatRecorder
         ReadOnlySpan<FormatPiece> formats)
     {
         var start = -1; var length = 0;
+        var currentPosition = position;
         foreach (var format in formats)
         {
-            var piece = new FormatBufferPiece(position, format.Length, format.Format);
+            if (format.Length == 0)
+                continue;
+
+            var piece = new FormatBufferPiece(currentPosition, format.Length, format.Format);
             var (addStart, addLength) = _formatBuffer.AppendFormat(piece);
             
             if (start < 0) start = addStart;
             length += addLength;
+            currentPosition += format.Length;
         }
         return (start, length);
     }
@@ -104,11 +112,16 @@ public class FormatRecorder
         ReadOnlySpan<FormatPiece> formats)
     {
         var length = 0;
+        var currentPosition = position;
         foreach (var format in formats)
         {
-            var piece = new FormatBufferPiece(position, format.Length, format.Format);
+            if (format.Length == 0)
+                continue;
+
+            var piece = new FormatBufferPiece(currentPosition, format.Length, format.Format);
             var merged = _formatBuffer.MergeAppendFormat(piece);
             if (!merged) length++;
+            currentPosition += format.Length;
         }
         return length;
     }

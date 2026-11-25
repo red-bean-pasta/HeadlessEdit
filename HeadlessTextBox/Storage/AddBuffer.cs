@@ -1,3 +1,4 @@
+using HeadlessTextBox.Utils;
 using HeadlessTextBox.Utils.Extensions;
 
 namespace HeadlessTextBox.Storage;
@@ -39,6 +40,9 @@ public class AddBuffer<T>
 
     public ReadOnlyMemory<T> GetMemory(int start, int length)
     {
+        if (length == 0)
+            return ReadOnlyMemory<T>.Empty;
+
         var chunkIndex = FindChunk(start);
         var previousSum = chunkIndex == 0 ? 0 : ChunkSums[chunkIndex - 1];
         var relativeStart = start - previousSum;
@@ -90,6 +94,20 @@ public class AddBuffer<T>
         ChunkSums.RemoveRange(0, chunkIndex);
         for (var i = 0; i < ChunkSums.Count; i++) 
             ChunkSums[i] -= chunkSum;
+    }
+
+
+    /// <summary>
+    /// Returns whether the range [<paramref name="start"/>, <paramref name="start"/> + <paramref name="length"/>)
+    /// resides within a single contiguous backing chunk.
+    /// </summary>
+    public bool IsContiguous(int start, int length)
+    {
+        AssertException.ThrowIf(start < 0 || length < 0 || start + length > Length);
+        if (length <= 1)
+            return true;
+
+        return FindChunk(start) == FindChunk(start + length - 1);
     }
 
 

@@ -77,7 +77,7 @@ public class FormatBuffer : AddBuffer<FormatBufferPiece>
     {
         var last = LastItem;
         
-        if (last.Format != format.Format)
+        if (!last.Format.Equals(format.Format))
         {
             AppendFormat(format);
             return false;

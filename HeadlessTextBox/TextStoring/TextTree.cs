@@ -68,52 +68,34 @@ public class TextTree: Node<TextPiece>
         if (value.Length <= 0)
             return;
 
-        if (insertIndex < LeftLength || insertIndex > BeforeRightLength)
+        // Only coalesce at Value's exact boundaries in document order; reordering by buffer
+        // Start corrupts reverse-order insertions (e.g., undoing merged deletes or prepending).
+        if (insertIndex == LeftLength && TryMergePieces(value, Value, out var prepended))
         {
-            base.Insert(value, insertIndex);
+            Value = prepended;
+            Recalculate();
             return;
         }
 
-        if (!TryMergePieces(Value, value, out var merged))
+        if (insertIndex == BeforeRightLength && TryMergePieces(Value, value, out var appended))
         {
-            base.Insert(value, insertIndex);
+            Value = appended;
+            Recalculate();
             return;
         }
 
-        Value = merged;
-        Recalculate();
+        base.Insert(value, insertIndex);
     }
-    
-    private static bool TryMergePieces(TextPiece a, TextPiece b, out TextPiece merged)
+
+    private static bool TryMergePieces(TextPiece left, TextPiece right, out TextPiece merged)
     {
-        if (a.Source != b.Source)
+        if (left.Source != right.Source || left.Start + left.Length != right.Start)
         {
             merged = default;
             return false;
         }
 
-        TextPiece left, right;
-        if (a.Start <= b.Start)
-        {
-            left = a; 
-            right = b;
-        }
-        else
-        {
-            left = b; 
-            right = a;
-        }
-
-        if (left.Start + left.Length < right.Start)
-        {
-            merged = default;
-            return false;
-        }
-        
-        var start = left.Start;
-        var end = Math.Max(left.Start + left.Length, right.Start + right.Length);
-        var length = end - start;
-        merged = new TextPiece(start, length, left.Source);
+        merged = new TextPiece(left.Start, left.Length + right.Length, left.Source);
         return true;
     }
 }
