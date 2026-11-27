@@ -113,6 +113,19 @@ public class TextBoxLayoutTests
     }
 
     [Fact]
+    public void ChangeSize_WhenViewportGrowsToFitContent_ClampsScrolledToZero()
+    {
+        var text = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6";
+        var box = CreateTextBox(text, width: 200f, height: 40f, x: 0f, y: 0f);
+
+        box.Scroll(60f);
+        Assert.Equal(60f, box.Scrolled);
+
+        box.ChangeSize(200f, 200f);
+        Assert.Equal(0f, box.Scrolled);
+    }
+
+    [Fact]
     public void GetIndexAt_ReturnsExpectedCharacterIndex()
     {
         var box = CreateTextBox("Hello", width: 200f, height: 100f, x: 10f, y: 20f);

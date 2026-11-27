@@ -41,8 +41,12 @@ public class SourceBuffer
         int index, 
         ReadOnlySpan<char> text)
     {
-        _text.Insert(index, text);
+        if (index < 0 || index > Length)
+            throw new ArgumentOutOfRangeException(nameof(index));
+
+        // Extend format first so an empty FormatTree fails before mutating _text.
         var format = _format.Extend(index, text.Length);
+        _text.Insert(index, text);
         return format;
     }
     
@@ -51,6 +55,13 @@ public class SourceBuffer
         ReadOnlySpan<char> text,
         IFormat format)
     {
+        if (index < 0 || index > Length)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        ArgumentNullException.ThrowIfNull(format);
+
+        if (text.IsEmpty)
+            return;
+
         _text.Insert(index, text);
         _format.Insert(index, text.Length, format);
     }
@@ -132,32 +143,11 @@ public class SourceBuffer
         if (index < 0 || index > Length)
             throw new ArgumentOutOfRangeException(nameof(index));
 
-        if (text.IsEmpty)
-        {
-            foreach (var piece in format)
-            {
-                AssertException.ThrowIf(piece.Length < 0, "FormatPiece length cannot be negative.");
-                AssertException.ThrowIf(piece.Length != 0, "Total format length must match text length.");
-            }
-            return;
-        }
-
-        _text.Insert(index, text);
-
-        var pos = index;
+        using var rented = new RentedList<FormatPiece>(8);
         foreach (var piece in format)
-        {
-            AssertException.ThrowIf(piece.Length < 0, "FormatPiece length cannot be negative.");
-            if (piece.Length == 0)
-                continue;
+            rented.Add(piece);
 
-            _format.Insert(pos, piece.Length, piece.Format);
-            pos += piece.Length;
-        }
-
-        AssertException.ThrowIf(
-            pos - index != text.Length,
-            "Total format length must match text length.");
+        Insert(index, text, rented.AsSpan());
     }
 
     public void CopyTextTo(int start, int length, Span<char> destination)
@@ -243,7 +233,8 @@ public ref struct TextBufferEnumerator
 
     public bool MoveNext()
     {
-        if (_remainInTextSpan <= 0)
+        // Decrement before checking so _remainInTextSpan equals Current.Length on the first char of a span.
+        if (--_remainInTextSpan <= 0)
         {
             if (!_textEnumerator.MoveNext())
             {

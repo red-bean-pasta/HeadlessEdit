@@ -109,6 +109,9 @@ public static class LinePositionHelper
             AppendSplitWithTrailingWhitespace(width, right, emergencyBreakGlyph, lines, out right);
         }
 
+        if (right.GlyphLength == 0)
+            return;
+
         lines.AddNewLine();
         ShapeExtentToLine(width, right, lines, breakPoints, startCharIndex + extent.CharLength - right.CharLength);
     }

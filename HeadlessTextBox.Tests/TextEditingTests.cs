@@ -684,4 +684,65 @@ public class TextEditingTests
         Assert.Equal("AD", manager.Serialize().Text);
         AssertCharWidths(manager, 10f, 16f);
     }
+
+    [Fact]
+    public void DeleteSelection_AcrossTwoParagraphs_MergesParagraphsAndSupportsUndoRedo()
+    {
+        var box = CreateTextBox("abcde\nf");
+        Assert.Equal(40f, box.Buffer.Height);
+
+        box.Buffer.UpdateCaret(5, 2, toLeft: false); // "\nf"
+        box.Buffer.Delete();
+
+        Assert.Equal("abcde", box.Buffer.Serialize().Text);
+        Assert.Equal(20f, box.Buffer.Height);
+
+        box.Buffer.Undo();
+        Assert.Equal("abcde\nf", box.Buffer.Serialize().Text);
+        Assert.Equal(40f, box.Buffer.Height);
+
+        box.Buffer.Redo();
+        Assert.Equal("abcde", box.Buffer.Serialize().Text);
+        Assert.Equal(20f, box.Buffer.Height);
+    }
+
+    [Fact]
+    public void DeleteSelection_AcrossThreeParagraphs_MergesFirstAndLastAndSupportsUndoRedo()
+    {
+        var box = CreateTextBox("abcde\nfg\nhij");
+        Assert.Equal(60f, box.Buffer.Height);
+
+        box.Buffer.UpdateCaret(3, 7, toLeft: false); // "de\nfg\nh"
+        box.Buffer.Delete();
+
+        Assert.Equal("abcij", box.Buffer.Serialize().Text);
+        Assert.Equal(20f, box.Buffer.Height);
+
+        box.Buffer.Undo();
+        Assert.Equal("abcde\nfg\nhij", box.Buffer.Serialize().Text);
+        Assert.Equal(60f, box.Buffer.Height);
+
+        box.Buffer.Redo();
+        Assert.Equal("abcij", box.Buffer.Serialize().Text);
+        Assert.Equal(20f, box.Buffer.Height);
+    }
+
+    [Fact]
+    public void Insert_AtIndexZeroOnFormattedDocument_ExtendsFirstFormatAndSupportsUndoRedo()
+    {
+        var manager = CreateFormattedManager("Hello", 12f, 10f, 10f, 10f, 10f);
+        manager.UpdateCaret(0, 0, toLeft: false);
+        manager.Insert("XY".AsSpan());
+
+        Assert.Equal("XYHello", manager.Serialize().Text);
+        AssertCharWidths(manager, 12f, 12f, 12f, 10f, 10f, 10f, 10f);
+
+        manager.Undo();
+        Assert.Equal("Hello", manager.Serialize().Text);
+        AssertCharWidths(manager, 12f, 10f, 10f, 10f, 10f);
+
+        manager.Redo();
+        Assert.Equal("XYHello", manager.Serialize().Text);
+        AssertCharWidths(manager, 12f, 12f, 12f, 10f, 10f, 10f, 10f);
+    }
 }

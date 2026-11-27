@@ -213,4 +213,12 @@ public class LineWrappingTests
             Assert.True(rect.Height > 0f);
         }
     }
+
+    [Fact]
+    public void TrailingWhitespaceAtParagraphEndExceedingWidth_DoesNotAddSpuriousEmptyLine()
+    {
+        var box = CreateMeasurableBox("hello   ", width: 55f, charWidth: 10f);
+
+        Assert.Equal(20f, box.Buffer.Height);
+    }
 }

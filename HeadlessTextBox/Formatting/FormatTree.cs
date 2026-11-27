@@ -35,15 +35,23 @@ public class FormatTree: Node<FormatPiece>
 
     public FormatTree Append(FormatPiece value)
     {
-        return (FormatTree)base.AppendAndBalance(value);
+        return InsertAndBalance(Length, value);
     }
 
 
     public (FormatTree Tree, IFormat Format) Extend(int index, int length)
     {
+        if (index < 0 || index > Length)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        if (length < 0)
+            throw new ArgumentOutOfRangeException(nameof(length));
+        if (Length == 0)
+            throw new InvalidOperationException("Cannot extend an empty FormatTree.");
+
         IFormat format;
-        
-        if (index <= LeftLength)
+
+        // Prefer extending the preceding piece at a boundary (index == LeftLength) when a left subtree exists.
+        if (index < LeftLength || (index == LeftLength && LeftSubNode is not null))
         {
             Debug.Assert(LeftSubNode is not null);
             (LeftSubNode, format) = ((FormatTree)LeftSubNode).Extend(index, length);

@@ -81,6 +81,7 @@ public class TextBox
     {
         Buffer.Resize(newWidth);
         Height = newHeight;
+        ClampScroll();
     }
 
     public void ChangePosition(float x, float y)
@@ -93,8 +94,14 @@ public class TextBox
 
     public void Scroll(float offset)
     {
+        Scrolled += offset;
+        ClampScroll();
+    }
+
+    private void ClampScroll()
+    {
         var maxScroll = Math.Max(0f, Buffer.Height - Height);
-        Scrolled = Math.Clamp(Scrolled + offset, 0f, maxScroll);
+        Scrolled = Math.Clamp(Scrolled, 0f, maxScroll);
     }
 
     public int GetIndexAt(float x, float y) 

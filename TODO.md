@@ -7,4 +7,4 @@
 - [x] Merge `TextManager.Move(int dest)` (`Delete()` + `Insert(...)`) into a single atomic undo/redo `Record` in `RecordManager`.
 - [x] Hide `AddBuffer<T>` chunking behind `IsContiguous` instead of exposing `IsInSameChunk` to `TextRecorder` (`HeadlessTextBox/Storage/AddBuffer.cs`, `HeadlessTextBox/Editing/Recording/TextRecorder.cs`).
 - [x] Remove `RentedArray<T>.Reserve` and use `ArrayPool<char>.Shared` with `SourceBuffer.CopyTextTo` in `TextManager.Move` (`HeadlessTextBox/Utils/RentedArray.cs`, `HeadlessTextBox/TextManager.cs`).
-- [ ] Decouple `TextManager.Insert` from `SourceBuffer.ValidateFormatPieces` by handling input validation on `TextManager` or via an atomic `SourceBuffer.Replace` (`HeadlessTextBox/TextManager.cs`, `HeadlessTextBox/Compositing/Contracts/SourceBuffer.cs`).
+- [x] Decouple `TextManager.Insert` from `SourceBuffer.ValidateFormatPieces` by handling input validation on `TextManager` or via an atomic `SourceBuffer.Replace` (`HeadlessTextBox/TextManager.cs`, `HeadlessTextBox/Compositing/Contracts/SourceBuffer.cs`).

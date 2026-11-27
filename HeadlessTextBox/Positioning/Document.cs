@@ -204,65 +204,57 @@ public class Document : Node<Paragraph>
 
     private Document RemoveInLine(int start, ReadOnlySpan<char> removed, SourceBuffer doc)
     {
-        var absoluteIndex = start;
-        var (paragraph, relativeIndex) = Find(absoluteIndex);
-        RemoveParagraphLine(doc, absoluteIndex, paragraph, relativeIndex, removed.Length);
-        return (Document)ReplaceAndBalance(paragraph, absoluteIndex - relativeIndex);
+        var (paragraph, relativeIndex) = Find(start);
+        var paraStart = start - relativeIndex;
+        var paraLength = paragraph.Length - removed.Length;
+        var updatedParagraph = doc.Slice(paraStart, paraLength);
+
+        paragraph.Update(_width, updatedParagraph, relativeIndex, _locale);
+
+        return (Document)ReplaceAndBalance(paragraph, paraStart);
     }
 
     private Document RemoveMultiLines(int start, ReadOnlySpan<char> removed, SourceBuffer doc)
     {
-        var (document, first, last) = RemoveLinesAndPop(start, removed, doc);
-
-        var firstStart = start - first.Length;
-        var merged = MergeParagraph(doc, firstStart, first, last);
+        var (document, firstStart, mergedLength) = RemoveLinesAndPop(start, removed);
+        var merged = Paragraph.Build(_width, doc.Slice(firstStart, mergedLength), _locale);
         return document is null
             ? new Document(merged, _width, _locale)
             : (Document)document.InsertAndBalance(firstStart, merged);
     }
 
-    private (Document? Doc, Paragraph First, Paragraph Last) RemoveLinesAndPop(
+    private (Document? Doc, int FirstStart, int MergedLength) RemoveLinesAndPop(
         int start,
-        ReadOnlySpan<char> removed,
-        SourceBuffer doc)
+        ReadOnlySpan<char> removed)
     {
         Document? document = this;
-        Paragraph? first = null;
-        Paragraph? last = null;
+        var firstStart = -1;
+        var firstRemaining = 0;
+        var lastRemaining = 0;
+
         foreach (var slice in removed.EnumerateNewLines())
         {
             Debug.Assert(document is not null);
-            var absoluteStart = start;
-            var length = slice.Length;
+            // After popping the first paragraph, each subsequent touched paragraph shifts left to firstStart.
+            var lookupIndex = firstStart < 0 ? start : firstStart;
+            var (paragraph, relativeStart) = document.Find(lookupIndex);
 
-            var (paragraph, relativeStart) = document.Find(absoluteStart);
-
-            if (length > 0)
-                RemoveParagraphLine(doc, absoluteStart, paragraph, relativeStart, length);
-            if (first is null)
-                first = paragraph;
+            if (firstStart < 0)
+            {
+                firstStart = start - relativeStart;
+                firstRemaining = relativeStart;
+            }
             else
-                last = paragraph;
-            document = (Document?)document.PopAndBalance(absoluteStart);
+            {
+                lastRemaining = paragraph.Length - slice.Length;
+                Debug.Assert(lastRemaining >= 0);
+            }
+
+            document = (Document?)document.PopAndBalance(lookupIndex);
         }
 
-        Debug.Assert(first is not null && last is not null);
-        return (document, first, last);
-    }
-
-    private void RemoveParagraphLine(
-        SourceBuffer doc,
-        int absoluteIndex,
-        Paragraph paragraph,
-        int relativeIndex,
-        int removedLength)
-    {
-        Debug.Assert(removedLength > 0);
-
-        var start = absoluteIndex - relativeIndex;
-        var length = paragraph.Length - removedLength;
-        var updated = doc.Slice(start, length);
-        paragraph.Update(_width, updated, relativeIndex, _locale);
+        Debug.Assert(firstStart >= 0);
+        return (document, firstStart, firstRemaining + lastRemaining);
     }
 
 
@@ -293,18 +285,6 @@ public class Document : Node<Paragraph>
             + (((Document?)RightSubNode)?.SubTreeHeightY ?? 0);
     }
     
-
-    private Paragraph MergeParagraph(
-        SourceBuffer doc,
-        int start,
-        Paragraph left, 
-        Paragraph right)
-    {
-        var length = left.Length + right.Length;
-        var content = doc.Slice(start, length);
-        return Paragraph.Build(_width, content, _locale);
-    }
-
 
     private static bool HasNewLine(ReadOnlySpan<char> text) => text.IndexNewLine() >= 0;
 
