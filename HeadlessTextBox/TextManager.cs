@@ -282,12 +282,13 @@ public class TextManager
                 ? dest - movedLength
                 : dest;
 
-            EnforceNextUndoNew();
-            Delete();
+            _undoRedoManager.Move(originalCaret, adjustedDest, movedText, movedFormats.AsSpan());
 
-            EnforceNextUndoNew();
-            _caret = new Caret(adjustedDest, 0);
-            Insert(movedText, movedFormats.AsSpan());
+            _storage.Remove(originalCaret.Left, movedLength);
+            _document = _document.Remove(originalCaret.Left, movedText, _storage);
+
+            _storage.Insert(adjustedDest, movedText, movedFormats.AsSpan());
+            _document = _document.Insert(adjustedDest, movedLength, _storage);
 
             // Preserve both moved range and original selection direction.
             var movedStart = adjustedDest + (originalCaret.Start - originalCaret.Left);

@@ -93,8 +93,8 @@ public class TextBox
 
     public void Scroll(float offset)
     {
-        offset = Math.Clamp(offset, 0 - Scrolled, Buffer.Height - Scrolled - Height);
-        Scrolled += offset;
+        var maxScroll = Math.Max(0f, Buffer.Height - Height);
+        Scrolled = Math.Clamp(Scrolled + offset, 0f, maxScroll);
     }
 
     public int GetIndexAt(float x, float y) 

@@ -81,6 +81,14 @@ public class RecordManager: CeiledStack<Record>
         if (forceNewRecord || !CheckInsertMergeable(caretBefore)) 
             AddNewEmptyRecord(caretBefore);
         
+        AppendInsertToCurrentRecord(caretBefore, text, format);
+    }
+
+    private void AppendInsertToCurrentRecord(
+        Caret caretBefore,
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<FormatPiece> format)
+    {
         GetCurrentValue(out var record);
         var updatedRecord = record with
         {
@@ -211,6 +219,18 @@ public class RecordManager: CeiledStack<Record>
     {
         Delete(caretBefore, textDeleted, formatDeleted, forceNewRecord);
         Insert(caretBefore, textInserted, formatInserted, forceNewRecord: false);
+    }
+
+    public void Move(
+        Caret caretBefore,
+        int destination,
+        ReadOnlySpan<char> movedText,
+        ReadOnlySpan<FormatPiece> movedFormats)
+    {
+        // Move is a single undoable operation whose insert happens at a different index than
+        // the delete, so bypass CheckInsertMergeable while keeping CaretBefore at the source.
+        Delete(caretBefore, movedText, movedFormats, forceNewRecord: true);
+        AppendInsertToCurrentRecord(new Caret(destination, 0), movedText, movedFormats);
     }
 
 

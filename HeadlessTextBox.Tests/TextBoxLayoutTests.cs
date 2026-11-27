@@ -100,6 +100,19 @@ public class TextBoxLayoutTests
     }
 
     [Fact]
+    public void Scroll_ContentShorterThanViewport_ClampsToZeroWithoutThrowing()
+    {
+        var box = CreateTextBox("Single line", width: 200f, height: 100f, x: 0f, y: 0f);
+        Assert.True(box.Buffer.Height < box.Height);
+
+        box.Scroll(10f);
+        Assert.Equal(0f, box.Scrolled);
+
+        box.Scroll(-10f);
+        Assert.Equal(0f, box.Scrolled);
+    }
+
+    [Fact]
     public void GetIndexAt_ReturnsExpectedCharacterIndex()
     {
         var box = CreateTextBox("Hello", width: 200f, height: 100f, x: 10f, y: 20f);

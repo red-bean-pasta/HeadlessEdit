@@ -337,30 +337,37 @@ public class TextEditingTests
         manager.UpdateCaret(1, 2, toLeft: false); // "BC"
         manager.Move(5);                          // "ADEBCF"
 
-        manager.Undo(); // undo Insert("BC")
-        Assert.Equal("ADEF", manager.Serialize().Text);
-        AssertCharWidths(manager, 10f, 16f, 18f, 20f);
-        var afterUndoInsert = Assert.Single(CollectSelectionRects(manager));
-        Assert.Equal(44f, afterUndoInsert.X);
-        Assert.Equal(0f, afterUndoInsert.Width);
-
-        manager.Undo(); // undo Delete("BC")
+        manager.Undo(); // undo Move("BC") in one step
         Assert.Equal("ABCDEF", manager.Serialize().Text);
         AssertCharWidths(manager, 10f, 12f, 14f, 16f, 18f, 20f);
-        var afterUndoDelete = Assert.Single(CollectSelectionRects(manager));
-        Assert.Equal(10f, afterUndoDelete.X);
-        Assert.Equal(26f, afterUndoDelete.Width);
+        var afterUndo = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(10f, afterUndo.X);
+        Assert.Equal(26f, afterUndo.Width);
 
-        manager.Redo(); // redo Delete("BC")
-        Assert.Equal("ADEF", manager.Serialize().Text);
-        AssertCharWidths(manager, 10f, 16f, 18f, 20f);
-
-        manager.Redo(); // redo Insert("BC")
+        manager.Redo(); // redo Move("BC") in one step
         Assert.Equal("ADEBCF", manager.Serialize().Text);
         AssertCharWidths(manager, 10f, 16f, 18f, 12f, 14f, 20f);
-        var afterRedoInsert = Assert.Single(CollectSelectionRects(manager));
-        Assert.Equal(70f, afterRedoInsert.X);
-        Assert.Equal(0f, afterRedoInsert.Width);
+        var afterRedo = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(70f, afterRedo.X);
+        Assert.Equal(0f, afterRedo.Width);
+
+        // Backward move with RTL selection also undoes/redoes in one step.
+        manager.UpdateCaret(5, 2, toLeft: true); // "BC" at [3, 5)
+        manager.Move(0);                         // "BCADEF"
+
+        manager.Undo();
+        Assert.Equal("ADEBCF", manager.Serialize().Text);
+        AssertCharWidths(manager, 10f, 16f, 18f, 12f, 14f, 20f);
+        var afterBackwardUndo = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(44f, afterBackwardUndo.X);
+        Assert.Equal(26f, afterBackwardUndo.Width);
+
+        manager.Redo();
+        Assert.Equal("BCADEF", manager.Serialize().Text);
+        AssertCharWidths(manager, 12f, 14f, 10f, 16f, 18f, 20f);
+        var afterBackwardRedo = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(26f, afterBackwardRedo.X);
+        Assert.Equal(0f, afterBackwardRedo.Width);
     }
 
     [Fact]
