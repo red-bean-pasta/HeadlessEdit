@@ -55,7 +55,7 @@ public class SourceBuffer
         _format.Insert(index, text.Length, format);
     }
     
-    public static void ValidateFormatPieces(int expectedLength, ReadOnlySpan<FormatPiece> format)
+    private static void ValidateFormatPieces(int expectedLength, ReadOnlySpan<FormatPiece> format)
     {
         var totalLength = 0;
         foreach (var piece in format)
@@ -78,6 +78,36 @@ public class SourceBuffer
             throw new ArgumentOutOfRangeException(nameof(index));
 
         ValidateFormatPieces(text.Length, format);
+        InsertValidated(index, text, format);
+    }
+
+    /// <summary>
+    /// Atomically validates <paramref name="format"/> and replaces the range
+    /// [<paramref name="index"/>, <paramref name="index"/> + <paramref name="removeLength"/>)
+    /// with <paramref name="text"/>, preventing partial mutation on invalid input.
+    /// </summary>
+    public void Replace(
+        int index,
+        int removeLength,
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<FormatPiece> format)
+    {
+        if (index < 0 || removeLength < 0 || index + removeLength > Length)
+            throw new ArgumentOutOfRangeException(nameof(index));
+
+        ValidateFormatPieces(text.Length, format);
+
+        if (removeLength > 0)
+            Remove(index, removeLength);
+
+        InsertValidated(index, text, format);
+    }
+
+    private void InsertValidated(
+        int index,
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<FormatPiece> format)
+    {
         if (text.IsEmpty)
             return;
 

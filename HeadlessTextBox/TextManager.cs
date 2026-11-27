@@ -209,23 +209,55 @@ public class TextManager
     
     public void Insert(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
     {
-        SourceBuffer.ValidateFormatPieces(text.Length, formats);
-
-        if (_caret.Length > 0)
+        if (_caret.Length == 0)
         {
-            // EnforceNextUndoNew(); // Selection already triggered OnCaretMoved() and EnforceNextUndoNew()
-            Delete();
+            _storage.Insert(_caret.Left, text, formats);
+            if (text.IsEmpty)
+                return;
+
+            _document = _document.Insert(_caret.Left, text.Length, _storage);
+
+            RecordInsert(text, formats);
+
+            _caret = new Caret(_caret.Left + text.Length, 0);
+            return;
         }
 
-        if (text.IsEmpty)
-            return;
-        
-        _storage.Insert(_caret.Left, text, formats);
-        _document = _document.Insert(_caret.Left, text.Length, _storage);
+        var removedLength = _caret.Length;
+        var rentedDeleted = ArrayPool<char>.Shared.Rent(removedLength);
+        try
+        {
+            var deletedText = rentedDeleted.AsSpan(0, removedLength);
+            _storage.CopyTextTo(_caret.Left, removedLength, deletedText);
+            using var deletedFormats = FlattenFormatPieces(
+                _storage.SliceEnumerateFormatPieces(_caret.Left, removedLength));
 
-        RecordInsert(text, formats);
-        
-        _caret = new Caret(_caret.Left + text.Length, 0);
+            // Validate and replace storage atomically before mutating _document,
+            // undo history, or _caret.
+            _storage.Replace(_caret.Left, removedLength, text, formats);
+
+            _document = _document.Remove(_caret.Left, deletedText, _storage);
+            if (!text.IsEmpty)
+                _document = _document.Insert(_caret.Left, text.Length, _storage);
+
+            var forceNewRecord = ConsumeForceNewRecord();
+            if (text.IsEmpty)
+                _undoRedoManager.Delete(_caret, deletedText, deletedFormats.AsSpan(), forceNewRecord);
+            else
+                _undoRedoManager.Replace(
+                    _caret,
+                    deletedText,
+                    deletedFormats.AsSpan(),
+                    text,
+                    formats,
+                    forceNewRecord);
+
+            _caret = new Caret(_caret.Left + text.Length, 0);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rentedDeleted, clearArray: true);
+        }
     }
 
     public void Delete()

@@ -610,4 +610,78 @@ public class TextEditingTests
 
         Assert.Equal("ABCD", manager.Serialize().Text);
     }
+
+    [Fact]
+    public void InsertFormatted_WithInvalidFormatsOverSelection_ThrowsWithoutMutatingState()
+    {
+        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
+        manager.UpdateCaret(1, 2, toLeft: false); // "BC" selected
+
+        var mismatchedFormats = new[] { new FormatPiece(new TestMeasurableFormat(20f), 1) };
+        Assert.Throws<AssertException.AssertFailedException>(() =>
+            manager.Insert("XY".AsSpan(), mismatchedFormats));
+
+        var negativeFormats = new[]
+        {
+            new FormatPiece(new TestMeasurableFormat(20f), -1),
+            new FormatPiece(new TestMeasurableFormat(20f), 3)
+        };
+        Assert.Throws<AssertException.AssertFailedException>(() =>
+            manager.Insert("XY".AsSpan(), negativeFormats));
+
+        // Selection, text, formats, and undo stack must all remain intact.
+        Assert.Equal("ABCD", manager.Serialize().Text);
+        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
+        var selRect = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(10f, selRect.X);
+        Assert.Equal(26f, selRect.Width);
+    }
+
+    [Fact]
+    public void InsertFormatted_OverSelection_ReplacesAtomicallyAndSupportsUndoRedo()
+    {
+        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
+        manager.UpdateCaret(1, 2, toLeft: false); // "BC" selected
+
+        var newFormats = new[]
+        {
+            new FormatPiece(new TestMeasurableFormat(20f), 1),
+            new FormatPiece(new TestMeasurableFormat(22f), 2)
+        };
+        manager.Insert("XYZ".AsSpan(), newFormats);
+
+        Assert.Equal("AXYZD", manager.Serialize().Text);
+        AssertCharWidths(manager, 10f, 20f, 22f, 22f, 16f);
+
+        manager.Undo();
+        Assert.Equal("ABCD", manager.Serialize().Text);
+        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
+        var restoredSel = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(10f, restoredSel.X);
+        Assert.Equal(26f, restoredSel.Width);
+
+        manager.Redo();
+        Assert.Equal("AXYZD", manager.Serialize().Text);
+        AssertCharWidths(manager, 10f, 20f, 22f, 22f, 16f);
+    }
+
+    [Fact]
+    public void InsertFormatted_EmptyTextOverSelection_DeletesSelectionAndSupportsUndoRedo()
+    {
+        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
+        manager.UpdateCaret(1, 2, toLeft: false); // "BC" selected
+
+        manager.Insert(ReadOnlySpan<char>.Empty, ReadOnlySpan<FormatPiece>.Empty);
+
+        Assert.Equal("AD", manager.Serialize().Text);
+        AssertCharWidths(manager, 10f, 16f);
+
+        manager.Undo();
+        Assert.Equal("ABCD", manager.Serialize().Text);
+        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
+
+        manager.Redo();
+        Assert.Equal("AD", manager.Serialize().Text);
+        AssertCharWidths(manager, 10f, 16f);
+    }
 }
