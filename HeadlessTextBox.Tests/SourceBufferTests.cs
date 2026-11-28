@@ -74,4 +74,19 @@ public class SourceBufferTests
         Assert.Equal(0, buffer.Length);
         Assert.Equal(string.Empty, buffer.Serialize().Text);
     }
+
+    [Fact]
+    public void InsertAndReplace_WithNullFormatInPiece_ThrowsWithoutMutating()
+    {
+        var f1 = new TestMeasurableFormat(10f);
+        var buffer = new SourceBuffer("AB", FormatTree.Empty.Append(new FormatPiece(f1, 2)));
+
+        Assert.Throws<ArgumentNullException>(() =>
+            buffer.Insert(1, "XY".AsSpan(), new FormatPiece[] { new(null!, 2) }.AsSpan()));
+        Assert.Throws<ArgumentNullException>(() =>
+            buffer.Replace(0, 1, "X".AsSpan(), new FormatPiece[] { new(null!, 1) }.AsSpan()));
+
+        Assert.Equal(2, buffer.Length);
+        Assert.Equal("AB", buffer.Serialize().Text);
+    }
 }

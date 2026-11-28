@@ -53,10 +53,10 @@ public partial class MainWindow : Window
 
         _viewModel.UpdateBoxStats(textBox);
 
-        BindScenarioButtons(textBox);
+        BindScenarioButtons(textBox, _fontFormat);
     }
 
-    private void BindScenarioButtons(TextBox box)
+    private void BindScenarioButtons(TextBox box, IFormat fallbackFormat)
     {
         ResizeStressBtn.Click += async (_, _) =>
         {
@@ -81,7 +81,7 @@ public partial class MainWindow : Window
             try
             {
                 const string sample = " [Typing stress test automated injection...]";
-                await _scenarios.RunTypingStressAsync(box, sample, () =>
+                await _scenarios.RunTypingStressAsync(box, sample, fallbackFormat, () =>
                 {
                     _canvas?.InvalidateVisual();
                     _viewModel.UpdateBoxStats(box);

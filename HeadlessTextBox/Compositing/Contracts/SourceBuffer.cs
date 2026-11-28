@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using HeadlessTextBox.Compositing.Storage;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Utils;
@@ -72,6 +73,8 @@ public class SourceBuffer
         foreach (var piece in format)
         {
             AssertException.ThrowIf(piece.Length < 0, "FormatPiece length cannot be negative.");
+            if (piece.Length > 0)
+                ArgumentNullException.ThrowIfNull(piece.Format, nameof(format));
             totalLength += piece.Length;
         }
 
@@ -103,13 +106,46 @@ public class SourceBuffer
         ReadOnlySpan<char> text,
         ReadOnlySpan<FormatPiece> format)
     {
+        ReplaceCore<byte>(index, removeLength, text, format, default, onAfterRemove: null);
+    }
+
+    /// <summary>
+    /// Atomically validates <paramref name="format"/> and replaces the range
+    /// [<paramref name="index"/>, <paramref name="index"/> + <paramref name="removeLength"/>)
+    /// with <paramref name="text"/>, invoking <paramref name="onAfterRemove"/> after removal
+    /// and before insertion when <paramref name="removeLength"/> is positive so callers (e.g.,
+    /// layout trees) observe the exact post-remove, pre-insert buffer state.
+    /// </summary>
+    public void Replace<TState>(
+        int index,
+        int removeLength,
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<FormatPiece> format,
+        TState state,
+        Action<TState> onAfterRemove)
+    {
+        ArgumentNullException.ThrowIfNull(onAfterRemove);
+        ReplaceCore(index, removeLength, text, format, state, onAfterRemove);
+    }
+
+    private void ReplaceCore<TState>(
+        int index,
+        int removeLength,
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<FormatPiece> format,
+        TState state,
+        Action<TState>? onAfterRemove)
+    {
         if (index < 0 || removeLength < 0 || index + removeLength > Length)
             throw new ArgumentOutOfRangeException(nameof(index));
 
         ValidateFormatPieces(text.Length, format);
 
         if (removeLength > 0)
+        {
             Remove(index, removeLength);
+            onAfterRemove?.Invoke(state);
+        }
 
         InsertValidated(index, text, format);
     }
@@ -174,6 +210,9 @@ public class SourceBuffer
     [MustDisposeResource]
     public FormatTree.NodeEnumerator SliceEnumerateFormatPieces(int start, int length)
         => _format.SliceEnumeratePieces(start, length);
+
+    public bool TryGetFormatAt(int index, [NotNullWhen(true)] out IFormat? format)
+        => _format.TryGetFormatAt(index, out format);
 
     public void Remove(int index, int length)
     {

@@ -134,7 +134,7 @@ public sealed class TextBoxCanvas : Control, IDisposable
 
         Telemetry.Measure("Insert", () =>
         {
-            Box.Buffer.Insert(e.Text.AsSpan());
+            Box.Buffer.InsertInherit(e.Text.AsSpan(), FontFormat);
         });
 
         ResetCaretBlink();

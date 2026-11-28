@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Workbench.Telemetry;
 
 namespace HeadlessTextBox.Workbench.Scenarios;
@@ -35,12 +36,11 @@ public sealed class ScenarioRunner
         onStep();
     }
 
-    public async Task RunTypingStressAsync(TextBox box, string sampleText, Action onStep)
+    public async Task RunTypingStressAsync(TextBox box, string sampleText, IFormat fallbackFormat, Action onStep)
     {
         foreach (var c in sampleText)
         {
-            var text = c.ToString();
-            _telemetry.Measure($"Stress: Type '{c}'", () => box.Buffer.Insert(text.AsSpan()));
+            _telemetry.Measure($"Stress: Type '{c}'", () => box.Buffer.InsertInherit(c, fallbackFormat));
             onStep();
             await Task.Delay(8);
         }

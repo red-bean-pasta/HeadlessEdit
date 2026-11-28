@@ -180,65 +180,158 @@ public class TextManager
     
     
     // Text manipulation
-    public void Insert(char character)
+    /// <summary>
+    /// Inserts <paramref name="character"/> with the explicit <paramref name="format"/>,
+    /// replacing any active selection atomically.
+    /// </summary>
+    public void Insert(char character, IFormat format)
     {
         ReadOnlySpan<char> span = stackalloc char[] { character };
-        Insert(span);
+        Insert(span, format);
     }
-    
-    public void Insert(ReadOnlySpan<char> text)
+
+    /// <summary>
+    /// Inserts <paramref name="text"/> with the explicit <paramref name="format"/>,
+    /// replacing any active selection atomically.
+    /// </summary>
+    public void Insert(ReadOnlySpan<char> text, IFormat format)
+    {
+        ArgumentNullException.ThrowIfNull(format);
+
+        if (text.IsEmpty)
+        {
+            Insert(text, ReadOnlySpan<FormatPiece>.Empty);
+            return;
+        }
+
+        var piece = new FormatPiece(format, text.Length);
+        Insert(text, MemoryMarshal.CreateReadOnlySpan(ref piece, 1));
+    }
+
+    /// <summary>
+    /// Inserts <paramref name="character"/> inheriting format from surrounding text (or the leading
+    /// format of any active selection being replaced), using <paramref name="fallbackFormat"/> only
+    /// when the document is empty.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="fallbackFormat"/> may be <see langword="null"/> at runtime if the caller knows
+    /// the document is non-empty, though the non-nullable parameter signature surfaces nullability warnings
+    /// to callers.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the document is empty (with no active selection) and <paramref name="fallbackFormat"/> is <see langword="null"/>.
+    /// </exception>
+    public void InsertInherit(char character, IFormat fallbackFormat)
+    {
+        ReadOnlySpan<char> span = stackalloc char[] { character };
+        InsertInherit(span, fallbackFormat);
+    }
+
+    /// <summary>
+    /// Inserts <paramref name="text"/> inheriting format from surrounding text (or the leading
+    /// format of any active selection being replaced), using <paramref name="fallbackFormat"/> only
+    /// when the document is empty.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="fallbackFormat"/> may be <see langword="null"/> at runtime if the caller knows
+    /// the document is non-empty, though the non-nullable parameter signature surfaces nullability warnings
+    /// to callers.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the document is empty (with no active selection) and <paramref name="fallbackFormat"/> is <see langword="null"/>.
+    /// </exception>
+    public void InsertInherit(ReadOnlySpan<char> text, IFormat fallbackFormat)
     {
         if (_caret.Length > 0)
         {
-            // EnforceNextUndoNew(); // Selection already triggered OnCaretMoved() and EnforceNextUndoNew()
-            Delete();
+            if (text.IsEmpty)
+            {
+                ReplaceSelection(text, ReadOnlySpan<FormatPiece>.Empty);
+                return;
+            }
+
+            // Preserve the leading format of the replaced selection (both partial and full-document).
+            var hasFormat = _storage.TryGetFormatAt(_caret.Left, out var leadingFormat);
+            AssertException.ThrowIf(!hasFormat || leadingFormat is null, "Active selection is missing format.");
+            Insert(text, leadingFormat!);
+            return;
         }
 
         if (text.IsEmpty)
             return;
-        
+
+        if (_storage.Length == 0)
+        {
+            if (fallbackFormat is null)
+                throw new InvalidOperationException(
+                    "Cannot inherit format when inserting into an empty document because fallbackFormat is null. " +
+                    "Pass a non-null fallbackFormat to InsertInherit, or call Insert(text, format) for the initial text.");
+
+            Insert(text, fallbackFormat);
+            return;
+        }
+
         var format = _storage.Insert(_caret.Left, text);
         _document = _document.Insert(_caret.Left, text.Length, _storage);
 
         var formatPiece = new FormatPiece(format, text.Length);
         var formatSpan = MemoryMarshal.CreateReadOnlySpan(ref formatPiece, 1);
         RecordInsert(text, formatSpan);
-        
+
         _caret = new Caret(_caret.Left + text.Length, 0);
     }
-    
+
+    /// <summary>
+    /// Inserts <paramref name="text"/> with explicit per-span <paramref name="formats"/>,
+    /// replacing any active selection atomically.
+    /// </summary>
     public void Insert(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
     {
-        if (_caret.Length == 0)
+        if (_caret.Length > 0)
         {
-            _storage.Insert(_caret.Left, text, formats);
-            if (text.IsEmpty)
-                return;
-
-            _document = _document.Insert(_caret.Left, text.Length, _storage);
-
-            RecordInsert(text, formats);
-
-            _caret = new Caret(_caret.Left + text.Length, 0);
+            ReplaceSelection(text, formats);
             return;
         }
 
+        _storage.Insert(_caret.Left, text, formats);
+        if (text.IsEmpty)
+            return;
+
+        _document = _document.Insert(_caret.Left, text.Length, _storage);
+
+        RecordInsert(text, formats);
+
+        _caret = new Caret(_caret.Left + text.Length, 0);
+    }
+
+    private void ReplaceSelection(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
+    {
+        var start = _caret.Left;
         var removedLength = _caret.Length;
         var rentedDeleted = ArrayPool<char>.Shared.Rent(removedLength);
         try
         {
             var deletedText = rentedDeleted.AsSpan(0, removedLength);
-            _storage.CopyTextTo(_caret.Left, removedLength, deletedText);
+            _storage.CopyTextTo(start, removedLength, deletedText);
             using var deletedFormats = FlattenFormatPieces(
-                _storage.SliceEnumerateFormatPieces(_caret.Left, removedLength));
+                _storage.SliceEnumerateFormatPieces(start, removedLength));
 
             // Validate and replace storage atomically before mutating _document,
-            // undo history, or _caret.
-            _storage.Replace(_caret.Left, removedLength, text, formats);
+            // undo history, or _caret. Document.Remove runs in onAfterRemove while
+            // _storage holds the exact post-remove, pre-insert state.
+            _storage.Replace(
+                start,
+                removedLength,
+                text,
+                formats,
+                (Manager: this, Start: start, Deleted: rentedDeleted, Length: removedLength),
+                static s => s.Manager._document = s.Manager._document.Remove(
+                    s.Start,
+                    s.Deleted.AsSpan(0, s.Length),
+                    s.Manager._storage));
 
-            _document = _document.Remove(_caret.Left, deletedText, _storage);
             if (!text.IsEmpty)
-                _document = _document.Insert(_caret.Left, text.Length, _storage);
+                _document = _document.Insert(start, text.Length, _storage);
 
             var forceNewRecord = ConsumeForceNewRecord();
             if (text.IsEmpty)
@@ -252,7 +345,7 @@ public class TextManager
                     formats,
                     forceNewRecord);
 
-            _caret = new Caret(_caret.Left + text.Length, 0);
+            _caret = new Caret(start + text.Length, 0);
         }
         finally
         {
@@ -333,11 +426,46 @@ public class TextManager
         }
     }
 
-    public void Paste(ReadOnlySpan<char> text)
+    /// <summary>
+    /// Pastes <paramref name="text"/> as a standalone undoable step with the explicit <paramref name="format"/>.
+    /// </summary>
+    public void Paste(ReadOnlySpan<char> text, IFormat format)
     {
         EnforceNextUndoNew();
-        Insert(text);
-        
+        Insert(text, format);
+
+        EnforceNextUndoNew();
+    }
+
+    /// <summary>
+    /// Pastes <paramref name="text"/> as a standalone undoable step with explicit per-span <paramref name="formats"/>.
+    /// </summary>
+    public void Paste(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
+    {
+        EnforceNextUndoNew();
+        Insert(text, formats);
+
+        EnforceNextUndoNew();
+    }
+
+    /// <summary>
+    /// Paste without formatting: inserts <paramref name="text"/> as a standalone undoable step,
+    /// inheriting format from surrounding text (or the leading format of any active selection being
+    /// replaced) and using <paramref name="fallbackFormat"/> only when the document is empty.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="fallbackFormat"/> may be <see langword="null"/> at runtime if the caller knows
+    /// the document is non-empty, though the non-nullable parameter signature surfaces nullability warnings
+    /// to callers.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the document is empty (with no active selection) and <paramref name="fallbackFormat"/> is <see langword="null"/>.
+    /// </exception>
+    public void PasteInherit(ReadOnlySpan<char> text, IFormat fallbackFormat)
+    {
+        EnforceNextUndoNew();
+        InsertInherit(text, fallbackFormat);
+
         EnforceNextUndoNew();
     }
 
