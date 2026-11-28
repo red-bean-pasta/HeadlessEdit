@@ -4,7 +4,15 @@ public static class VisualGlyphQuery
 {
     public static int GetIndexAt(Document document, float x, float y)
     {
-        var line = document.FindLineWithHeight(y);
+        if (float.IsNaN(x))
+            throw new ArgumentOutOfRangeException(nameof(x));
+        if (float.IsNaN(y))
+            throw new ArgumentOutOfRangeException(nameof(y));
+
+        // Pointer hit-testing clamps out-of-bounds y to the first/last line, matching
+        // horizontal x clamping while keeping Document.FindLineWithHeight strict.
+        var clampedY = Math.Clamp(y, 0f, document.SubTreeHeightY);
+        var line = document.FindLineWithHeight(clampedY);
         var glyphs = line.Glyphs;
         if (glyphs.Count == 0)
             return line.StartIndex;

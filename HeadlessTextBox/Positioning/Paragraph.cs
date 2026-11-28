@@ -9,15 +9,14 @@ namespace HeadlessTextBox.Positioning;
 
 public class Paragraph: IBranch<Paragraph>
 {
-    private const int OptimizeScale = 64;
-    
     public int CharCount { get; private set; }
     
     private readonly LineManager _lineManager = new();
     
     
     public int Length => CharCount;
-    public float Height => (float)_lineManager.TotalHeight / OptimizeScale;
+    internal int ScaledHeight => _lineManager.Height;
+    public float Height => LayoutScale.ToFloat(ScaledHeight);
     
     
     public static Paragraph Empty => new();
@@ -50,7 +49,7 @@ public class Paragraph: IBranch<Paragraph>
         var updateIndex = InvalidateLinesFromPrevious(changeIndex);
         
         var updateRef = paragraph[updateIndex..];
-        LinePositionHelper.ShapeSourceAndAppendToLine(lineWidth, updateRef, _lineManager, locale, OptimizeScale);
+        LinePositionHelper.ShapeSourceAndAppendToLine(lineWidth, updateRef, _lineManager, locale, LayoutScale.Factor);
         
         CharCount = paragraph.Length;
     }
@@ -76,16 +75,28 @@ public class Paragraph: IBranch<Paragraph>
     
     public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.LinesAsSpan);
 
+    internal VisualGlyphEnumerator GetEnumerator(int baseScaledY) => new(_lineManager.LinesAsSpan, baseScaledY);
+
     public VisualLine FindLineWithHeight(float y)
     {
-        var (lineIndex, startIndex, rawTopY) = _lineManager.FindLineWithHeight((int)(y * OptimizeScale));
-        return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), startIndex, (float)rawTopY / OptimizeScale, OptimizeScale);
+        // Reject NaN and out-of-range values before scaling; raw (int)(y * scale) truncation
+        // would otherwise silently accept (-1/64, 0) and (Height, Height + 1/64).
+        if (!(y >= 0f && y <= Height))
+            throw new ArgumentOutOfRangeException(nameof(y));
+
+        return FindLineWithScaledHeight(LayoutScale.ToScaledClamped(y, ScaledHeight));
+    }
+
+    internal VisualLine FindLineWithScaledHeight(int scaledY)
+    {
+        var (lineIndex, startIndex, rawTopY) = _lineManager.FindLineWithHeight(scaledY);
+        return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), startIndex, rawTopY, LayoutScale.Factor);
     }
 
     public VisualLine FindLineWithIndex(int charIndex)
     {
         var (lineIndex, inLineIndex, rawTopY) = _lineManager.FindLineWithIndex(charIndex);
-        return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), charIndex - inLineIndex, (float)rawTopY / OptimizeScale, OptimizeScale);
+        return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), charIndex - inLineIndex, rawTopY, LayoutScale.Factor);
     }
 
 
@@ -108,12 +119,12 @@ public class Paragraph: IBranch<Paragraph>
         public VisualGlyph Current => GetCurrentValue();
         
         
-        public VisualGlyphEnumerator(ReadOnlySpan<Line> lines)
+        public VisualGlyphEnumerator(ReadOnlySpan<Line> lines, int baseScaledY = 0)
         {
             _lines = lines;
             _lineIndex = 0;
             _glyphIndex = -1;
-            _y = _lines.Length > 0 ? _lines[_lineIndex].AboveBaseline : 0;
+            _y = baseScaledY + (_lines.Length > 0 ? _lines[_lineIndex].AboveBaseline : 0);
         }
 
         public VisualGlyphEnumerator(List<Line> lines) : this(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(lines))
@@ -144,7 +155,7 @@ public class Paragraph: IBranch<Paragraph>
 
         private VisualGlyph GetCurrentValue()
         {
-            const float scale = OptimizeScale;
+            const float scale = LayoutScale.Factor;
             var (id, cluster, x, xOffset, yOffset) = CurrentGlyph;
             return new VisualGlyph(
                 id,

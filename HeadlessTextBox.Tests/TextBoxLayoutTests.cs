@@ -1,4 +1,6 @@
+using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Tests.Fixtures;
 using Xunit;
 
@@ -362,6 +364,160 @@ public class TextBoxLayoutTests
         using var sliceEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: 40f, spanHeight: 20f);
         Assert.True(sliceEnum.MoveNext());
         Assert.Equal(ys[1], sliceEnum.Current.Y);
+    }
+
+    [Fact]
+    public void GetIndexAt_AndCaretPointerAPIs_ClampOutOfBoundsY_AndRejectNaN()
+    {
+        var defaultEmptyBox = new TextBox(0f, 0f, 200f, 100f);
+        Assert.Equal(0, defaultEmptyBox.GetIndexAt(25f, -20f));
+        Assert.Equal(0, defaultEmptyBox.GetIndexAt(25f, 150f));
+        defaultEmptyBox.UpdateCaret(25f, -20f);
+        defaultEmptyBox.ExtendCaret(25f, 150f);
+
+        var formattedEmptyBox = CreateTextBox(string.Empty, width: 200f, height: 100f, x: 0f, y: 0f);
+        Assert.Equal(0, formattedEmptyBox.GetIndexAt(25f, -20f));
+        Assert.Equal(0, formattedEmptyBox.GetIndexAt(25f, 150f));
+        formattedEmptyBox.UpdateCaret(25f, -20f);
+        formattedEmptyBox.ExtendCaret(25f, 150f);
+
+        var singleLineBox = CreateTextBox("Hello", width: 200f, height: 100f, x: 10f, y: 20f);
+        Assert.Equal(singleLineBox.GetIndexAt(35f, 25f), singleLineBox.GetIndexAt(35f, -10f));
+        Assert.Equal(singleLineBox.GetIndexAt(35f, 25f), singleLineBox.GetIndexAt(35f, 150f));
+
+        const string multiText = "First\nSecond\nThird";
+        var multiBox = CreateTextBox(multiText, width: 200f, height: 100f, x: 0f, y: 0f);
+        Assert.Equal(2, multiBox.GetIndexAt(25f, -50f));
+        Assert.Equal(15, multiBox.GetIndexAt(25f, 200f));
+
+        multiBox.UpdateCaret(25f, -50f);
+        multiBox.ExtendCaret(25f, 200f);
+        Assert.Equal(3, CountSelectionRects(multiBox, 2, 13));
+
+        var actualRects = new List<TextRect>();
+        foreach (var rect in multiBox.GetSelectionRects())
+            actualRects.Add(rect);
+        Assert.Equal(3, actualRects.Count);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiBox.GetIndexAt(float.NaN, 0f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiBox.GetIndexAt(0f, float.NaN));
+    }
+
+    [Fact]
+    public void DocumentAndParagraphFindLineWithHeight_UseExactScaledArithmetic_AndRemainStrict()
+    {
+        var fracFormat = new TestMeasurableFormat(charWidth: 10f, ascender: 14.046875f, descender: -4f, lineGap: 2f);
+        var paragraphs = Enumerable.Range(0, 40).Select(i => $"P{i:D2}");
+        var multiText = string.Join('\n', paragraphs);
+        var multiBuffer = new SourceBuffer(multiText, new FormatTree(new FormatPiece(fracFormat, multiText.Length), null, null));
+        var multiDoc = Document.Build(200f, multiBuffer);
+
+        var line0 = multiDoc.FindLineWithHeight(0f);
+        Assert.Equal(0, line0.StartIndex);
+        Assert.Equal(0f, line0.TopY);
+        Assert.Equal(20.046875f, line0.Height);
+
+        var lastLine = multiDoc.FindLineWithHeight(multiDoc.SubTreeHeightY);
+        var expectedLastTopY = (float)(39 * 1283) / 64f;
+        Assert.Equal(multiText.Length - 3, lastLine.StartIndex);
+        Assert.Equal(expectedLastTopY, lastLine.TopY);
+
+        // Interior paragraph boundary: exact TopY lands on paragraph 25; 1 ULP below lands on paragraph 24;
+        // fractional offset inside paragraph 25 produces exact TopY without float cancellation drift.
+        var para25TopY = (float)(25 * 1283) / 64f;
+        var para25Line = multiDoc.FindLineWithHeight(para25TopY);
+        Assert.Equal(25 * 4, para25Line.StartIndex);
+        Assert.Equal(para25TopY, para25Line.TopY);
+
+        var justBeforePara25 = BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(para25TopY) - 1);
+        var para24Line = multiDoc.FindLineWithHeight(justBeforePara25);
+        Assert.Equal(24 * 4, para24Line.StartIndex);
+        Assert.Equal((float)(24 * 1283) / 64f, para24Line.TopY);
+
+        var midPara25Line = multiDoc.FindLineWithHeight(para25TopY + 0.3f);
+        Assert.Equal(25 * 4, midPara25Line.StartIndex);
+        Assert.Equal(para25TopY, midPara25Line.TopY);
+
+        // Above 2^24 scaled units, float conversion rounds SubTreeHeightY upward (16_778_499 -> 16_778_500).
+        // FindLineWithHeight(SubTreeHeightY) must clamp cleanly without overshooting LineManager bounds.
+        var tallFormat = new TestMeasurableFormat(charWidth: 10f, ascender: 262144f, descender: 0f, lineGap: 0f);
+        var highScaleTree = new FormatTree(new FormatPiece(tallFormat, 2), null, null)
+            .Append(new FormatPiece(fracFormat, 1));
+        var highScaleDoc = Document.Build(200f, new SourceBuffer("A\nB", highScaleTree));
+        Assert.Equal(262164.0625f, highScaleDoc.SubTreeHeightY);
+        var highScaleLast = highScaleDoc.FindLineWithHeight(highScaleDoc.SubTreeHeightY);
+        Assert.Equal(2, highScaleLast.StartIndex);
+        Assert.Equal(262144f, highScaleLast.TopY);
+
+        // Strict Document.FindLineWithHeight contract
+        var justAboveDoc = BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(multiDoc.SubTreeHeightY) + 1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiDoc.FindLineWithHeight(-0.001f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiDoc.FindLineWithHeight(-1f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiDoc.FindLineWithHeight(justAboveDoc));
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiDoc.FindLineWithHeight(multiDoc.SubTreeHeightY + 1f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiDoc.FindLineWithHeight(float.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiDoc.FindLineWithHeight(float.NegativeInfinity));
+        Assert.Throws<ArgumentOutOfRangeException>(() => multiDoc.FindLineWithHeight(float.PositiveInfinity));
+
+        // Strict Paragraph.FindLineWithHeight contract (including (-1/64, 0) and (Height, Height + 1/64))
+        var singleParaBuffer = new SourceBuffer("Hello", new FormatTree(new FormatPiece(fracFormat, 5), null, null));
+        var para = Paragraph.Build(200f, singleParaBuffer[..], null);
+        Assert.Throws<ArgumentOutOfRangeException>(() => para.FindLineWithHeight(-0.001f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => para.FindLineWithHeight(para.Height + 0.001f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => para.FindLineWithHeight(float.NaN));
+    }
+
+    [Fact]
+    public void EnumerateVisualGlyphs_HandlesFractionalStarts_OutOfBoundsStarts_LargeSpans_AndInvalidArgs()
+    {
+        var box = CreateTextBox("A\n\nB", width: 200f, height: 100f, x: 0f, y: 0f);
+
+        float exactY;
+        using (var exactEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: 40f, spanHeight: 20f))
+        {
+            Assert.True(exactEnum.MoveNext());
+            exactY = exactEnum.Current.Y;
+        }
+
+        using (var fractionalEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: 40.3f, spanHeight: 20f))
+        {
+            Assert.True(fractionalEnum.MoveNext());
+            Assert.Equal(exactY, fractionalEnum.Current.Y);
+        }
+
+        using (var pastEndEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: box.Buffer.Height + 10f, spanHeight: 20f))
+        {
+            Assert.False(pastEndEnum.MoveNext());
+        }
+
+        Assert.Equal(2, CountVisualGlyphs(box.Buffer, 0f, float.MaxValue));
+        Assert.Equal(2, CountVisualGlyphs(box.Buffer, 0f, float.PositiveInfinity));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            using var _ = box.Buffer.EnumerateVisualGlyphs(startHeight: -1f, spanHeight: 10f);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            using var _ = box.Buffer.EnumerateVisualGlyphs(startHeight: 0f, spanHeight: -1f);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            using var _ = box.Buffer.EnumerateVisualGlyphs(startHeight: float.NaN, spanHeight: 10f);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            using var _ = box.Buffer.EnumerateVisualGlyphs(startHeight: 0f, spanHeight: float.NaN);
+        });
+    }
+
+    private static int CountVisualGlyphs(TextManager manager, float startHeight, float spanHeight)
+    {
+        var count = 0;
+        using var enumerator = manager.EnumerateVisualGlyphs(startHeight, spanHeight);
+        while (enumerator.MoveNext())
+            count++;
+        return count;
     }
 
     private static int CountSelectionRects(TextBox box, int start, int length)

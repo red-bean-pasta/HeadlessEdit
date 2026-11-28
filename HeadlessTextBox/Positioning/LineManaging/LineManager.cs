@@ -14,7 +14,6 @@ public class LineManager
 
     private ref Line LastLine => ref CollectionsMarshal.AsSpan(_lines)[^1];
     public int LastLineWidth => LastLine.Width;
-    public int TotalHeight => CalculateHeight();
     public IReadOnlyList<Line> Lines => _lines;
     public ReadOnlySpan<Line> LinesAsSpan => CollectionsMarshal.AsSpan(_lines);
 
@@ -134,7 +133,10 @@ public class LineManager
     
     private int CalculateHeight()
     {
-        return _lines.Sum(l => l.Height);
+        var total = 0;
+        for (var i = 0; i < _lines.Count; i++)
+            total += _lines[i].Height;
+        return total;
     }
 }
 

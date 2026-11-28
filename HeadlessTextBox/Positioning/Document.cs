@@ -17,12 +17,14 @@ public class Document : Node<Paragraph>
     private readonly Locale? _locale;
 
     
+    private int _subTreeScaledHeight;
+
     /// <summary>
     /// To distinguish with <see cref="Node{T}.SubTreeHeight"/>: <br/>
     /// <see cref="SubTreeHeightY"/>: positional height in Y <br/>
     /// <see cref="Node{T}.SubTreeHeight"/>: node tree "depth"
     /// </summary>
-    public float SubTreeHeightY { get; private set; }
+    public float SubTreeHeightY => LayoutScale.ToFloat(_subTreeScaledHeight);
     
 
     private Document(
@@ -67,15 +69,17 @@ public class Document : Node<Paragraph>
 
     public VisualLine FindLineWithHeight(float y)
     {
-        if (y < 0 || y > SubTreeHeightY)
+        // Negated range check rejects NaN in addition to negative and > SubTreeHeightY values.
+        if (!(y >= 0f && y <= SubTreeHeightY))
             throw new ArgumentOutOfRangeException(nameof(y));
 
-        var (paraStart, inParaY, paragraph) = FindParagraphWithHeight(y);
-        var line = paragraph.FindLineWithHeight(inParaY);
+        var scaledY = LayoutScale.ToScaledClamped(y, _subTreeScaledHeight);
+        var (paraStart, paraTopScaledY, paragraph) = FindParagraphWithHeight(scaledY);
+        var line = paragraph.FindLineWithScaledHeight(scaledY - paraTopScaledY);
         return line with
         {
             StartIndex = paraStart + line.StartIndex,
-            TopY = (y - inParaY) + line.TopY
+            ScaledTopY = paraTopScaledY + line.ScaledTopY
         };
     }
 
@@ -84,12 +88,12 @@ public class Document : Node<Paragraph>
         if (charIndex < 0 || charIndex > SubTreeLength)
             throw new ArgumentOutOfRangeException(nameof(charIndex));
 
-        var (paragraph, inParaIndex, paraTopY) = FindParagraphWithIndex(charIndex);
+        var (paragraph, inParaIndex, paraTopScaledY) = FindParagraphWithIndex(charIndex);
         var line = paragraph.FindLineWithIndex(inParaIndex);
         return line with
         {
             StartIndex = (charIndex - inParaIndex) + line.StartIndex,
-            TopY = paraTopY + line.TopY
+            ScaledTopY = paraTopScaledY + line.ScaledTopY
         };
     }
 
@@ -279,53 +283,53 @@ public class Document : Node<Paragraph>
 
     private void CalculateHeight()
     {
-        SubTreeHeightY = 
-            Value.Height
-            + (((Document?)LeftSubNode)?.SubTreeHeightY ?? 0)
-            + (((Document?)RightSubNode)?.SubTreeHeightY ?? 0);
+        _subTreeScaledHeight =
+            Value.ScaledHeight
+            + (((Document?)LeftSubNode)?._subTreeScaledHeight ?? 0)
+            + (((Document?)RightSubNode)?._subTreeScaledHeight ?? 0);
     }
     
 
     private static bool HasNewLine(ReadOnlySpan<char> text) => text.IndexNewLine() >= 0;
 
 
-    private (int Start, float InParagraphHeight, Paragraph Paragraph) FindParagraphWithHeight(float startY)
+    private (int Start, int ParaTopScaledY, Paragraph Paragraph) FindParagraphWithHeight(int scaledY)
     {
-        Debug.Assert(startY >= 0);
-        
+        Debug.Assert(scaledY >= 0 && scaledY <= _subTreeScaledHeight);
+
         var left = (Document?)LeftSubNode;
-        var leftHeight = left?.SubTreeHeightY ?? 0;
-        if (startY < leftHeight)
+        var leftScaledHeight = left?._subTreeScaledHeight ?? 0;
+        if (scaledY < leftScaledHeight)
         {
             Debug.Assert(left is not null);
-            return left.FindParagraphWithHeight(startY);
+            return left.FindParagraphWithHeight(scaledY);
         }
 
         var right = (Document?)RightSubNode;
-        var beforeRightHeight = Value.Height + leftHeight;
-        if (right is not null && startY >= beforeRightHeight)
+        var beforeRightScaledHeight = leftScaledHeight + Value.ScaledHeight;
+        if (right is not null && scaledY >= beforeRightScaledHeight)
         {
-            var (rightStart, inParaHeight, para) = right.FindParagraphWithHeight(startY - beforeRightHeight);
-            return (BeforeRightLength + rightStart, inParaHeight, para);
+            var (rightStart, rightParaTopScaledY, para) = right.FindParagraphWithHeight(scaledY - beforeRightScaledHeight);
+            return (BeforeRightLength + rightStart, beforeRightScaledHeight + rightParaTopScaledY, para);
         }
 
-        return (LeftLength, startY - leftHeight, Value);
+        return (LeftLength, leftScaledHeight, Value);
     }
 
-    private (Paragraph Paragraph, int RelativeIndex, float TopY) FindParagraphWithIndex(int absoluteIndex)
+    private (Paragraph Paragraph, int RelativeIndex, int ParaTopScaledY) FindParagraphWithIndex(int absoluteIndex)
     {
-        var leftHeight = ((Document?)LeftSubNode)?.SubTreeHeightY ?? 0;
+        var leftScaledHeight = ((Document?)LeftSubNode)?._subTreeScaledHeight ?? 0;
         switch (CheckLeftRight(absoluteIndex))
         {
             case < 0:
                 Debug.Assert(LeftSubNode is not null);
                 return ((Document)LeftSubNode).FindParagraphWithIndex(absoluteIndex);
             case 0:
-                return (Value, absoluteIndex - LeftLength, leftHeight);
+                return (Value, absoluteIndex - LeftLength, leftScaledHeight);
             case > 0:
                 Debug.Assert(RightSubNode is not null);
-                var (para, relIndex, rightTopY) = ((Document)RightSubNode).FindParagraphWithIndex(absoluteIndex - BeforeRightLength);
-                return (para, relIndex, leftHeight + Value.Height + rightTopY);
+                var (para, relIndex, rightParaTopScaledY) = ((Document)RightSubNode).FindParagraphWithIndex(absoluteIndex - BeforeRightLength);
+                return (para, relIndex, leftScaledHeight + Value.ScaledHeight + rightParaTopScaledY);
         }
     }
 
@@ -333,38 +337,46 @@ public class Document : Node<Paragraph>
     [MustDisposeResource]
     public ref struct DocumentGlyphEnumerator
     {
-        private float _paraTopY;
-        private float _currentParaHeight;
+        private int _paraTopScaledY;
+        private int _currentParaScaledHeight;
         private NodeEnumerator _paragraphEnumerator;
         private Paragraph.VisualGlyphEnumerator _paraGlyphEnumerator;
         
-        public VisualGlyph Current
-        {
-            get
-            {
-                var raw = _paraGlyphEnumerator.Current;
-                return raw with { Y = raw.Y + _paraTopY };
-            }
-        }
+        public VisualGlyph Current => _paraGlyphEnumerator.Current;
         
         public DocumentGlyphEnumerator(Document document, float startHeight, float spanHeight)
         {
-            var (startIndex, inStartHeight, startParagraph) = document.FindParagraphWithHeight(startHeight);
-            var (endIndex, inEndHeight, endParagraph) = document.FindParagraphWithHeight(startHeight + spanHeight);
-            var start = startIndex;
-            var length = endIndex + endParagraph.Length - start;
+            if (!(startHeight >= 0f))
+                throw new ArgumentOutOfRangeException(nameof(startHeight));
+            if (!(spanHeight >= 0f))
+                throw new ArgumentOutOfRangeException(nameof(spanHeight));
 
-            _paraTopY = startHeight - inStartHeight;
-            _paragraphEnumerator = document.GetEnumerator(start, length);
+            if (startHeight > document.SubTreeHeightY)
+            {
+                _paraTopScaledY = 0;
+                _currentParaScaledHeight = 0;
+                _paragraphEnumerator = default;
+                _paraGlyphEnumerator = default;
+                return;
+            }
+
+            var scaledStart = LayoutScale.ToScaledClamped(startHeight, document._subTreeScaledHeight);
+            var scaledEnd = LayoutScale.ToScaledClamped((double)startHeight + spanHeight, document._subTreeScaledHeight);
+            var (startIndex, startParaTopScaledY, _) = document.FindParagraphWithHeight(scaledStart);
+            var (endIndex, _, endParagraph) = document.FindParagraphWithHeight(scaledEnd);
+            var length = endIndex + endParagraph.Length - startIndex;
+
+            _paraTopScaledY = startParaTopScaledY;
+            _paragraphEnumerator = document.GetEnumerator(startIndex, length);
             if (_paragraphEnumerator.MoveNext())
             {
                 var current = _paragraphEnumerator.Current;
-                _currentParaHeight = current.Height;
-                _paraGlyphEnumerator = current.GetEnumerator();
+                _currentParaScaledHeight = current.ScaledHeight;
+                _paraGlyphEnumerator = current.GetEnumerator(_paraTopScaledY);
             }
             else
             {
-                _currentParaHeight = 0f;
+                _currentParaScaledHeight = 0;
                 _paraGlyphEnumerator = default;
             }
         }
@@ -376,10 +388,10 @@ public class Document : Node<Paragraph>
                 if (!_paragraphEnumerator.MoveNext())
                     return false;
 
-                _paraTopY += _currentParaHeight;
+                _paraTopScaledY += _currentParaScaledHeight;
                 var current = _paragraphEnumerator.Current;
-                _currentParaHeight = current.Height;
-                _paraGlyphEnumerator = current.GetEnumerator();
+                _currentParaScaledHeight = current.ScaledHeight;
+                _paraGlyphEnumerator = current.GetEnumerator(_paraTopScaledY);
             }
 
             return true;
