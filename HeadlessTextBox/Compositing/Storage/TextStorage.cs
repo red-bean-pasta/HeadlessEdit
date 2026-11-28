@@ -1,4 +1,3 @@
-using HeadlessTextBox.Compositing.Serialization;
 using HeadlessTextBox.Storage;
 using HeadlessTextBox.TextStoring;
 
@@ -28,9 +27,6 @@ public class TextStorage
     public TextPieceEnumerator GetEnumerator() => new(this);
 
     public TextPieceEnumerator SlicedEnumerate(int start, int length) => new(this, start, length);
-
-
-    public string Serialize() => TextSerializer.Serialize(this);
     
     
     public void Remove(int position, int length)

@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Compositing.Contracts;
-using HeadlessTextBox.Compositing.Serialization;
 using HeadlessTextBox.Editing;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
@@ -24,6 +23,7 @@ public class TextManager
     public float Width { get; private set; }
     public Locale Locale { get; private set; }
     public float Height => _document.SubTreeHeightY;
+    internal SourceBuffer Storage => _storage;
 
 
     public TextManager(
@@ -48,21 +48,6 @@ public class TextManager
         Locale = locale ?? new Locale();
         _document = Document.Build(width, _storage, locale);
     }
-
-    public static TextManager Build<T>(
-        string text,
-        string format,
-        float width,
-        int undoStackSize = 256,
-        Locale? locale = null
-    ) where T : IFormat
-    {
-        var formatTree = FormatDeserializer<T>.Deserialize(format);
-        return new TextManager(text, formatTree, width, undoStackSize, locale);
-    }
-
-
-    public (string Text, string Format) Serialize() => _storage.Serialize();
 
     
     [MustDisposeResource]

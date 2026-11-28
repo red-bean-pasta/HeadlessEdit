@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using HeadlessTextBox.Compositing.Serialization;
 using HeadlessTextBox.Formatting;
 using JetBrains.Annotations;
 
@@ -20,6 +19,7 @@ public class FormatStorage
     
     public FormatStorage(FormatTree formatTree)
     {
+        ArgumentNullException.ThrowIfNull(formatTree);
         _formatTree = formatTree;
     }
     
@@ -46,9 +46,6 @@ public class FormatStorage
         format = _formatTree.Locate(index).Value.Format;
         return true;
     }
-    
-    
-    public string Serialize() => FormatSerializer.SerializeV1(_formatTree);
     
     
     public IFormat Extend(int position, int length)

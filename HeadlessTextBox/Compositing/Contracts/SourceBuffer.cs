@@ -24,6 +24,13 @@ public class SourceBuffer
         string text, 
         FormatTree format)
     {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(format);
+        if (text.Length != format.Length)
+            throw new ArgumentException(
+                $"Text length ({text.Length}) must match format tree length ({format.Length}).",
+                nameof(format));
+
         _text = new TextStorage(text);
         _format = new FormatStorage(format);
     }
@@ -32,9 +39,6 @@ public class SourceBuffer
     // Enumerated lazy query
     public TextBufferEnumerator SlicedEnumerate(int start, int length) 
         => new(_text, _format, start, length);
-    
-    
-    public (string Text, string Format) Serialize() => (_text.Serialize(), _format.Serialize());
 
 
     // Buffer manipulation

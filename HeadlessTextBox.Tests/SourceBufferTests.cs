@@ -1,5 +1,6 @@
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Serialization;
 using HeadlessTextBox.Tests.Fixtures;
 using HeadlessTextBox.Utils;
 using Xunit;
@@ -62,7 +63,7 @@ public class SourceBufferTests
             buffer.Insert(1, "XY".AsSpan(), negativeFormats));
 
         Assert.Equal(2, buffer.Length);
-        Assert.Equal("AB", buffer.Serialize().Text);
+        Assert.Equal("AB", TextSerializer.Serialize(buffer));
     }
 
     [Fact]
@@ -72,7 +73,7 @@ public class SourceBufferTests
 
         Assert.Throws<InvalidOperationException>(() => buffer.Insert(0, "AB".AsSpan()));
         Assert.Equal(0, buffer.Length);
-        Assert.Equal(string.Empty, buffer.Serialize().Text);
+        Assert.Equal(string.Empty, TextSerializer.Serialize(buffer));
     }
 
     [Fact]
@@ -87,6 +88,6 @@ public class SourceBufferTests
             buffer.Replace(0, 1, "X".AsSpan(), new FormatPiece[] { new(null!, 1) }.AsSpan()));
 
         Assert.Equal(2, buffer.Length);
-        Assert.Equal("AB", buffer.Serialize().Text);
+        Assert.Equal("AB", TextSerializer.Serialize(buffer));
     }
 }

@@ -56,21 +56,6 @@ public class TextBox
         Locale? locale = null
     ) : this(x, y, height, new TextManager(text, format, width, undoStackSize, locale))
     { }
-
-    public static TextBox Build<T>(
-        float x,
-        float y,
-        float width,
-        float height,
-        string text,
-        string format,
-        int undoStackSize = 256,
-        Locale? locale = null
-    ) where T : IFormat
-    {
-        var manager = TextManager.Build<T>(text, format, width, undoStackSize, locale);
-        return new TextBox(x, y, height, manager);
-    }
     
     
     public TextBoxGlyphEnumerator EnumerateInScope() 
