@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Editing.Recording;
 
@@ -60,11 +61,8 @@ public class FormatRecorder
     public void Prune(FormatUnit baseUnit)
     {
         var firstIndex = baseUnit.Start;
-        if (firstIndex >= _formatBuffer.Length)
-            return;
-
-        var pruneLength = firstIndex - 0;
-        _formatBuffer.Prune(pruneLength);
+        AssertException.ThrowIf(firstIndex > _formatBuffer.Length, "FormatUnit start exceeds FormatBuffer length.");
+        _formatBuffer.Prune(firstIndex);
     }
     
     

@@ -47,6 +47,9 @@ public class Document : Node<Paragraph>
         SourceBuffer doc,
         Locale? locale = null)
     {
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
+        ArgumentNullException.ThrowIfNull(doc);
+
         Document? result = null;
 
         foreach (var slice in doc[..].GetTextSpan().EnumerateNewLines())
@@ -108,10 +111,21 @@ public class Document : Node<Paragraph>
     /// <returns></returns>
     public Document Insert(int start, int length, SourceBuffer doc)
     {
-        var inserted = doc.Slice(start, length);
-        return !HasNewLine(inserted.GetTextSpan())
-            ? InsertInLine(start, length, doc)
-            : InsertMultiLines(start, length, doc);
+        ArgumentNullException.ThrowIfNull(doc);
+        WeightedTreeBounds.ValidateIndex(start, SubTreeLength, nameof(start));
+        if (length < 0)
+            throw new ArgumentOutOfRangeException(nameof(length));
+        AssertException.ThrowIf(
+            length > doc.Length || doc.Length - length != SubTreeLength,
+            "SourceBuffer length does not match post-insert Document length.");
+
+        if (length == 0)
+            return this;
+
+        if (SplitsCrLf(start, start + length, doc) || HasNewLine(doc.Slice(start, length).GetTextSpan()))
+            return RebuildParagraphRange(start, removedLength: 0, insertedLength: length, doc);
+
+        return InsertInLine(start, length, doc);
     }
 
     private Document InsertInLine(int start, int length, SourceBuffer doc)
@@ -126,67 +140,24 @@ public class Document : Node<Paragraph>
         return (Document)ReplaceAndBalance(paragraph, paraStart);
     }
 
-    private Document InsertMultiLines(int start, int length, SourceBuffer doc)
-    {
-        var result = this;
-        
-        var (paragraph, inParaIndex) = Find(start);
-        var originalLeftLength = inParaIndex - 0;
-        var originalRightLength = paragraph.Length - inParaIndex;
-
-        var isFirst = true;
-        var lastSlice = new Slice(-1, 0); 
-        foreach (var slice in doc.Slice(start, length).GetTextSpan().EnumerateNewLines())
-        {
-            if (lastSlice.Start == -1)
-            {
-                lastSlice = slice; // Delay append to insert last new line to right
-                continue;
-            }
-            
-            if (isFirst)
-            {
-                var leftSlice = lastSlice.Offset(start).Offset(-inParaIndex).Extend(originalLeftLength);
-                var leftContent = doc.Slice(leftSlice);
-                var leftParagraph = paragraph; 
-                leftParagraph.Update(_width, leftContent, inParaIndex, _locale);
-                result = (Document)result.ReplaceAndBalance(leftParagraph, leftSlice.Start);
-                isFirst = false;
-            }
-            else
-            {
-                var middleSlice = lastSlice.Offset(start);
-                var middleContent = doc.Slice(middleSlice);
-                var middleParagraph = Paragraph.Build(_width, middleContent, _locale);
-                result = (Document)result.InsertAndBalance(middleSlice.Start, middleParagraph);
-            }
-
-            lastSlice = slice;
-        }
-        var rightSlice = lastSlice.Offset(start).Extend(originalRightLength);
-        var rightContent = doc.Slice(rightSlice);
-        var rightParagraph = Paragraph.Build(_width, rightContent, _locale);
-        result = (Document)result.InsertAndBalance(rightSlice.Start, rightParagraph);
-
-        return result;
-    }
-
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="start"></param>
-    /// <param name="removed"></param>
-    /// <param name="doc">Result doc after removing</param>
-    /// <returns></returns>
     public Document Remove(
         int start,
         ReadOnlySpan<char> removed,
         SourceBuffer doc)
     {
-        return !HasNewLine(removed)
-            ? RemoveInLine(start, removed, doc)
-            : RemoveMultiLines(start, removed, doc);
+        ArgumentNullException.ThrowIfNull(doc);
+        WeightedTreeBounds.ValidateRange(start, removed.Length, SubTreeLength, nameof(start), nameof(removed));
+        AssertException.ThrowIf(
+            doc.Length != SubTreeLength - removed.Length,
+            "SourceBuffer length does not match post-remove Document length.");
+
+        if (removed.IsEmpty)
+            return this;
+
+        if (HasNewLine(removed) || JoinsCrLf(start, doc))
+            return RebuildParagraphRange(start, removedLength: removed.Length, insertedLength: 0, doc);
+
+        return RemoveInLine(start, removed, doc);
     }
 
     public Document UpdateFormat(int start, int length, SourceBuffer doc)
@@ -254,47 +225,123 @@ public class Document : Node<Paragraph>
         return (Document)ReplaceAndBalance(paragraph, paraStart);
     }
 
-    private Document RemoveMultiLines(int start, ReadOnlySpan<char> removed, SourceBuffer doc)
-    {
-        var (document, firstStart, mergedLength) = RemoveLinesAndPop(start, removed);
-        var merged = Paragraph.Build(_width, doc.Slice(firstStart, mergedLength), _locale);
-        return document is null
-            ? new Document(merged, _width, _locale)
-            : (Document)document.InsertAndBalance(firstStart, merged);
-    }
-
-    private (Document? Doc, int FirstStart, int MergedLength) RemoveLinesAndPop(
-        int start,
-        ReadOnlySpan<char> removed)
+    private Document RebuildParagraphRange(int editStart, int removedLength, int insertedLength, SourceBuffer doc)
     {
         Document? document = this;
-        var firstStart = -1;
-        var firstRemaining = 0;
-        var lastRemaining = 0;
+        var (_, inFirstParaIndex) = document.Find(editStart);
+        var rangeStart = editStart - inFirstParaIndex;
+        var rangeEndOld = rangeStart;
 
-        foreach (var slice in removed.EnumerateNewLines())
+        // An edit at the start of a paragraph preceded by '\r' can split or form a "\r\n" break across the boundary.
+        if (inFirstParaIndex == 0 && rangeStart > 0 && ReadCharAt(doc, rangeStart - 1) == '\r')
         {
-            Debug.Assert(document is not null);
-            // After popping the first paragraph, each subsequent touched paragraph shifts left to firstStart.
-            var lookupIndex = firstStart < 0 ? start : firstStart;
-            var (paragraph, relativeStart) = document.Find(lookupIndex);
-
-            if (firstStart < 0)
-            {
-                firstStart = start - relativeStart;
-                firstRemaining = relativeStart;
-            }
-            else
-            {
-                lastRemaining = paragraph.Length - slice.Length;
-                Debug.Assert(lastRemaining >= 0);
-            }
-
-            document = (Document?)document.PopAndBalance(lookupIndex);
+            var (_, prevInIndex) = document.Find(rangeStart - 1);
+            var prevStart = (rangeStart - 1) - prevInIndex;
+            var poppedPrev = TryPopParagraphAt(ref document, prevStart, out var prevLength);
+            AssertException.ThrowIf(!poppedPrev, "Expected preceding paragraph ending with '\\r'.");
+            AssertException.ThrowIf(prevStart + prevLength != rangeStart, "Preceding paragraph length mismatch.");
+            rangeStart = prevStart;
         }
 
-        Debug.Assert(firstStart >= 0);
-        return (document, firstStart, firstRemaining + lastRemaining);
+        var editEndOld = editStart + removedLength;
+        var poppedAny = rangeEndOld > rangeStart;
+        while (rangeEndOld < editEndOld || (!poppedAny && rangeEndOld <= editStart))
+        {
+            if (!TryPopParagraphAt(ref document, rangeStart, out var poppedLength))
+                break;
+
+            rangeEndOld += poppedLength;
+            poppedAny = true;
+            if (poppedLength == 0)
+                break;
+        }
+
+        var rangeEndNew = rangeEndOld - removedLength + insertedLength;
+        // Expand rightward if the rebuilt tail lacks a valid paragraph terminator before the following paragraph
+        // (e.g., merging after newline deletion or pairing a trailing '\r' with an adjacent '\n').
+        while (rangeEndNew < doc.Length && rangeEndNew > rangeStart)
+        {
+            var lastChar = ReadCharAt(doc, rangeEndNew - 1);
+            var endsWithCleanBreak = lastChar == '\n'
+                || (lastChar == '\r' && ReadCharAt(doc, rangeEndNew) != '\n');
+            if (endsWithCleanBreak)
+                break;
+
+            var poppedNext = TryPopParagraphAt(ref document, rangeStart, out var poppedLength);
+            AssertException.ThrowIf(!poppedNext, "Expected a following paragraph before end of document.");
+            rangeEndOld += poppedLength;
+            rangeEndNew += poppedLength;
+        }
+
+        if (rangeEndNew == doc.Length)
+            TryPopParagraphAt(ref document, rangeStart, out _);
+
+        var rebuiltLength = rangeEndNew - rangeStart;
+        var isAtEndOfDocument = rangeEndNew == doc.Length;
+        if (rebuiltLength == 0 && !isAtEndOfDocument)
+        {
+            AssertException.ThrowIf(
+                document is null || document.SubTreeLength != doc.Length,
+                "Document length drifted from SourceBuffer after paragraph range removal.");
+            return document!;
+        }
+
+        var insertOffset = rangeStart;
+        foreach (var slice in doc.Slice(rangeStart, rebuiltLength).GetTextSpan().EnumerateNewLines())
+        {
+            if (!isAtEndOfDocument && slice.Length == 0)
+                continue;
+
+            var paragraph = Paragraph.Build(_width, doc.Slice(rangeStart + slice.Start, slice.Length), _locale);
+            document = document is null
+                ? new Document(paragraph, _width, _locale)
+                : (Document)document.InsertAndBalance(insertOffset, paragraph);
+            insertOffset += slice.Length;
+        }
+
+        AssertException.ThrowIf(
+            document is null || document.SubTreeLength != doc.Length,
+            "Document length drifted from SourceBuffer after rebuilding paragraph range.");
+        return document!;
+    }
+
+    private static bool TryPopParagraphAt(ref Document? document, int index, out int poppedLength)
+    {
+        if (document is null || index > document.SubTreeLength)
+        {
+            poppedLength = 0;
+            return false;
+        }
+
+        var (paragraph, relIndex) = document.Find(index);
+        if (relIndex != 0)
+        {
+            poppedLength = 0;
+            return false;
+        }
+
+        poppedLength = paragraph.Length;
+        document = (Document?)document.PopAndBalance(index);
+        return true;
+    }
+
+    private static bool SplitsCrLf(int insertStart, int insertEnd, SourceBuffer postInsertDoc)
+        => insertStart > 0
+           && insertEnd < postInsertDoc.Length
+           && ReadCharAt(postInsertDoc, insertStart - 1) == '\r'
+           && ReadCharAt(postInsertDoc, insertEnd) == '\n';
+
+    private static bool JoinsCrLf(int removeStart, SourceBuffer postRemoveDoc)
+        => removeStart > 0
+           && removeStart < postRemoveDoc.Length
+           && ReadCharAt(postRemoveDoc, removeStart - 1) == '\r'
+           && ReadCharAt(postRemoveDoc, removeStart) == '\n';
+
+    private static char ReadCharAt(SourceBuffer doc, int index)
+    {
+        Span<char> buffer = stackalloc char[1];
+        doc.CopyTextTo(index, 1, buffer);
+        return buffer[0];
     }
 
 

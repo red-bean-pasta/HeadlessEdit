@@ -1,6 +1,9 @@
+using HarfBuzzSharp;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
+using HeadlessTextBox.Positioning.LineManaging;
+using HeadlessTextBox.Positioning.PositionCalculating;
 using HeadlessTextBox.Tests.Fixtures;
 using Xunit;
 
@@ -670,5 +673,154 @@ public class TextBoxLayoutTests
         foreach (var _ in box.GetSelectionRects(start, length))
             count++;
         return count;
+    }
+
+    [Fact]
+    public void LineManagerAndVisualGlyphQuery_ZeroGlyphNonEmptyExtents_PreserveCharLengthAndRects()
+    {
+        var measurable = new TestMeasurableFormat(charWidth: 10f, ascender: 12f, descender: -4f, lineGap: 2f);
+        var measurableExtents = MeasurableFormatHelper.CalculateFontExtents(measurable, LayoutScale.Factor);
+
+        using var fontFormat = new TestFontFormat(fontSize: 16);
+        var fontExtents = FontFormatHelper.CalculateFontExtents(fontFormat, LayoutScale.Factor);
+
+        // Case 1: Empty line receives a 0-glyph non-empty extent (IFontFormat),
+        // followed by a glyph-bearing extent.
+        var lineManager = new LineManager();
+        lineManager.AddNewLine();
+        var zeroGlyphFontExtent = FormatPieceExtent.Build(
+            fontExtents,
+            Array.Empty<GlyphInfo>(),
+            Array.Empty<GlyphPosition>(),
+            fontFormat,
+            LayoutScale.Factor,
+            "ab".AsSpan());
+        lineManager.Append(zeroGlyphFontExtent);
+
+        Assert.Equal(2, lineManager.Lines[0].CharLength);
+        Assert.Equal(0, lineManager.Lines[0].GlyphLength);
+        Assert.True(lineManager.Height > 0);
+        Assert.Equal((0, 1, 0), lineManager.FindLineWithIndex(1));
+
+        var glyphExtent = MeasurableFormatHelper.Calculate("CD".AsSpan(), measurable, LayoutScale.Factor);
+        lineManager.Append(glyphExtent);
+        Assert.Equal(4, lineManager.Lines[0].CharLength);
+        Assert.Equal(2, lineManager.Lines[0].GlyphLength);
+        Assert.Equal((0, 3, 0), lineManager.FindLineWithIndex(3));
+
+        // Case 2: Leading zero-glyph extent followed by normal glyph extent preserves cluster offsets.
+        var leadingZeroLine = new Line();
+        leadingZeroLine.Append(FormatPieceExtent.Build(
+            measurableExtents,
+            Array.Empty<GlyphInfo>(),
+            Array.Empty<GlyphPosition>(),
+            measurable,
+            LayoutScale.Factor,
+            "xy".AsSpan()));
+        leadingZeroLine.Append(MeasurableFormatHelper.Calculate("Z".AsSpan(), measurable, LayoutScale.Factor));
+
+        var visualLine = new VisualLine(
+            new[] { leadingZeroLine }.AsSpan(),
+            startIndex: 0,
+            scaledTopY: 0,
+            scale: LayoutScale.Factor);
+        Assert.Equal(3, visualLine.CharLength);
+        Assert.Equal(1, visualLine.Glyphs.Count);
+        Assert.Equal(2u, visualLine.Glyphs[0].Cluster);
+
+        // Case 3: End-to-end TextBox layout with 0-width ignorable chars + width 0f (negative room after wide glyph).
+        var zeroWidthText = "W\u200B";
+        var zeroRoomBox = new TextBox(
+            0f,
+            0f,
+            width: 0f,
+            height: 100f,
+            zeroWidthText,
+            new FormatTree(new FormatPiece(fontFormat, zeroWidthText.Length)));
+        var endRect = zeroRoomBox.GetCharRect(zeroWidthText.Length);
+        Assert.True(endRect.X >= 0f);
+        var selRects = CollectSelectionRects(zeroRoomBox, 0, zeroWidthText.Length);
+        Assert.NotEmpty(selRects);
+        Assert.All(selRects, r => Assert.True(r.X >= 0f && r.Width >= 0f));
+
+        // Case 4: Leading 0-glyph extent in front of visible glyph via Document & VisualGlyphQuery.GetCharRect.
+        var leadIgnorable = "\u200B\u200BA";
+        var leadBox = new TextBox(
+            0f,
+            0f,
+            width: 200f,
+            height: 100f,
+            leadIgnorable,
+            new FormatTree(new FormatPiece(fontFormat, leadIgnorable.Length)));
+        var rect0 = leadBox.GetCharRect(0);
+        var rect1 = leadBox.GetCharRect(1);
+        var rect2 = leadBox.GetCharRect(2);
+        Assert.True(rect0.X >= 0f);
+        Assert.True(rect1.X >= 0f);
+        Assert.True(rect2.Width > 0f);
+    }
+
+    [Fact]
+    public void LayoutApis_ValidateNumericAndLocaleArguments_AllowZeroAndPreventWidthOverflow()
+    {
+        var format = new TestMeasurableFormat(charWidth: 10f);
+        var tree = new FormatTree(new FormatPiece(format, 2));
+        var invalidFloats = new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -0.01f, -100f };
+
+        foreach (var invalid in invalidFloats)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextManager(invalid));
+            Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextManager("AB", tree, invalid));
+            Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextBox(0f, 0f, invalid, 100f));
+            Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextBox(0f, 0f, invalid, 100f, "AB", tree));
+            Assert.Throws<ArgumentOutOfRangeException>("height", () => new TextBox(0f, 0f, 100f, invalid));
+            Assert.Throws<ArgumentOutOfRangeException>("height", () => new TextBox(0f, 0f, 100f, invalid, "AB", tree));
+            Assert.Throws<ArgumentOutOfRangeException>("width", () => Document.Build(invalid, new SourceBuffer("AB", tree)));
+        }
+
+        foreach (var nonFinite in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+        {
+            Assert.Throws<ArgumentOutOfRangeException>("x", () => new TextBox(nonFinite, 0f, 100f, 100f));
+            Assert.Throws<ArgumentOutOfRangeException>("y", () => new TextBox(0f, nonFinite, 100f, 100f));
+        }
+
+        Assert.Throws<ArgumentNullException>("doc", () => Document.Build(100f, null!));
+
+        var manager = new TextManager("AB", tree, width: 100f);
+        foreach (var invalid in invalidFloats)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>("newWidth", () => manager.Resize(invalid));
+        }
+
+        Assert.Equal(100f, manager.Width);
+        Assert.Throws<ArgumentNullException>("newLocale", () => manager.ChangeLocale(null!));
+
+        var box = new TextBox(0f, 0f, 100f, 50f, "AB", tree);
+        Assert.Throws<ArgumentOutOfRangeException>("newHeight", () => box.ChangeSize(80f, -1f));
+        Assert.Equal(100f, box.Width);
+        Assert.Equal(50f, box.Height);
+
+        Assert.Throws<ArgumentOutOfRangeException>("x", () => box.ChangePosition(float.NaN, 10f));
+        Assert.Throws<ArgumentOutOfRangeException>("y", () => box.ChangePosition(10f, float.PositiveInfinity));
+        Assert.Throws<ArgumentOutOfRangeException>("offset", () => box.Scroll(float.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>("offset", () => box.Scroll(float.NegativeInfinity));
+
+        // Allow 0f width/height and negative finite X/Y.
+        box.ChangePosition(-15f, -25f);
+        Assert.Equal(-15f, box.X);
+        Assert.Equal(-25f, box.Y);
+        box.ChangeSize(0f, 0f);
+        Assert.Equal(0f, box.Width);
+        Assert.Equal(0f, box.Height);
+        Assert.Equal(40f, box.Buffer.Height); // "A" and "B" wrap onto separate lines at width 0f.
+
+        // Large finite width (float.MaxValue) must saturate scaled width without int overflow.
+        var wideText = "hello world";
+        var wideManager = new TextManager(
+            wideText,
+            new FormatTree(new FormatPiece(format, wideText.Length)),
+            width: float.MaxValue);
+        Assert.Equal(20f, wideManager.Height);
+        Assert.Equal(100f, wideManager.GetCharRect(10).X);
     }
 }

@@ -1,6 +1,7 @@
 using System.Numerics;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
+using HeadlessTextBox.Utils;
 using Icu;
 using JetBrains.Annotations;
 
@@ -29,6 +30,10 @@ public class TextBox
         float height,
         TextManager textManager)
     {
+        FloatValidation.ThrowIfNotFinite(x, nameof(x));
+        FloatValidation.ThrowIfNotFinite(y, nameof(y));
+        FloatValidation.ThrowIfNegativeOrNotFinite(height, nameof(height));
+
         X = x;
         Y = y;
         Height = height;
@@ -64,6 +69,9 @@ public class TextBox
 
     public void ChangeSize(float newWidth, float newHeight)
     {
+        FloatValidation.ThrowIfNegativeOrNotFinite(newWidth, nameof(newWidth));
+        FloatValidation.ThrowIfNegativeOrNotFinite(newHeight, nameof(newHeight));
+
         Buffer.Resize(newWidth);
         Height = newHeight;
         ClampScroll();
@@ -71,6 +79,9 @@ public class TextBox
 
     public void ChangePosition(float x, float y)
     {
+        FloatValidation.ThrowIfNotFinite(x, nameof(x));
+        FloatValidation.ThrowIfNotFinite(y, nameof(y));
+
         X = x;
         Y = y;
     }
@@ -79,6 +90,8 @@ public class TextBox
 
     public void Scroll(float offset)
     {
+        FloatValidation.ThrowIfNotFinite(offset, nameof(offset));
+
         Scrolled += offset;
         ClampScroll();
     }

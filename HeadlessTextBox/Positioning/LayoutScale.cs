@@ -23,9 +23,16 @@ internal static class LayoutScale
     /// and absorbs IEEE-754 upward rounding of <see cref="ToFloat"/> above 2^24 scaled units.
     /// </remarks>
     public static int ToScaledClamped(double value, int maxScaled)
+        => ToScaledClamped(value, Factor, maxScaled);
+
+    /// <summary>
+    /// Converts a validated non-negative pixel coordinate into scaled integer units using floor
+    /// with an explicit <paramref name="scale"/> and caps at <paramref name="maxScaled"/>.
+    /// </summary>
+    public static int ToScaledClamped(double value, int scale, int maxScaled)
     {
-        Debug.Assert(value >= 0d && maxScaled >= 0);
-        var scaled = Math.Floor(value * Factor);
+        Debug.Assert(value >= 0d && scale > 0 && maxScaled >= 0);
+        var scaled = Math.Floor(value * scale);
         return scaled >= maxScaled ? maxScaled : (int)scaled;
     }
 }

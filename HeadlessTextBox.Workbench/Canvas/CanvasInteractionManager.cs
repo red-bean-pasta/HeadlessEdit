@@ -98,53 +98,38 @@ public sealed class CanvasInteractionManager
 
     private void ApplyResize(TextBox box, Vector2 delta)
     {
+        var movesLeft = _activeDrag is DragTarget.Left or DragTarget.TopLeft or DragTarget.BottomLeft;
+        var movesRight = _activeDrag is DragTarget.Right or DragTarget.TopRight or DragTarget.BottomRight;
+        var movesTop = _activeDrag is DragTarget.Top or DragTarget.TopLeft or DragTarget.TopRight;
+        var movesBottom = _activeDrag is DragTarget.Bottom or DragTarget.BottomLeft or DragTarget.BottomRight;
+
+        if (!movesLeft && !movesRight && !movesTop && !movesBottom)
+            throw new InvalidOperationException($"Cannot apply resize for drag target '{_activeDrag}'.");
+
         var posX = _dragStartBoxPos.X;
         var posY = _dragStartBoxPos.Y;
         var width = _dragStartBoxSize.X;
         var height = _dragStartBoxSize.Y;
 
-        switch (_activeDrag)
+        if (movesLeft)
         {
-            case DragTarget.Right:
-                width += delta.X;
-                break;
-            case DragTarget.Bottom:
-                height += delta.Y;
-                break;
-            case DragTarget.BottomRight:
-                width += delta.X;
-                height += delta.Y;
-                break;
-            case DragTarget.Left:
-                width -= delta.X;
-                posX += delta.X;
-                break;
-            case DragTarget.Top:
-                height -= delta.Y;
-                posY += delta.Y;
-                break;
-            case DragTarget.TopLeft:
-                width -= delta.X;
-                posX += delta.X;
-                height -= delta.Y;
-                posY += delta.Y;
-                break;
-            case DragTarget.TopRight:
-                width += delta.X;
-                height -= delta.Y;
-                posY += delta.Y;
-                break;
-            case DragTarget.BottomLeft:
-                width -= delta.X;
-                posX += delta.X;
-                height += delta.Y;
-                break;
+            width = Math.Max(MinDimension, _dragStartBoxSize.X - delta.X);
+            posX = _dragStartBoxPos.X + _dragStartBoxSize.X - width;
+        }
+        else if (movesRight)
+        {
+            width = Math.Max(MinDimension, _dragStartBoxSize.X + delta.X);
         }
 
-        if (width < MinDimension)
-            width = MinDimension;
-        if (height < MinDimension)
-            height = MinDimension;
+        if (movesTop)
+        {
+            height = Math.Max(MinDimension, _dragStartBoxSize.Y - delta.Y);
+            posY = _dragStartBoxPos.Y + _dragStartBoxSize.Y - height;
+        }
+        else if (movesBottom)
+        {
+            height = Math.Max(MinDimension, _dragStartBoxSize.Y + delta.Y);
+        }
 
         box.ChangePosition(posX, posY);
         box.ChangeSize(width, height);

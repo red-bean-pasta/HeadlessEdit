@@ -30,6 +30,10 @@ public static class LinePositionHelper
         Locale? locale,
         int scale)
     {
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
+        if (scale <= 0)
+            throw new ArgumentOutOfRangeException(nameof(scale), "Scale must be positive.");
+
         lines.AddNewLine();
 
         var newLineLength = source.GetTextSpan().TrailingNewLineLength();
@@ -39,6 +43,7 @@ public static class LinePositionHelper
         if (visibleSource.Length > 0)
         {
             using var breakPoints = GetBreakPoints(locale, visibleSource);
+            var scaledWidth = LayoutScale.ToScaledClamped(width, scale, int.MaxValue);
 
             var addedCharCount = 0;
             using var extentEnumerator = EnumeratePieceExtents(visibleSource, scale);
@@ -46,7 +51,7 @@ public static class LinePositionHelper
             {
                 var extent = extentEnumerator.Current;
                 ShapeExtentToLine(
-                    (int)(width * scale),
+                    scaledWidth,
                     extent,
                     lines,
                     breakPoints.AsSpan(),
@@ -84,11 +89,19 @@ public static class LinePositionHelper
         ReadOnlySpan<int> breakPoints,
         int startCharIndex)
     {
-        if (extent.GlyphLength == 0)
+        if (extent.CharLength == 0)
             return;
 
+        // A zero-glyph extent has zero visual width, so append it directly to preserve Line.CharLength
+        // without triggering wrapping or FormatPieceExtent.Slice (which drops chars when GlyphLength == 0).
+        if (extent.GlyphLength == 0)
+        {
+            lines.Append(extent);
+            return;
+        }
+
         var room = width - lines.LastLineWidth;
-        if (room - extent.Width >= 0)
+        if (room >= extent.Width)
         {
             lines.Append(extent);
             return;
@@ -111,7 +124,7 @@ public static class LinePositionHelper
             AppendSplitWithTrailingWhitespace(width, right, emergencyBreakGlyph, lines, out right);
         }
 
-        if (right.GlyphLength == 0)
+        if (right.CharLength == 0)
             return;
 
         lines.AddNewLine();

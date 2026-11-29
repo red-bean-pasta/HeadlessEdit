@@ -119,9 +119,6 @@ public class FormatBuffer : AddBuffer<FormatBufferPiece>
         }
         return extended;
     }
-
-
-    public new void Prune(int length) => base.Prune(length);
 }
 
 

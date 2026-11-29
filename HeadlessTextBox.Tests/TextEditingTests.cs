@@ -1113,4 +1113,106 @@ public class TextEditingTests
             Assert.Equal("length", ex.ParamName);
         }
     }
+
+    [Fact]
+    public void InsertAndRemove_CrlfSplitsJoinsAndParagraphBoundaries_MatchFreshDocumentBuild()
+    {
+        var format = new TestMeasurableFormat(charWidth: 10f);
+
+        // 1. Insert non-newline between '\r' and '\n'.
+        VerifyEdit("abc\r\ndef", caretStart: 4, deleteLength: 0, insert: "X", expected: "abc\rX\ndef");
+
+        // 2. Insert newline / CRLF / multiline between '\r' and '\n'.
+        VerifyEdit("abc\r\ndef", caretStart: 4, deleteLength: 0, insert: "\n", expected: "abc\r\n\ndef");
+        VerifyEdit("abc\r\ndef", caretStart: 4, deleteLength: 0, insert: "\r", expected: "abc\r\r\ndef");
+        VerifyEdit("abc\r\ndef", caretStart: 4, deleteLength: 0, insert: "X\nY", expected: "abc\rX\nY\ndef");
+
+        // 3. Join '\r' + '\n' across existing paragraph boundaries on insert.
+        VerifyEdit("abc\r", caretStart: 4, deleteLength: 0, insert: "\n", expected: "abc\r\n");
+        VerifyEdit("abc\rdef", caretStart: 4, deleteLength: 0, insert: "\n", expected: "abc\r\ndef");
+        VerifyEdit("\ndef", caretStart: 0, deleteLength: 0, insert: "\r", expected: "\r\ndef");
+        VerifyEdit("abc\n", caretStart: 3, deleteLength: 0, insert: "x\r", expected: "abcx\r\n");
+
+        // 4. Delete only '\r' or only '\n' from CRLF (including followed by another '\n' or at EOF).
+        VerifyEdit("abc\r\ndef", caretStart: 3, deleteLength: 1, insert: "", expected: "abc\ndef");
+        VerifyEdit("abc\r\ndef", caretStart: 4, deleteLength: 1, insert: "", expected: "abc\rdef");
+        VerifyEdit("abc\r\n", caretStart: 4, deleteLength: 1, insert: "", expected: "abc\r");
+        VerifyEdit("abc\r\n\ndef", caretStart: 4, deleteLength: 1, insert: "", expected: "abc\r\ndef");
+        VerifyEdit("a\rX\n\nb", caretStart: 2, deleteLength: 2, insert: "", expected: "a\r\nb");
+
+        // 5. Join '\r' and '\n' by deleting non-newline characters between them.
+        VerifyEdit("abc\rX\ndef", caretStart: 4, deleteLength: 1, insert: "", expected: "abc\r\ndef");
+
+        // 6. Middle line deletion and full trailing-newline deletion.
+        VerifyEdit("a\nX\nb", caretStart: 2, deleteLength: 2, insert: "", expected: "a\nb");
+        VerifyEdit("abc\n", caretStart: 0, deleteLength: 4, insert: "", expected: "");
+
+        void VerifyEdit(string initial, int caretStart, int deleteLength, string insert, string expected)
+        {
+            var tree = new FormatTree(new FormatPiece(format, initial.Length));
+            var manager = new TextManager(initial, tree, width: 50f);
+            manager.UpdateCaret(caretStart, deleteLength, toLeft: false);
+
+            if (insert.Length == 0)
+            {
+                manager.Delete();
+            }
+            else
+            {
+                manager.Insert(insert.AsSpan(), format);
+            }
+
+            Assert.Equal(expected, TextSerializer.Serialize(manager));
+            AssertMatchesFreshBuild(manager);
+
+            manager.Undo();
+            Assert.Equal(initial, TextSerializer.Serialize(manager));
+            AssertMatchesFreshBuild(manager);
+
+            manager.Redo();
+            Assert.Equal(expected, TextSerializer.Serialize(manager));
+            AssertMatchesFreshBuild(manager);
+        }
+
+        static void AssertMatchesFreshBuild(TextManager manager)
+        {
+            var expectedText = TextSerializer.Serialize(manager);
+            var freshTree = new FormatTree(new FormatPiece(new TestMeasurableFormat(charWidth: 10f), expectedText.Length));
+            var fresh = new TextManager(expectedText, freshTree, width: 50f);
+
+            Assert.Equal(fresh.Height, manager.Height);
+            for (var i = 0; i <= expectedText.Length; i++)
+            {
+                var actualRect = manager.GetCharRect(i);
+                var expectedRect = fresh.GetCharRect(i);
+                Assert.Equal(expectedRect.X, actualRect.X);
+                Assert.Equal(expectedRect.Y, actualRect.Y);
+                Assert.Equal(expectedRect.Width, actualRect.Width);
+                Assert.Equal(expectedRect.Height, actualRect.Height);
+            }
+        }
+    }
+
+    [Fact]
+    public void MeasurableFormat_ControlCharacters_LayoutEditAndUndoLosslessly()
+    {
+        var format = new TestMeasurableFormat(charWidth: 10f);
+        var initial = "A\tB\0C\u0085D";
+        var manager = new TextManager(initial, new FormatTree(new FormatPiece(format, initial.Length)), width: 200f);
+
+        Assert.Equal(initial, TextSerializer.Serialize(manager));
+        Assert.Equal(70f, manager.GetCharRect(7).X);
+
+        manager.UpdateCaret(1, 2, toLeft: false); // "\tB"
+        var rects = CollectSelectionRects(manager);
+        var selRect = Assert.Single(rects);
+        Assert.Equal(10f, selRect.X);
+        Assert.Equal(20f, selRect.Width);
+
+        manager.Insert("\t".AsSpan(), format);
+        Assert.Equal("A\t\0C\u0085D", TextSerializer.Serialize(manager));
+
+        manager.Undo();
+        Assert.Equal(initial, TextSerializer.Serialize(manager));
+    }
 }

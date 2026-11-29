@@ -14,6 +14,9 @@ public class CeiledStack<T>
     
     public CeiledStack(int size)
     {
+        if (size <= 0)
+            throw new ArgumentOutOfRangeException(nameof(size), "Stack capacity must be positive.");
+
         Items = new T[size];
         Count = 0;
         Next = 0;

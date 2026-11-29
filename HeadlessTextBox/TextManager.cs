@@ -42,6 +42,8 @@ public class TextManager
         int undoStackSize = 256,
         Locale? locale = null)
     {
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
+
         _storage = new SourceBuffer(text, format);
         _caret = new Caret(text.Length, 0);
         _undoRedoManager = new RecordManager(undoStackSize);
@@ -60,12 +62,16 @@ public class TextManager
     // Whole doc level change
     public void Resize(float newWidth)
     {
+        FloatValidation.ThrowIfNegativeOrNotFinite(newWidth, nameof(newWidth));
+
         Width = newWidth;
         _document = Document.Build(newWidth, _storage, Locale);
     }
 
     public void ChangeLocale(Locale newLocale)
     {
+        ArgumentNullException.ThrowIfNull(newLocale);
+
         Locale = newLocale;
         _document = Document.Build(Width, _storage, Locale);
     }

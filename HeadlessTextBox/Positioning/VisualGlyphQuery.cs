@@ -62,6 +62,11 @@ public static class VisualGlyphQuery
         var clusterStart = (int)glyphs[0].Cluster;
         var clusterStartX = glyphs[0].X / scale;
 
+        // Characters belonging to a leading zero-glyph extent precede the first glyph cluster;
+        // clamp to zero width at the first glyph's X instead of extrapolating a negative offset.
+        if (inLineIndex < clusterStart)
+            return new TextRect(clusterStartX, line.TopY, 0f, line.Height);
+
         for (var i = 1; i < glyphs.Count; i++)
         {
             var nextCluster = (int)glyphs[i].Cluster;

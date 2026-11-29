@@ -291,11 +291,8 @@ public class RecordManager: CeiledStack<Record>
     private void CountAndPrune()
     {
         _pruneCounter++;
-        
-        if (_pruneCounter <= Capacity)
-            return;
-
-        if (_pruneCounter % Capacity <= Capacity / 10)
+        var pruneThreshold = (long)Capacity + Math.Max(1, Capacity / 10);
+        if (_pruneCounter < pruneThreshold)
             return;
 
         Prune();

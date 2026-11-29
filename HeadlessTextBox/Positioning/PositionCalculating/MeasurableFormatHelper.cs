@@ -40,7 +40,9 @@ public static class MeasurableFormatHelper
         IMeasurableFormat format,
         int scale = 1)
     {
-        Debug.Assert(!char.IsControl(character));
+        // Upstream paragraph splitting and LinePositionHelper strip '\r'/'\n' before measuring;
+        // other control characters (e.g. '\t') are measured directly via IMeasurableFormat for lossless parity with FontFormatHelper.
+        Debug.Assert(character is not ('\r' or '\n'));
         var (leftBearing, width, rightBearing) = format.GetGlyphMetrics(character);
         var position = new GlyphPosition()
         {

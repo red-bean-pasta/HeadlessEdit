@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Editing.Recording;
 
@@ -65,15 +66,17 @@ public class TextRecorder
     public void Prune(TextUnit baseUnit)
     {
         var firstRefIndex = baseUnit.Start;
-        if (firstRefIndex >= _refBuffer.Length)
+        AssertException.ThrowIf(firstRefIndex > _refBuffer.Length, "TextUnit start exceeds TextRefBuffer length.");
+        if (firstRefIndex == _refBuffer.Length)
+        {
+            _refBuffer.Prune(_refBuffer.Length);
+            _textBuffer.Prune(_textBuffer.Length);
             return;
+        }
 
         var firstCharIndex = _refBuffer.GetSpan(firstRefIndex, 1)[0].Start;
-        
-        var pruneRefLength = firstRefIndex - 0;
-        _refBuffer.Prune(pruneRefLength);
-        var pruneCharLength = firstCharIndex - 0;
-        _textBuffer.Prune(pruneCharLength);
+        _refBuffer.Prune(firstRefIndex);
+        _textBuffer.Prune(firstCharIndex);
     }
     
 

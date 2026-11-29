@@ -25,12 +25,12 @@ public class LineManager
     
     public void Append(FormatPieceExtent extent)
     {
-        if (extent.GlyphLength <= 0)
+        if (extent.CharLength <= 0)
             return;
 
         var xOffset = 0;
         ref var lastLine = ref LastLine;
-        if (lastLine.IsEmpty)
+        if (extent.GlyphLength > 0 && lastLine.GlyphLength == 0)
         {
             var leftBearing = GetFirstCharLeftBearing(extent);
             if (leftBearing < 0) xOffset = -leftBearing;
@@ -169,11 +169,16 @@ public struct Line
         FormatPieceExtent extent, 
         int xOffset = 0)
     {
+        if (extent.CharLength <= 0)
+            return;
+
         var charOffset = CharLength;
         CharLength += extent.CharLength;
 
         UpdateVerticalMetrics(extent.FontExtents);
-        
+        if (extent.GlyphLength == 0)
+            return;
+
         Width += xOffset;
         var baseCluster = (int)extent.GlyphInfos[0].Cluster;
         for (var i = 0; i < extent.GlyphLength; i++)
