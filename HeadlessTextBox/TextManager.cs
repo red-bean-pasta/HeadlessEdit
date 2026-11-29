@@ -5,6 +5,8 @@ using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
+using HeadlessTextBox.Positioning.WordBreaking;
+using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Utils;
 using Icu;
 using JetBrains.Annotations;
@@ -46,7 +48,7 @@ public class TextManager
 
         Width = width;
         Locale = locale ?? new Locale();
-        _document = Document.Build(width, _storage, locale);
+        _document = Document.Build(width, _storage, Locale);
     }
 
     
@@ -470,14 +472,163 @@ public class TextManager
     }
 
 
+    // Formatting
+    /// <summary>
+    /// Formats the active caret selection with <paramref name="format"/> as a standalone undoable step.
+    /// No-op if the selection is empty or already matches <paramref name="format"/>.
+    /// </summary>
+    public void Format(IFormat format)
+    {
+        ArgumentNullException.ThrowIfNull(format);
+        if (_caret.Length == 0)
+            return;
+
+        ApplyFormatCore(_caret.Left, _caret.Length, format, _caret);
+    }
+
+    /// <summary>
+    /// Formats [<paramref name="start"/>, <paramref name="start"/> + <paramref name="length"/>) with
+    /// <paramref name="format"/> as a standalone undoable step without binding the current caret to undo/redo.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="format"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="start"/> or <paramref name="length"/> is negative or exceeds document bounds.
+    /// </exception>
+    public void Format(int start, int length, IFormat format)
+    {
+        ArgumentNullException.ThrowIfNull(format);
+        WeightedTreeBounds.ValidateRange(start, length, _storage.Length, nameof(start), nameof(length));
+        if (length == 0)
+            return;
+
+        ApplyFormatCore(start, length, format, caretBefore: null);
+    }
+
+    /// <summary>
+    /// Formats the active selection if non-empty, or otherwise the word touching the caret
+    /// (using <paramref name="preferLeft"/> when positioned between two adjacent words), as a standalone undoable step.
+    /// </summary>
+    public void FormatSelectionOrWord(IFormat format, bool preferLeft = true)
+    {
+        ArgumentNullException.ThrowIfNull(format);
+        if (_caret.Length > 0)
+        {
+            Format(format);
+            return;
+        }
+
+        if (!TryResolveRangeInCaretParagraph(
+                preferLeft,
+                static (ReadOnlySpan<char> text, int caret, Locale? locale, bool pref, out Slice resolved)
+                    => TextRangeResolver.TryFindWordAt(text, caret, locale, pref, out resolved),
+                out var wordRange))
+            return;
+
+        ApplyFormatCore(wordRange.Start, wordRange.Length, format, _caret);
+    }
+
+    /// <summary>
+    /// Formats the active selection if non-empty, or otherwise the clause touching the caret
+    /// (excluding outer whitespace and clause-ending punctuation), as a standalone undoable step.
+    /// </summary>
+    public void FormatSelectionOrClause(IFormat format)
+    {
+        ArgumentNullException.ThrowIfNull(format);
+        if (_caret.Length > 0)
+        {
+            Format(format);
+            return;
+        }
+
+        if (!TryResolveRangeInCaretParagraph<byte>(
+                0,
+                static (ReadOnlySpan<char> text, int caret, Locale? locale, byte _, out Slice resolved)
+                    => TextRangeResolver.TryFindClauseAt(text, caret, locale, out resolved),
+                out var clauseRange))
+            return;
+
+        ApplyFormatCore(clauseRange.Start, clauseRange.Length, format, _caret);
+    }
+
+    private delegate bool ParagraphRangeResolver<in TState>(
+        ReadOnlySpan<char> paragraphText,
+        int caretIndex,
+        Locale? locale,
+        TState state,
+        out Slice range);
+
+    private bool TryResolveRangeInCaretParagraph<TState>(
+        TState state,
+        ParagraphRangeResolver<TState> resolver,
+        out Slice range)
+    {
+        var caretIndex = _caret.Left;
+        var paraRange = _document.FindParagraphRange(caretIndex);
+        if (paraRange.Length == 0)
+        {
+            range = default;
+            return false;
+        }
+
+        var rented = ArrayPool<char>.Shared.Rent(paraRange.Length);
+        try
+        {
+            var paraText = rented.AsSpan(0, paraRange.Length);
+            _storage.CopyTextTo(paraRange.Start, paraRange.Length, paraText);
+
+            if (!resolver(paraText, caretIndex - paraRange.Start, Locale, state, out var localRange))
+            {
+                range = default;
+                return false;
+            }
+
+            range = localRange.Offset(paraRange.Start);
+            return true;
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
+    private void ApplyFormatCore(int start, int length, IFormat format, Caret? caretBefore)
+    {
+        if (length == 0)
+            return;
+
+        using var previousFormats = FlattenFormatPieces(
+            _storage.SliceEnumerateFormatPieces(start, length));
+        if (AllPiecesMatchFormat(previousFormats.AsSpan(), format))
+            return;
+
+        EnforceNextUndoNew();
+
+        _storage.ChangeFormat(start, length, format);
+        _document = _document.UpdateFormat(start, length, _storage);
+        _undoRedoManager.ChangeFormat(caretBefore, start, length, previousFormats.AsSpan(), format);
+
+        EnforceNextUndoNew();
+    }
+
+    private static bool AllPiecesMatchFormat(ReadOnlySpan<FormatPiece> pieces, IFormat format)
+    {
+        AssertException.ThrowIf(pieces.IsEmpty, "Formatted slice is missing format pieces.");
+        foreach (var piece in pieces)
+        {
+            if (!piece.Format.Equals(format))
+                return false;
+        }
+
+        return true;
+    }
+
+
     public void Undo()
     {
         if (!_undoRedoManager.TryUndo(_storage, _document, out var document, out var caret))
             return;
 
-        _document = document;
-        _caret = caret;
-        EnforceNextUndoNew();
+        ApplyUndoRedoResult(document, caret);
     }
 
     public void Redo()
@@ -485,8 +636,18 @@ public class TextManager
         if (!_undoRedoManager.TryRedo(_storage, _document, out var document, out var caret))
             return;
 
+        ApplyUndoRedoResult(document, caret);
+    }
+
+    private void ApplyUndoRedoResult(Document document, Caret? caret)
+    {
         _document = document;
-        _caret = caret;
+        if (caret.HasValue)
+            _caret = caret.Value;
+        else
+            AssertException.ThrowIf(
+                _caret.Left < 0 || _caret.Right > _storage.Length,
+                "Caret is outside storage bounds after caret-free undo/redo.");
         EnforceNextUndoNew();
     }
 

@@ -7,7 +7,7 @@ namespace HeadlessTextBox.Editing;
 
 public static class UndoRedoHelper
 {
-    public static (Document Document, Caret Caret) Undo(
+    public static (Document Document, Caret? Caret) Undo(
         Record record,
         TextRecorder textRecorder,
         FormatRecorder formatRecorder,
@@ -16,6 +16,10 @@ public static class UndoRedoHelper
     {
         if (record.InsertedText.Count > 0 || record.RemovedText.Count > 0)
         {
+            AssertException.ThrowIf(
+                !record.CaretBefore.HasValue,
+                "Text edit record must record CaretBefore.");
+
             if (record.InsertedText.Count > 0)
                 document = RemoveRefs(record.InsertedText, textRecorder, storage, document, reverse: true);
 
@@ -28,24 +32,29 @@ public static class UndoRedoHelper
                     storage,
                     document,
                     reverse: true);
-        }
-        else
-        {
-            document = ApplyFormat(record.RemovedFormat, formatRecorder, storage, document);
+
+            AssertValidCaret(record.CaretBefore!.Value, storage.Length);
+            return (document, record.CaretBefore);
         }
 
-        AssertValidCaret(record.CaretBefore, storage.Length);
+        AssertException.ThrowIf(
+            record.RemovedFormat.Count <= 0 && record.AppliedFormat.Count <= 0,
+            "Cannot undo an empty record.");
+
+        document = ApplyFormat(record.RemovedFormat, formatRecorder, storage, document);
+        if (record.CaretBefore.HasValue)
+            AssertValidCaret(record.CaretBefore.Value, storage.Length);
+
         return (document, record.CaretBefore);
     }
 
-    public static (Document Document, Caret Caret) Redo(
+    public static (Document Document, Caret? Caret) Redo(
         Record record,
         TextRecorder textRecorder,
         FormatRecorder formatRecorder,
         SourceBuffer storage,
         Document document)
     {
-        Caret caretAfter;
         if (record.InsertedText.Count > 0 || record.RemovedText.Count > 0)
         {
             if (record.RemovedText.Count > 0)
@@ -61,16 +70,20 @@ public static class UndoRedoHelper
                     document,
                     reverse: false);
 
-            caretAfter = ComputeRedoTextCaret(record, textRecorder);
-        }
-        else
-        {
-            document = ApplyFormat(record.AppliedFormat, formatRecorder, storage, document);
-            caretAfter = record.CaretBefore;
+            var caretAfter = ComputeRedoTextCaret(record, textRecorder);
+            AssertValidCaret(caretAfter, storage.Length);
+            return (document, caretAfter);
         }
 
-        AssertValidCaret(caretAfter, storage.Length);
-        return (document, caretAfter);
+        AssertException.ThrowIf(
+            record.RemovedFormat.Count <= 0 && record.AppliedFormat.Count <= 0,
+            "Cannot redo an empty record.");
+
+        document = ApplyFormat(record.AppliedFormat, formatRecorder, storage, document);
+        if (record.CaretBefore.HasValue)
+            AssertValidCaret(record.CaretBefore.Value, storage.Length);
+
+        return (document, record.CaretBefore);
     }
 
 

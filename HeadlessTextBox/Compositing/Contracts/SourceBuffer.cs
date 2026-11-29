@@ -72,22 +72,6 @@ public class SourceBuffer
         _format.Insert(index, text.Length, format);
     }
     
-    private static void ValidateFormatPieces(int expectedLength, ReadOnlySpan<FormatPiece> format)
-    {
-        var totalLength = 0;
-        foreach (var piece in format)
-        {
-            AssertException.ThrowIf(piece.Length < 0, "FormatPiece length cannot be negative.");
-            if (piece.Length > 0)
-                ArgumentNullException.ThrowIfNull(piece.Format, nameof(format));
-            totalLength += piece.Length;
-        }
-
-        AssertException.ThrowIf(
-            totalLength != expectedLength,
-            "Total format length must match text length.");
-    }
-
     public void Insert(
         int index,
         ReadOnlySpan<char> text,
@@ -96,7 +80,7 @@ public class SourceBuffer
         if (index < 0 || index > Length)
             throw new ArgumentOutOfRangeException(nameof(index));
 
-        ValidateFormatPieces(text.Length, format);
+        FormatPiece.ValidateSpan(format, text.Length, nameof(format));
         InsertValidated(index, text, format);
     }
 
@@ -144,7 +128,7 @@ public class SourceBuffer
         if (index < 0 || removeLength < 0 || index + removeLength > Length)
             throw new ArgumentOutOfRangeException(nameof(index));
 
-        ValidateFormatPieces(text.Length, format);
+        FormatPiece.ValidateSpan(format, text.Length, nameof(format));
 
         if (removeLength > 0)
         {
@@ -209,6 +193,8 @@ public class SourceBuffer
 
     public void ChangeFormat(int index, int length, IFormat format)
     {
+        ArgumentNullException.ThrowIfNull(format);
+        WeightedTreeBounds.ValidateRange(index, length, Length, nameof(index), nameof(length));
         _format.Change(index, length, format);
     }
     

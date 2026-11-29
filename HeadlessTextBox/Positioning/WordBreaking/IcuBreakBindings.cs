@@ -27,8 +27,18 @@ internal sealed unsafe class IcuBreakBindings
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int UbrkNextDelegate(IcuBreakIteratorHandle breakIterator);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int UbrkGetRuleStatusDelegate(IcuBreakIteratorHandle breakIterator);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate byte UHasBinaryPropertyDelegate(int codePoint, int property);
+
+    // ICU uchar.h: UProperty.UCHAR_TERMINAL_PUNCTUATION = 28 (stable ABI constant across ICU releases).
+    private const int UCharTerminalPunctuation = 28;
+
     private static readonly object Sync = new();
     private static volatile IcuBreakBindings? _cached;
+    private readonly UHasBinaryPropertyDelegate _hasBinaryProperty;
 
     private IcuBreakBindings(
         IntPtr libraryHandle,
@@ -37,6 +47,8 @@ internal sealed unsafe class IcuBreakBindings
         UbrkSetTextDelegate setText,
         UbrkFirstDelegate first,
         UbrkNextDelegate next,
+        UbrkGetRuleStatusDelegate getRuleStatus,
+        UHasBinaryPropertyDelegate hasBinaryProperty,
         delegate* unmanaged[Cdecl]<IntPtr, void> closePtr)
     {
         LibraryHandle = libraryHandle;
@@ -45,6 +57,8 @@ internal sealed unsafe class IcuBreakBindings
         SetText = setText;
         First = first;
         Next = next;
+        GetRuleStatus = getRuleStatus;
+        _hasBinaryProperty = hasBinaryProperty;
         ClosePtr = closePtr;
     }
 
@@ -54,7 +68,11 @@ internal sealed unsafe class IcuBreakBindings
     internal UbrkSetTextDelegate SetText { get; }
     internal UbrkFirstDelegate First { get; }
     internal UbrkNextDelegate Next { get; }
+    internal UbrkGetRuleStatusDelegate GetRuleStatus { get; }
     internal delegate* unmanaged[Cdecl]<IntPtr, void> ClosePtr { get; }
+
+    internal bool IsTerminalPunctuation(int codePoint)
+        => _hasBinaryProperty(codePoint, UCharTerminalPunctuation) != 0;
 
     internal static IcuBreakBindings GetCurrent()
     {
@@ -77,10 +95,23 @@ internal sealed unsafe class IcuBreakBindings
                 IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_first"));
             var next = Marshal.GetDelegateForFunctionPointer<UbrkNextDelegate>(
                 IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_next"));
+            var getRuleStatus = Marshal.GetDelegateForFunctionPointer<UbrkGetRuleStatusDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_getRuleStatus"));
+            var hasBinaryProperty = Marshal.GetDelegateForFunctionPointer<UHasBinaryPropertyDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "u_hasBinaryProperty"));
             var closePtr = (delegate* unmanaged[Cdecl]<IntPtr, void>)
                 IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_close");
 
-            var created = new IcuBreakBindings(libraryHandle, sessionToken, open, setText, first, next, closePtr);
+            var created = new IcuBreakBindings(
+                libraryHandle,
+                sessionToken,
+                open,
+                setText,
+                first,
+                next,
+                getRuleStatus,
+                hasBinaryProperty,
+                closePtr);
             _cached = created;
             return created;
         }

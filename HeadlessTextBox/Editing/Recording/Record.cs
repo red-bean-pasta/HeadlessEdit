@@ -7,7 +7,7 @@ namespace HeadlessTextBox.Editing.Recording;
 //  Insert can only happen after remove
 //  Format-only change cannot co-exist with text change
 public record Record(
-    Caret CaretBefore,
+    Caret? CaretBefore,
     TextUnit RemovedText,
     FormatUnit RemovedFormat,
     TextUnit InsertedText,

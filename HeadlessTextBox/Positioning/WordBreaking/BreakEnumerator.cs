@@ -12,6 +12,7 @@ public ref struct BreakEnumerator
 
     private bool _isFinished;
 
+    internal IcuBreakIteratorHandle Handle => _handle;
     public Slice Current => new(_currentStart, _currentEnd - _currentStart);
 
     internal BreakEnumerator(

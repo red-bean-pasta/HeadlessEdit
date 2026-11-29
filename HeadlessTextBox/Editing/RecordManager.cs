@@ -4,6 +4,7 @@ using HeadlessTextBox.Editing.Recording;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Storage;
+using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Editing;
 
@@ -27,12 +28,12 @@ public class RecordManager: CeiledStack<Record>
         SourceBuffer storage,
         Document document,
         out Document updatedDocument,
-        out Caret updatedCaret)
+        out Caret? updatedCaret)
     {
         if (!Pop(out var record))
         {
             updatedDocument = document;
-            updatedCaret = default;
+            updatedCaret = null;
             return false;
         }
 
@@ -45,12 +46,12 @@ public class RecordManager: CeiledStack<Record>
         SourceBuffer storage,
         Document document,
         out Document updatedDocument,
-        out Caret updatedCaret)
+        out Caret? updatedCaret)
     {
         if (!_redoStack.Pop(out var record))
         {
             updatedDocument = document;
-            updatedCaret = default;
+            updatedCaret = null;
             return false;
         }
 
@@ -105,7 +106,8 @@ public class RecordManager: CeiledStack<Record>
         if (CheckIfFormatChangeOnly(last))
             return false;
 
-        if (last.CaretBefore.Left + _textRecorder.CalculateUnitLength(last.InsertedText) != caretBefore.Left)
+        AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
+        if (last.CaretBefore!.Value.Left + _textRecorder.CalculateUnitLength(last.InsertedText) != caretBefore.Left)
             return false;
         
         return true;
@@ -152,7 +154,8 @@ public class RecordManager: CeiledStack<Record>
         if (CheckIfFormatChangeOnly(last))
             return false;
 
-        if (last.CaretBefore.Left != caretBefore.Left)
+        AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
+        if (last.CaretBefore!.Value.Left != caretBefore.Left)
             return false;
 
         return true;
@@ -189,7 +192,8 @@ public class RecordManager: CeiledStack<Record>
         if (CheckIfFormatChangeOnly(last))
             return false;
 
-        if (caretBefore.Left + _textRecorder.CalculateUnitLength(last.RemovedText) != last.CaretBefore.Right)
+        AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
+        if (caretBefore.Left + _textRecorder.CalculateUnitLength(last.RemovedText) != last.CaretBefore!.Value.Right)
             return false;
 
         return true;
@@ -233,48 +237,40 @@ public class RecordManager: CeiledStack<Record>
     }
 
 
+    /// <summary>
+    /// Records a standalone format-only undo step covering [<paramref name="start"/>, <paramref name="start"/> + <paramref name="length"/>).
+    /// Pass <see langword="null"/> for <paramref name="caretBefore"/> for caret-free formatting.
+    /// </summary>
     public void ChangeFormat(
-        Caret caretBefore,
-        ReadOnlySpan<FormatPiece> formatOverriden,
-        IFormat formatApplied,
-        bool forceNewRecord)
+        Caret? caretBefore,
+        int start,
+        int length,
+        ReadOnlySpan<FormatPiece> formatOverridden,
+        IFormat formatApplied)
     {
-        var piece = new FormatPiece(formatApplied, caretBefore.Length);
-        var span = MemoryMarshal.CreateSpan(ref piece, 1);
-        ChangeFormat(caretBefore, formatOverriden, span, forceNewRecord);
-    }
-    
-    public void ChangeFormat(
-        Caret caretBefore,
-        ReadOnlySpan<FormatPiece> formatOverriden,
-        ReadOnlySpan<FormatPiece> formatApplied,
-        bool forceNewRecord)
-    {
-        if (forceNewRecord || !CheckFormatChangeMergeable()) 
-            AddNewEmptyRecord(caretBefore);
-        
+        ArgumentNullException.ThrowIfNull(formatApplied);
+        if (start < 0)
+            throw new ArgumentOutOfRangeException(nameof(start));
+        if (length <= 0)
+            throw new ArgumentOutOfRangeException(nameof(length), "Format change length must be positive.");
+
+        FormatPiece.ValidateSpan(formatOverridden, length, nameof(formatOverridden));
+
+        AddNewEmptyRecord(caretBefore);
+
         GetCurrentValue(out var record);
+        var appliedPiece = new FormatPiece(formatApplied, length);
+        var appliedSpan = MemoryMarshal.CreateReadOnlySpan(ref appliedPiece, 1);
         var updatedRecord = record with
         {
-            RemovedFormat = _formatRecorder.ExtendRemove(caretBefore.Left, formatOverriden, record.RemovedFormat),
-            AppliedFormat = _formatRecorder.ExtendApply(caretBefore.Left, formatApplied, record.AppliedFormat)
+            RemovedFormat = _formatRecorder.ExtendRemove(start, formatOverridden, record.RemovedFormat),
+            AppliedFormat = _formatRecorder.ExtendApply(start, appliedSpan, record.AppliedFormat)
         };
         UpdateCurrentRecord(updatedRecord);
     }
-    
-    private bool CheckFormatChangeMergeable()
-    {
-        if (!GetCurrentValue(out var last))
-            return false;
-        
-        if (last.RemovedFormat.Count > 0 || last.InsertedText.Count > 0)
-            return false;
-
-        return true;
-    }
 
 
-    private void AddNewEmptyRecord(Caret caretBefore)
+    private void AddNewEmptyRecord(Caret? caretBefore)
     {
         var (removedTextUnit, insertedTextUnit) = _textRecorder.GetNewUnits();
         var (removedFormatUnit, appliedFormatUnit) = _formatRecorder.GetNewUnits();

@@ -191,6 +191,15 @@ public class Document : Node<Paragraph>
 
     public Document UpdateFormat(int start, int length, SourceBuffer doc)
     {
+        ArgumentNullException.ThrowIfNull(doc);
+        AssertException.ThrowIf(
+            doc.Length != SubTreeLength,
+            "Document length does not match SourceBuffer length.");
+        WeightedTreeBounds.ValidateRange(start, length, SubTreeLength, nameof(start), nameof(length));
+
+        if (length == 0)
+            return this;
+
         var result = this;
         var remaining = length;
         var pos = start;
@@ -201,10 +210,36 @@ public class Document : Node<Paragraph>
             paragraph.Update(_width, doc.Slice(paraStart, paragraph.Length), inParaIndex, _locale);
             result = (Document)result.ReplaceAndBalance(paragraph, paraStart);
             var consumed = paragraph.Length - inParaIndex;
+            AssertException.ThrowIf(
+                consumed <= 0,
+                "Document.UpdateFormat failed to advance across paragraphs.");
             pos += consumed;
             remaining -= consumed;
         }
+
+        if (start + length == result.SubTreeLength)
+        {
+            // A trailing empty paragraph after a final newline has length 0, so the loop above stops
+            // before visiting it; refresh it because its line height comes from TryGetFormatAt(Length).
+            var (trailingParagraph, trailingIndex) = result.Find(result.SubTreeLength);
+            if (trailingParagraph.Length == 0)
+            {
+                AssertException.ThrowIf(
+                    trailingIndex != 0,
+                    "Trailing empty paragraph must have relative index 0.");
+                trailingParagraph.Update(_width, doc.Slice(result.SubTreeLength, 0), 0, _locale);
+                result = (Document)result.ReplaceAndBalance(trailingParagraph, result.SubTreeLength);
+            }
+        }
+
         return result;
+    }
+
+    internal Slice FindParagraphRange(int charIndex)
+    {
+        WeightedTreeBounds.ValidateIndex(charIndex, SubTreeLength, nameof(charIndex));
+        var (paragraph, inParaIndex) = Find(charIndex);
+        return new Slice(charIndex - inParaIndex, paragraph.Length);
     }
 
     private Document RemoveInLine(int start, ReadOnlySpan<char> removed, SourceBuffer doc)
