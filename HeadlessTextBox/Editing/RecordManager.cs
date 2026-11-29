@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing.Recording;
@@ -309,7 +308,9 @@ public class RecordManager: CeiledStack<Record>
     
     private void Prune()
     {
-        Debug.Assert(GetFirstValue(out var first));
+        if (!GetFirstValue(out var first))
+            throw new InvalidOperationException("Cannot prune undo buffers when no records are present.");
+
         _textRecorder.Prune(first.RemovedText);
         _formatRecorder.Prune(first.RemovedFormat);
     }
