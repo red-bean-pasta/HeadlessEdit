@@ -100,8 +100,23 @@ public class TextManager
     public void UpdateCaret(Vector2 startPosition, Vector2 endPosition)
         => UpdateCaret(startPosition.X, startPosition.Y, endPosition.X, endPosition.Y);
 
+    /// <summary>
+    /// Sets the caret anchor at <paramref name="start"/> with a non-negative selection <paramref name="length"/>
+    /// extending left (<paramref name="toLeft"/> is <see langword="true"/>) or right (<see langword="false"/>).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="start"/> is outside <c>[0, Length]</c>, <paramref name="length"/> is negative,
+    /// or the resulting selection end falls outside <c>[0, Length]</c>.
+    /// </exception>
     public void UpdateCaret(int start, int length, bool toLeft)
     {
+        if (start < 0 || start > _storage.Length)
+            throw new ArgumentOutOfRangeException(nameof(start));
+        // Subtract from _storage.Length rather than adding start + length to avoid int overflow;
+        // reject negative length explicitly so it cannot silently flip selection direction.
+        if (length < 0 || (toLeft ? length > start : length > _storage.Length - start))
+            throw new ArgumentOutOfRangeException(nameof(length));
+
         OnCaretMoved(start, toLeft ? -length : length);
     }
 

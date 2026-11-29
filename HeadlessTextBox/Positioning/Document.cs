@@ -25,6 +25,7 @@ public class Document : Node<Paragraph>
     /// <see cref="Node{T}.SubTreeHeight"/>: node tree "depth"
     /// </summary>
     public float SubTreeHeightY => LayoutScale.ToFloat(_subTreeScaledHeight);
+    public int Length => SubTreeLength;
     
 
     private Document(

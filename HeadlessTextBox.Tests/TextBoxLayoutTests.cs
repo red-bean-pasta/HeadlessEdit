@@ -511,6 +511,150 @@ public class TextBoxLayoutTests
         });
     }
 
+    [Fact]
+    public void GetSelectionRects_ValidBoundaryRanges_ReturnExpectedRectsAndTerminate()
+    {
+        var box = CreateTextBox("Hello", width: 200f, height: 100f, x: 0f, y: 0f);
+
+        var startCollapsed = Assert.Single(CollectSelectionRects(box, 0, 0));
+        Assert.Equal(0f, startCollapsed.X);
+        Assert.Equal(0f, startCollapsed.Width);
+
+        var endCollapsed = Assert.Single(CollectSelectionRects(box, 5, 0));
+        Assert.Equal(50f, endCollapsed.X);
+        Assert.Equal(0f, endCollapsed.Width);
+
+        var fullRange = Assert.Single(CollectSelectionRects(box, 0, 5));
+        Assert.Equal(0f, fullRange.X);
+        Assert.Equal(50f, fullRange.Width);
+
+        var tailRange = Assert.Single(CollectSelectionRects(box, 2, 3));
+        Assert.Equal(20f, tailRange.X);
+        Assert.Equal(30f, tailRange.Width);
+
+        var trailingBox = CreateTextBox("a\n", width: 200f, height: 100f, x: 0f, y: 0f);
+
+        var trailingFull = Assert.Single(CollectSelectionRects(trailingBox, 0, 2));
+        Assert.Equal(0f, trailingFull.X);
+        Assert.Equal(10f, trailingFull.Width);
+
+        var newlineOnly = Assert.Single(CollectSelectionRects(trailingBox, 1, 1));
+        Assert.Equal(10f, newlineOnly.X);
+        Assert.Equal(0f, newlineOnly.Width);
+
+        var trailingLineStart = Assert.Single(CollectSelectionRects(trailingBox, 2, 0));
+        Assert.Equal(0f, trailingLineStart.X);
+        Assert.Equal(20f, trailingLineStart.Y);
+        Assert.Equal(0f, trailingLineStart.Width);
+
+        var emptyBox = new TextBox(0f, 0f, 200f, 100f);
+        var emptyCollapsed = Assert.Single(CollectSelectionRects(emptyBox, 0, 0));
+        Assert.Equal(0f, emptyCollapsed.X);
+        Assert.Equal(0f, emptyCollapsed.Width);
+    }
+
+    [Fact]
+    public void GetSelectionRects_InvalidArguments_ThrowEagerlyWithParamName()
+    {
+        var nullQueryEx = Assert.Throws<ArgumentNullException>(() =>
+        {
+            _ = VisualGlyphQuery.GetSelectionRects(null!, 0, 0);
+        });
+        Assert.Equal("document", nullQueryEx.ParamName);
+
+        var nullEnumEx = Assert.Throws<ArgumentNullException>(() =>
+        {
+            _ = new VisualGlyphQuery.SelectionRectEnumerator(null!, 0, 0);
+        });
+        Assert.Equal("document", nullEnumEx.ParamName);
+
+        var box = CreateTextBox("Hello", width: 200f, height: 100f, x: 0f, y: 0f);
+
+        AssertStartOutOfRange(box, -1, 0);
+        AssertStartOutOfRange(box, 6, 0);
+        AssertStartOutOfRange(box, int.MinValue, 0);
+        AssertStartOutOfRange(box, int.MaxValue, 0);
+        AssertStartOutOfRange(box, -1, -1);
+
+        AssertLengthOutOfRange(box, 0, -1);
+        AssertLengthOutOfRange(box, 2, -1);
+        AssertLengthOutOfRange(box, 2, int.MinValue);
+        AssertLengthOutOfRange(box, 0, 6);
+        AssertLengthOutOfRange(box, 5, 1);
+        AssertLengthOutOfRange(box, 3, 3);
+        AssertLengthOutOfRange(box, 0, int.MaxValue);
+        AssertLengthOutOfRange(box, 5, int.MaxValue);
+
+        var emptyBox = new TextBox(0f, 0f, 200f, 100f);
+        AssertStartOutOfRange(emptyBox, -1, 0);
+        AssertStartOutOfRange(emptyBox, 1, 0);
+        AssertLengthOutOfRange(emptyBox, 0, 1);
+        AssertLengthOutOfRange(emptyBox, 0, -1);
+        AssertLengthOutOfRange(emptyBox, 0, int.MaxValue);
+        AssertLengthOutOfRange(emptyBox, 0, int.MinValue);
+
+        var doc = Document.Build(
+            200f,
+            new SourceBuffer("Hello", new FormatTree(new FormatPiece(new TestMeasurableFormat(10f), 5))));
+
+        var directStartEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            _ = new VisualGlyphQuery.SelectionRectEnumerator(doc, -1, 0);
+        });
+        Assert.Equal("start", directStartEx.ParamName);
+
+        AssertDirectLengthOutOfRange(doc, 0, -1);
+        AssertDirectLengthOutOfRange(doc, 0, 6);
+        AssertDirectLengthOutOfRange(doc, 5, int.MaxValue);
+
+        static void AssertStartOutOfRange(TextBox target, int start, int length)
+        {
+            var boxEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                _ = target.GetSelectionRects(start, length);
+            });
+            Assert.Equal("start", boxEx.ParamName);
+
+            var managerEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                _ = target.Buffer.GetSelectionRects(start, length);
+            });
+            Assert.Equal("start", managerEx.ParamName);
+        }
+
+        static void AssertLengthOutOfRange(TextBox target, int start, int length)
+        {
+            var boxEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                _ = target.GetSelectionRects(start, length);
+            });
+            Assert.Equal("length", boxEx.ParamName);
+
+            var managerEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                _ = target.Buffer.GetSelectionRects(start, length);
+            });
+            Assert.Equal("length", managerEx.ParamName);
+        }
+
+        static void AssertDirectLengthOutOfRange(Document target, int start, int length)
+        {
+            var ex = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                _ = new VisualGlyphQuery.SelectionRectEnumerator(target, start, length);
+            });
+            Assert.Equal("length", ex.ParamName);
+        }
+    }
+
+    private static List<TextRect> CollectSelectionRects(TextBox box, int start, int length)
+    {
+        var rects = new List<TextRect>();
+        foreach (var rect in box.GetSelectionRects(start, length))
+            rects.Add(rect);
+        return rects;
+    }
+
     private static int CountVisualGlyphs(TextManager manager, float startHeight, float spanHeight)
     {
         var count = 0;

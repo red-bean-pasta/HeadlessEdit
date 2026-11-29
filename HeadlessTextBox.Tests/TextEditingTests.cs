@@ -988,4 +988,129 @@ public class TextEditingTests
         Assert.Equal(15f, inheritMulti.GetCharRect(1).Width);
         Assert.Equal(15f, inheritMulti.GetCharRect(3).Width);
     }
+
+    [Fact]
+    public void UpdateCaret_ValidBoundaryRanges_UpdatesPositionAndDirection()
+    {
+        var manager = CreateFormattedManager("ABCD", 10f, 10f, 10f, 10f);
+
+        manager.UpdateCaret(0, 0, toLeft: false);
+        var startLtr = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(0f, startLtr.X);
+        Assert.Equal(0f, startLtr.Width);
+
+        manager.UpdateCaret(0, 0, toLeft: true);
+        var startRtl = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(0f, startRtl.X);
+        Assert.Equal(0f, startRtl.Width);
+
+        manager.UpdateCaret(4, 0, toLeft: false);
+        var endLtr = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(40f, endLtr.X);
+        Assert.Equal(0f, endLtr.Width);
+
+        manager.UpdateCaret(4, 0, toLeft: true);
+        var endRtl = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(40f, endRtl.X);
+        Assert.Equal(0f, endRtl.Width);
+
+        manager.UpdateCaret(0, 4, toLeft: false);
+        var fullLtr = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(0f, fullLtr.X);
+        Assert.Equal(40f, fullLtr.Width);
+
+        manager.ExtendCaretLeft();
+        var shrunkLtr = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(0f, shrunkLtr.X);
+        Assert.Equal(30f, shrunkLtr.Width);
+
+        manager.UpdateCaret(4, 4, toLeft: true);
+        var fullRtl = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(0f, fullRtl.X);
+        Assert.Equal(40f, fullRtl.Width);
+
+        manager.ExtendCaretRight();
+        var shrunkRtl = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal(10f, shrunkRtl.X);
+        Assert.Equal(30f, shrunkRtl.Width);
+
+        var empty = new TextManager(300f);
+
+        empty.UpdateCaret(0, 0, toLeft: false);
+        var emptyLtr = Assert.Single(CollectSelectionRects(empty));
+        Assert.Equal(0f, emptyLtr.X);
+        Assert.Equal(0f, emptyLtr.Width);
+
+        empty.UpdateCaret(0, 0, toLeft: true);
+        var emptyRtl = Assert.Single(CollectSelectionRects(empty));
+        Assert.Equal(0f, emptyRtl.X);
+        Assert.Equal(0f, emptyRtl.Width);
+    }
+
+    [Fact]
+    public void UpdateCaret_OutOfRangeArguments_ThrowWithoutMutatingCaretOrUndoCoalescing()
+    {
+        var manager = CreateFormattedManager("ABCD", 10f, 10f, 10f, 10f);
+
+        AssertStartOutOfRange(manager, -1, 0, toLeft: false);
+        AssertStartOutOfRange(manager, -1, 0, toLeft: true);
+        AssertStartOutOfRange(manager, 5, 0, toLeft: false);
+        AssertStartOutOfRange(manager, 5, 0, toLeft: true);
+        AssertStartOutOfRange(manager, int.MinValue, 0, toLeft: false);
+        AssertStartOutOfRange(manager, int.MaxValue, 0, toLeft: false);
+        AssertStartOutOfRange(manager, -1, -1, toLeft: false);
+
+        AssertLengthOutOfRange(manager, 2, -1, toLeft: false);
+        AssertLengthOutOfRange(manager, 2, -1, toLeft: true);
+        AssertLengthOutOfRange(manager, 2, int.MinValue, toLeft: false);
+        AssertLengthOutOfRange(manager, 2, int.MinValue, toLeft: true);
+        AssertLengthOutOfRange(manager, 2, 3, toLeft: false);
+        AssertLengthOutOfRange(manager, 4, 1, toLeft: false);
+        AssertLengthOutOfRange(manager, 2, 3, toLeft: true);
+        AssertLengthOutOfRange(manager, 0, 1, toLeft: true);
+        AssertLengthOutOfRange(manager, 0, int.MaxValue, toLeft: false);
+        AssertLengthOutOfRange(manager, 2, int.MaxValue, toLeft: false);
+        AssertLengthOutOfRange(manager, 4, int.MaxValue, toLeft: true);
+        AssertLengthOutOfRange(manager, 2, int.MaxValue, toLeft: true);
+
+        var empty = new TextManager(300f);
+        AssertStartOutOfRange(empty, -1, 0, toLeft: false);
+        AssertStartOutOfRange(empty, 1, 0, toLeft: false);
+        AssertLengthOutOfRange(empty, 0, 1, toLeft: false);
+        AssertLengthOutOfRange(empty, 0, 1, toLeft: true);
+        AssertLengthOutOfRange(empty, 0, -1, toLeft: false);
+        AssertLengthOutOfRange(empty, 0, int.MaxValue, toLeft: false);
+        AssertLengthOutOfRange(empty, 0, int.MinValue, toLeft: true);
+
+        var preserved = CreateFormattedManager("AB", 10f, 10f);
+        preserved.UpdateCaret(1, 1, toLeft: false);
+        Assert.Throws<ArgumentOutOfRangeException>(() => preserved.UpdateCaret(99, 0, toLeft: false));
+        Assert.Throws<ArgumentOutOfRangeException>(() => preserved.UpdateCaret(1, -1, toLeft: true));
+        var preservedRect = Assert.Single(CollectSelectionRects(preserved));
+        Assert.Equal(10f, preservedRect.X);
+        Assert.Equal(10f, preservedRect.Width);
+
+        var coalescing = new TextManager(300f);
+        coalescing.Insert('A', DefaultTestFormat);
+        Assert.Throws<ArgumentOutOfRangeException>(() => coalescing.UpdateCaret(-1, 0, toLeft: false));
+        Assert.Throws<ArgumentOutOfRangeException>(() => coalescing.UpdateCaret(1, 1, toLeft: false));
+        Assert.Throws<ArgumentOutOfRangeException>(() => coalescing.UpdateCaret(1, -1, toLeft: true));
+        coalescing.Insert('B', DefaultTestFormat);
+
+        Assert.Equal("AB", TextSerializer.Serialize(coalescing));
+        coalescing.Undo();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(coalescing));
+
+        static void AssertStartOutOfRange(TextManager target, int start, int length, bool toLeft)
+        {
+            var ex = Assert.Throws<ArgumentOutOfRangeException>(() => target.UpdateCaret(start, length, toLeft));
+            Assert.Equal("start", ex.ParamName);
+        }
+
+        static void AssertLengthOutOfRange(TextManager target, int start, int length, bool toLeft)
+        {
+            var ex = Assert.Throws<ArgumentOutOfRangeException>(() => target.UpdateCaret(start, length, toLeft));
+            Assert.Equal("length", ex.ParamName);
+        }
+    }
 }

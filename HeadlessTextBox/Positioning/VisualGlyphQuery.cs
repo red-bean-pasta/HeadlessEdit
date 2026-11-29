@@ -1,3 +1,5 @@
+using HeadlessTextBox.Utils;
+
 namespace HeadlessTextBox.Positioning;
 
 public static class VisualGlyphQuery
@@ -119,13 +121,17 @@ public static class VisualGlyphQuery
         return new TextRect(startX + offsetInCluster * subWidth, topY, subWidth, height);
     }
 
+    /// <summary>
+    /// Enumerates selection rectangles for <c>[start, start + length)</c> (or a single zero-width
+    /// caret rectangle when <paramref name="length"/> is <c>0</c>).
+    /// </summary>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="document"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="start"/> is outside <c>[0, document.Length]</c> or
+    /// <paramref name="length"/> is negative or extends past <c>document.Length</c>.
+    /// </exception>
     public static SelectionRectEnumerator GetSelectionRects(Document document, int start, int length)
-    {
-        if (length < 0)
-            throw new ArgumentOutOfRangeException(nameof(length));
-
-        return new SelectionRectEnumerator(document, start, length);
-    }
+        => new(document, start, length);
 
     public ref struct SelectionRectEnumerator
     {
@@ -138,6 +144,14 @@ public static class VisualGlyphQuery
 
         public SelectionRectEnumerator(Document document, int start, int length)
         {
+            ArgumentNullException.ThrowIfNull(document);
+            if (start < 0 || start > document.Length)
+                throw new ArgumentOutOfRangeException(nameof(start));
+            // Subtract from document.Length rather than adding start + length to avoid int overflow;
+            // bounds must be enforced upfront so MoveNext() never stalls on the final line.
+            if (length < 0 || length > document.Length - start)
+                throw new ArgumentOutOfRangeException(nameof(length));
+
             _document = document;
             _startIndex = start;
             _nextCharIndex = start;
@@ -164,6 +178,9 @@ public static class VisualGlyphQuery
 
             var line = _document.FindLineWithIndex(_nextCharIndex);
             var lineEnd = line.StartIndex + line.CharLength;
+            AssertException.ThrowIf(
+                lineEnd <= _nextCharIndex,
+                "Selection enumeration failed to advance past current line.");
 
             var startX = _nextCharIndex > line.StartIndex ? GetCharRect(_document, _nextCharIndex).X : 0f;
             var endX = _endIndex < lineEnd ? GetCharRect(_document, _endIndex).X : line.Width;
