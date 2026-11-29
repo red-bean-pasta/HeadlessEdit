@@ -138,11 +138,10 @@ public static class LinePositionHelper
         Locale? locale,
         in SourceRef sourceRef)
     {
-        var lineBreaker = LineBreakerManager.Get(locale);
         var breakPoints = new RentedArray<int>(sourceRef.Length);
         fixed (char* ptr = sourceRef.GetTextSpan())
         {
-            foreach (var slice in lineBreaker.Enumerate(ptr, sourceRef.Length))
+            foreach (var slice in LineBreakerManager.Enumerate(locale, ptr, sourceRef.Length))
                 breakPoints.Add(slice.End);
         }
         return breakPoints;

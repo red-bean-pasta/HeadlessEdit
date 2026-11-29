@@ -202,8 +202,11 @@ public class SourceBuffer
 
         var written = 0;
         using var enumerator = _text.SlicedEnumerate(start, length);
-        foreach (var pieceSpan in enumerator)
+        // Iterate via MoveNext() under using rather than foreach, which copies the ref struct
+        // via GetEnumerator() and disposes the copy as well, double-returning the pooled array.
+        while (enumerator.MoveNext())
         {
+            var pieceSpan = enumerator.Current;
             pieceSpan.CopyTo(destination.Slice(written));
             written += pieceSpan.Length;
         }

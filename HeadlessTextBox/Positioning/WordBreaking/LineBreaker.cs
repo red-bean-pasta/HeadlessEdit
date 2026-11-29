@@ -3,7 +3,12 @@ using Icu;
 
 namespace HeadlessTextBox.Positioning.WordBreaking;
 
-public unsafe class LineBreaker
+/// <summary>
+/// Wraps a native ICU line break iterator with GC-managed handle reclamation.
+/// Direct instances are not thread-safe, must not be used concurrently or with nested enumerations,
+/// and require callers to keep the text buffer pinned for the full lifetime of the returned <see cref="BreakEnumerator"/>.
+/// </summary>
+public sealed unsafe class LineBreaker
 {
     private enum UBreakIteratorType
     {
@@ -14,52 +19,75 @@ public unsafe class LineBreaker
         Title = 4
     }
 
-    private readonly UrbkModels.UbrkFirstDelegate _first;
-    private readonly UrbkModels.UbrkNextDelegate _next;
-    private readonly UrbkModels.UbrkCloseDelegate _close;
-    private readonly UrbkModels.UbrkSetTextDelegate _setText;
-    
-    private IntPtr _handle;
+    private readonly IcuBreakBindings _bindings;
+    private readonly IcuBreakIteratorHandle _handle;
 
-    
     public LineBreaker(Locale locale)
     {
-        var open = IcuHooks.GetMethodPtr<UrbkModels.UbrkOpenDelegate>("ubrk_open");
-        _setText = IcuHooks.GetMethodPtr<UrbkModels.UbrkSetTextDelegate>("ubrk_setText");
-        _first = IcuHooks.GetMethodPtr<UrbkModels.UbrkFirstDelegate>("ubrk_first");
-        _next = IcuHooks.GetMethodPtr<UrbkModels.UbrkNextDelegate>("ubrk_next");
-        _close = IcuHooks.GetMethodPtr<UrbkModels.UbrkCloseDelegate>("ubrk_close");
+        ArgumentNullException.ThrowIfNull(locale);
+        if (locale.Id is null)
+            throw new ArgumentException("Locale Id cannot be null.", nameof(locale));
 
-        _handle = open((int)UBreakIteratorType.Line, locale.Id, null, 0, out var status);
-        if (IsFailure(status)) 
-            throw new Exception($"ICU initialization failed: {status}");
+        var bindings = IcuBreakBindings.GetCurrent();
+        var rawHandle = bindings.Open((int)UBreakIteratorType.Line, locale.Id, null, 0, out var status);
+        if (rawHandle == IntPtr.Zero)
+        {
+            var detail = IsFailure(status)
+                ? $"status {status}"
+                : "ICU returned a null break iterator handle";
+            throw new InvalidOperationException(
+                $"ICU line breaker initialization failed for locale '{locale.Id}': {detail}.");
+        }
+
+        var safeHandle = new IcuBreakIteratorHandle(
+            rawHandle,
+            bindings.ClosePtr,
+            bindings.LibraryHandle,
+            bindings.SessionToken);
+
+        if (IsFailure(status))
+        {
+            safeHandle.Dispose();
+            throw new InvalidOperationException(
+                $"ICU line breaker initialization failed for locale '{locale.Id}': {status}.");
+        }
+
+        _bindings = bindings;
+        _handle = safeHandle;
     }
 
-    
+    internal IcuBreakIteratorHandle HandleForTesting => _handle;
+
+    /// <summary>
+    /// Resets the iterator to <paramref name="pinnedText"/> and returns a single-pass break enumerator.
+    /// The caller must keep <paramref name="pinnedText"/> pinned until enumeration completes and must not
+    /// interleave another enumeration on this <see cref="LineBreaker"/> instance.
+    /// </summary>
     public BreakEnumerator Enumerate(
-        char* pinnedText, 
+        char* pinnedText,
         int textLength)
     {
-        if (_handle == IntPtr.Zero)
-            throw new ObjectDisposedException(nameof(LineBreaker));
+        ValidateTextInput(pinnedText, textLength);
 
-        _setText(_handle, pinnedText, textLength, out var status);
-        return IsFailure(status) 
-            ? throw new Exception($"ICU failed to set text: {status}") 
-            : new BreakEnumerator(_handle, _first, _next);
+        if (!IcuHooks.IsSessionActive(_bindings.LibraryHandle, _bindings.SessionToken))
+            throw new InvalidOperationException(
+                "ICU native library has been cleaned up or reinitialized since this LineBreaker was created.");
+
+        _bindings.SetText(_handle, pinnedText, textLength, out var status);
+        if (IsFailure(status))
+            throw new InvalidOperationException($"ICU failed to set text: {status}.");
+
+        return new BreakEnumerator(_handle, _bindings.First, _bindings.Next);
     }
 
-    public void Dispose()
+    internal static void ValidateTextInput(char* pinnedText, int textLength)
     {
-        if (_handle == IntPtr.Zero)
-            return;
-        
-        _close(_handle);
-        _handle = IntPtr.Zero;
+        if (textLength < 0)
+            throw new ArgumentOutOfRangeException(nameof(textLength), textLength, "Text length cannot be negative.");
+
+        if (pinnedText == null && textLength > 0)
+            throw new ArgumentNullException(nameof(pinnedText), "Pinned text pointer cannot be null when text length is positive.");
     }
 
-
-    private static bool IsFailure(int status) => status > 0;
-    
-    private static bool IsFailure(ErrorCode code) => IsFailure((int)code);
+    private static bool IsFailure(ErrorCode code) => (int)code > 0;
 }

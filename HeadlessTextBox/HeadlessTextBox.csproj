@@ -19,4 +19,8 @@
         <None Include="Deprecated\**" Visible="true"/>
     </ItemGroup>
     
+    <ItemGroup>
+        <InternalsVisibleTo Include="HeadlessTextBox.Tests" />
+    </ItemGroup>
+
 </Project>

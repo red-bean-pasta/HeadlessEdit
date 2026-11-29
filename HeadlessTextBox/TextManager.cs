@@ -527,8 +527,9 @@ public class TextManager
         var rented = new RentedList<FormatPiece>(8);
         using (enumerator)
         {
-            foreach (var piece in enumerator)
-                rented.Add(piece);
+            // Iterate via MoveNext() under using rather than foreach to avoid copying and double-disposing the ref struct.
+            while (enumerator.MoveNext())
+                rented.Add(enumerator.Current);
         }
         return rented;
     }
