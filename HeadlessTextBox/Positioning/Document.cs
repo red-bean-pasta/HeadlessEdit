@@ -227,6 +227,16 @@ public class Document : Node<Paragraph>
 
     private Document RebuildParagraphRange(int editStart, int removedLength, int insertedLength, SourceBuffer doc)
     {
+        var (remaining, rangeStart, rangeEndNew) = PopAffectedParagraphSpan(editStart, removedLength, insertedLength, doc);
+        return InsertRebuiltParagraphs(remaining, rangeStart, rangeEndNew, doc);
+    }
+
+    private (Document? Remaining, int RangeStart, int RangeEndNew) PopAffectedParagraphSpan(
+        int editStart,
+        int removedLength,
+        int insertedLength,
+        SourceBuffer doc)
+    {
         Document? document = this;
         var (_, inFirstParaIndex) = document.Find(editStart);
         var rangeStart = editStart - inFirstParaIndex;
@@ -276,27 +286,28 @@ public class Document : Node<Paragraph>
         if (rangeEndNew == doc.Length)
             TryPopParagraphAt(ref document, rangeStart, out _);
 
+        return (document, rangeStart, rangeEndNew);
+    }
+
+    private Document InsertRebuiltParagraphs(Document? document, int rangeStart, int rangeEndNew, SourceBuffer doc)
+    {
         var rebuiltLength = rangeEndNew - rangeStart;
         var isAtEndOfDocument = rangeEndNew == doc.Length;
-        if (rebuiltLength == 0 && !isAtEndOfDocument)
-        {
-            AssertException.ThrowIf(
-                document is null || document.SubTreeLength != doc.Length,
-                "Document length drifted from SourceBuffer after paragraph range removal.");
-            return document!;
-        }
 
-        var insertOffset = rangeStart;
-        foreach (var slice in doc.Slice(rangeStart, rebuiltLength).GetTextSpan().EnumerateNewLines())
+        if (rebuiltLength > 0 || isAtEndOfDocument)
         {
-            if (!isAtEndOfDocument && slice.Length == 0)
-                continue;
+            var insertOffset = rangeStart;
+            foreach (var slice in doc.Slice(rangeStart, rebuiltLength).GetTextSpan().EnumerateNewLines())
+            {
+                if (!isAtEndOfDocument && slice.Length == 0)
+                    continue;
 
-            var paragraph = Paragraph.Build(_width, doc.Slice(rangeStart + slice.Start, slice.Length), _locale);
-            document = document is null
-                ? new Document(paragraph, _width, _locale)
-                : (Document)document.InsertAndBalance(insertOffset, paragraph);
-            insertOffset += slice.Length;
+                var paragraph = Paragraph.Build(_width, doc.Slice(rangeStart + slice.Start, slice.Length), _locale);
+                document = document is null
+                    ? new Document(paragraph, _width, _locale)
+                    : (Document)document.InsertAndBalance(insertOffset, paragraph);
+                insertOffset += slice.Length;
+            }
         }
 
         AssertException.ThrowIf(
