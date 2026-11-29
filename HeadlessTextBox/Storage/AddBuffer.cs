@@ -46,10 +46,7 @@ public class AddBuffer<T>
 
     public ReadOnlyMemory<T> GetMemory(int start, int length)
     {
-        if (start < _baseOffset || start > Length)
-            throw new ArgumentOutOfRangeException(nameof(start));
-        if (length < 0 || length > Length - start)
-            throw new ArgumentOutOfRangeException(nameof(length));
+        ValidateRange(start, length);
         if (length == 0)
             return ReadOnlyMemory<T>.Empty;
 
@@ -60,10 +57,17 @@ public class AddBuffer<T>
         if (length > chunkEnd - start)
             throw new ArgumentOutOfRangeException(nameof(length), "Requested range crosses an AddBuffer chunk boundary.");
 
-        var previousSum = chunkIndex == 0 ? _baseOffset : ChunkSums[chunkIndex - 1];
-        var relativeStart = start - previousSum;
+        var relativeStart = start - GetChunkStart(chunkIndex);
         return Chunks[chunkIndex].AsMemory(relativeStart, length);
     }
+
+    /// <summary>
+    /// Enumerates contiguous backing chunk spans covering [<paramref name="start"/>, <paramref name="start"/> + <paramref name="length"/>)
+    /// without heap allocations (in ascending chunk order when <paramref name="reverse"/> is <see langword="false"/>,
+    /// or from last chunk to first when <see langword="true"/>; elements within each yielded span remain in ascending order).
+    /// </summary>
+    public ChunkEnumerator EnumerateChunks(int start, int length, bool reverse = false)
+        => new(this, start, length, reverse);
     
     
     public (int Start, int Count) Append(T value) 
@@ -175,5 +179,99 @@ public class AddBuffer<T>
     }
 
 
+    private void ValidateRange(int start, int length)
+    {
+        if (start < _baseOffset || start > Length)
+            throw new ArgumentOutOfRangeException(nameof(start));
+        if (length < 0 || length > Length - start)
+            throw new ArgumentOutOfRangeException(nameof(length));
+    }
+
+    private int GetChunkStart(int chunkIndex) => chunkIndex == 0 ? _baseOffset : ChunkSums[chunkIndex - 1];
+
     protected int FindChunk(int start) => ChunkSums.FindFirstGreater(start);
+
+    public ref struct ChunkEnumerator
+    {
+        private readonly AddBuffer<T> _buffer;
+        private readonly bool _reverse;
+        private int _chunkIndex;
+        private int _cursor; // next global start when !_reverse; exclusive global end when _reverse
+        private int _remaining;
+        private ReadOnlySpan<T> _current;
+
+        public ReadOnlySpan<T> Current => _current.IsEmpty
+            ? throw new InvalidOperationException("Enumerator is not positioned on a valid element.")
+            : _current;
+
+        internal ChunkEnumerator(AddBuffer<T> buffer, int start, int length, bool reverse)
+        {
+            buffer.ValidateRange(start, length);
+            _buffer = buffer;
+            _reverse = reverse;
+            _remaining = length;
+            _current = default;
+
+            if (length == 0)
+            {
+                _chunkIndex = -1;
+                _cursor = start;
+                return;
+            }
+
+            if (reverse)
+            {
+                _cursor = start + length;
+                _chunkIndex = buffer.FindChunk(_cursor - 1);
+            }
+            else
+            {
+                _cursor = start;
+                _chunkIndex = buffer.FindChunk(start);
+            }
+
+            AssertException.ThrowIf(_chunkIndex < 0, "AddBuffer failed to locate chunk for valid offset.");
+        }
+
+        public ChunkEnumerator GetEnumerator() => this;
+
+        public bool MoveNext()
+        {
+            if (_remaining <= 0)
+            {
+                _current = default;
+                return false;
+            }
+
+            AssertException.ThrowIf(
+                (uint)_chunkIndex >= (uint)_buffer.Chunks.Count,
+                "AddBuffer chunk index out of bounds during enumeration.");
+
+            var chunkStart = _buffer.GetChunkStart(_chunkIndex);
+            if (_reverse)
+            {
+                var sliceStart = Math.Max(chunkStart, _cursor - _remaining);
+                var take = _cursor - sliceStart;
+                AssertException.ThrowIf(take <= 0, "AddBuffer chunk enumeration failed to advance.");
+
+                _current = _buffer.Chunks[_chunkIndex].AsSpan(sliceStart - chunkStart, take);
+                _cursor = sliceStart;
+                _chunkIndex--;
+                _remaining -= take;
+                return true;
+            }
+            else
+            {
+                var chunkEnd = _buffer.ChunkSums[_chunkIndex];
+                var take = Math.Min(_remaining, chunkEnd - _cursor);
+                AssertException.ThrowIf(take <= 0, "AddBuffer chunk enumeration failed to advance.");
+
+                _current = _buffer.Chunks[_chunkIndex].AsSpan(_cursor - chunkStart, take);
+                _cursor += take;
+                _chunkIndex++;
+                _remaining -= take;
+                return true;
+            }
+        }
+    }
 }

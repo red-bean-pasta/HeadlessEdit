@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Storage;
 using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Editing.Recording;
@@ -9,7 +10,8 @@ public class FormatRecorder
 {
     private readonly FormatBuffer _formatBuffer = new();
     
-    public ReadOnlySpan<FormatBufferPiece> GetPieces(int start, int length) => _formatBuffer.GetSpan(start, length);
+    public AddBuffer<FormatBufferPiece>.ChunkEnumerator EnumeratePieceChunks(int start, int length)
+        => _formatBuffer.EnumerateChunks(start, length);
     
     
     public (FormatUnit Removed, FormatUnit Applied) GetNewUnits()

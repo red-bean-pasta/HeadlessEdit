@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using HeadlessTextBox.Storage;
 using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Editing.Recording;
@@ -9,7 +10,10 @@ public class TextRecorder
     private readonly TextBuffer _textBuffer = new();
 
     
-    public ReadOnlySpan<TextBufferRef> GetRefs(int start, int length) => _refBuffer.GetSpan(start, length);
+    public AddBuffer<TextBufferRef>.ChunkEnumerator EnumerateRefChunks(int start, int length, bool reverse = false)
+        => _refBuffer.EnumerateChunks(start, length, reverse);
+
+    // Each TextBufferRef is guaranteed single-chunk by _textBuffer.Append and CheckIfExtendable.
     public ReadOnlySpan<char> GetChars(int start, int length) => _textBuffer.GetSpan(start, length);
     
 
@@ -122,11 +126,13 @@ public class TextRecorder
     {
         if (unit.Count <= 0)
             return 0;
-        
+
         var sum = 0;
-        var refs = _refBuffer.GetSpan(unit.Start, unit.Count);
-        foreach (var r in refs) 
-            sum += r.Length;
+        foreach (var chunk in _refBuffer.EnumerateChunks(unit.Start, unit.Count))
+        {
+            foreach (var r in chunk)
+                sum += r.Length;
+        }
         return sum;
     }
 }

@@ -96,16 +96,21 @@ public static class UndoRedoHelper
         Document document,
         bool reverse)
     {
-        var refs = textRecorder.GetRefs(unit.Start, unit.Count);
         if (reverse)
         {
-            for (var i = refs.Length - 1; i >= 0; i--)
-                document = RemoveRef(refs[i], textRecorder, storage, document);
+            foreach (var chunk in textRecorder.EnumerateRefChunks(unit.Start, unit.Count, reverse: true))
+            {
+                for (var i = chunk.Length - 1; i >= 0; i--)
+                    document = RemoveRef(chunk[i], textRecorder, storage, document);
+            }
         }
         else
         {
-            foreach (var r in refs)
-                document = RemoveRef(r, textRecorder, storage, document);
+            foreach (var chunk in textRecorder.EnumerateRefChunks(unit.Start, unit.Count))
+            {
+                foreach (var r in chunk)
+                    document = RemoveRef(r, textRecorder, storage, document);
+            }
         }
 
         return document;
@@ -134,23 +139,29 @@ public static class UndoRedoHelper
         Document document,
         bool reverse)
     {
-        var refs = textRecorder.GetRefs(textUnit.Start, textUnit.Count);
-        var formats = formatRecorder.GetPieces(formatUnit.Start, formatUnit.Count);
-        AssertException.ThrowIf(formats.IsEmpty, "Text edit record is missing format pieces.");
+        AssertException.ThrowIf(formatUnit.Count <= 0, "Text edit record is missing format pieces.");
 
-        var initialFormat = formats[0].Format;
+        var formatChunks = formatRecorder.EnumeratePieceChunks(formatUnit.Start, formatUnit.Count);
+        AssertException.ThrowIf(!formatChunks.MoveNext(), "Text edit record is missing format pieces.");
+        var initialFormat = formatChunks.Current[0].Format;
         if (reverse)
         {
-            for (var i = refs.Length - 1; i >= 0; i--)
-                document = InsertRef(refs[i], initialFormat, textRecorder, storage, document);
+            foreach (var chunk in textRecorder.EnumerateRefChunks(textUnit.Start, textUnit.Count, reverse: true))
+            {
+                for (var i = chunk.Length - 1; i >= 0; i--)
+                    document = InsertRef(chunk[i], initialFormat, textRecorder, storage, document);
+            }
         }
         else
         {
-            foreach (var r in refs)
-                document = InsertRef(r, initialFormat, textRecorder, storage, document);
+            foreach (var chunk in textRecorder.EnumerateRefChunks(textUnit.Start, textUnit.Count))
+            {
+                foreach (var r in chunk)
+                    document = InsertRef(r, initialFormat, textRecorder, storage, document);
+            }
         }
 
-        if (formats.Length > 1)
+        if (formatUnit.Count > 1)
             document = ApplyFormat(formatUnit, formatRecorder, storage, document);
 
         return document;
@@ -172,14 +183,22 @@ public static class UndoRedoHelper
     {
         if (record.InsertedText.Count > 0)
         {
-            var insertedRefs = textRecorder.GetRefs(record.InsertedText.Start, record.InsertedText.Count);
-            var lastInserted = insertedRefs[^1];
+            var insertedChunks = textRecorder.EnumerateRefChunks(
+                record.InsertedText.Start,
+                record.InsertedText.Count,
+                reverse: true);
+            AssertException.ThrowIf(!insertedChunks.MoveNext(), "Inserted text record is missing refs.");
+            var lastInserted = insertedChunks.Current[^1];
             return new Caret(lastInserted.Position + lastInserted.Length, 0);
         }
 
         AssertException.ThrowIf(record.RemovedText.Count <= 0);
-        var removedRefs = textRecorder.GetRefs(record.RemovedText.Start, record.RemovedText.Count);
-        var lastRemoved = removedRefs[^1];
+        var removedChunks = textRecorder.EnumerateRefChunks(
+            record.RemovedText.Start,
+            record.RemovedText.Count,
+            reverse: true);
+        AssertException.ThrowIf(!removedChunks.MoveNext(), "Removed text record is missing refs.");
+        var lastRemoved = removedChunks.Current[^1];
         return new Caret(lastRemoved.Position, 0);
     }
 
@@ -196,11 +215,13 @@ public static class UndoRedoHelper
         SourceBuffer storage,
         Document document)
     {
-        var formats = formatRecorder.GetPieces(unit.Start, unit.Count);
-        foreach (var f in formats)
+        foreach (var chunk in formatRecorder.EnumeratePieceChunks(unit.Start, unit.Count))
         {
-            storage.ChangeFormat(f.Position, f.Length, f.Format);
-            document = document.UpdateFormat(f.Position, f.Length, storage);
+            foreach (var f in chunk)
+            {
+                storage.ChangeFormat(f.Position, f.Length, f.Format);
+                document = document.UpdateFormat(f.Position, f.Length, storage);
+            }
         }
         return document;
     }

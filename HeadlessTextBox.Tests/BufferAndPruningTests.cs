@@ -1,5 +1,7 @@
 using HeadlessTextBox.Compositing.Contracts;
+using HeadlessTextBox.Compositing.Storage;
 using HeadlessTextBox.Editing;
+using HeadlessTextBox.Editing.Recording;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Serialization;
@@ -117,7 +119,7 @@ public class BufferAndPruningTests
         var f2 = new TestMeasurableFormat(16f);
 
         // Capacity == 1 must prune old chunks rather than skipping due to modulo bug.
-        // Insert subsequent payloads at index 0 so TextTree does not coalesce across chunks (Item #4 is deferred).
+        // Insert subsequent payloads at index 0 to test prepending across chunks.
         var capOne = new TextManager(400f, undoStackSize: 1);
         var chunkPayload = new string('a', 70_000);
         capOne.Paste(chunkPayload.AsSpan(), f1);
@@ -205,5 +207,421 @@ public class BufferAndPruningTests
 
         Assert.Equal(totalEdits, storage.Length);
         Assert.Equal(totalEdits, document.Length);
+    }
+
+    [Fact]
+    public void AddBuffer_ChunkEnumerator_StepsAcrossChunksAndRespectsPruneAndBounds()
+    {
+        var buffer = new AddBuffer<string>(3);
+        buffer.Append(new[] { "a", "b", "c" }.AsSpan());      // chunk 0: [0, 3)
+        buffer.Append(new[] { "d", "e" }.AsSpan());           // chunk 1: [3, 5), 1 unused tail slot
+        buffer.Append(new[] { "f", "g", "h", "i" }.AsSpan()); // oversized chunk 2: [5, 9)
+
+        // Cross-chunk range [1, 8): spans chunks 0, 1, and 2 in forward and reverse chunk order.
+        Assert.Equal(
+            new[] { new[] { "b", "c" }, new[] { "d", "e" }, new[] { "f", "g", "h" } },
+            CollectChunks(buffer, 1, 7));
+        Assert.Equal(
+            new[] { new[] { "f", "g", "h" }, new[] { "d", "e" }, new[] { "b", "c" } },
+            CollectChunksReverse(buffer, 1, 7));
+
+        // Exact chunk boundaries, single-element, and zero-length slices.
+        Assert.Equal(new[] { new[] { "a", "b", "c" } }, CollectChunks(buffer, 0, 3));
+        Assert.Equal(new[] { new[] { "d", "e" } }, CollectChunks(buffer, 3, 2));
+        Assert.Equal(new[] { new[] { "f", "g", "h", "i" } }, CollectChunks(buffer, 5, 4));
+        Assert.Equal(new[] { new[] { "e" } }, CollectChunks(buffer, 4, 1));
+        Assert.Equal(new[] { new[] { "e" } }, CollectChunksReverse(buffer, 4, 1));
+        Assert.Empty(CollectChunks(buffer, 0, 0));
+        Assert.Empty(CollectChunks(buffer, 4, 0));
+        Assert.Empty(CollectChunks(buffer, 9, 0));
+        Assert.Empty(CollectChunksReverse(buffer, 0, 0));
+        Assert.Empty(CollectChunksReverse(buffer, 4, 0));
+        Assert.Empty(CollectChunksReverse(buffer, 9, 0));
+
+        // Invalid ranges fail loudly.
+        AssertInvalidEnumerateRange(buffer, -1, 1, "start");
+        AssertInvalidEnumerateRange(buffer, 10, 0, "start");
+        AssertInvalidEnumerateRange(buffer, 3, -1, "length");
+        AssertInvalidEnumerateRange(buffer, 6, 4, "length");
+        AssertInvalidEnumerateRange(buffer, 3, int.MaxValue, "length");
+
+        // Enumerator.Current throws before MoveNext(), after completion, and on default instances.
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            var e = buffer.EnumerateChunks(0, 1);
+            _ = e.Current;
+        });
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            var e = buffer.EnumerateChunks(0, 1);
+            Assert.True(e.MoveNext());
+            Assert.False(e.MoveNext());
+            _ = e.Current;
+        });
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            AddBuffer<string>.ChunkEnumerator e = default;
+            Assert.False(e.MoveNext());
+            _ = e.Current;
+        });
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            var e = buffer.EnumerateChunks(0, 1, reverse: true);
+            _ = e.Current;
+        });
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            var e = buffer.EnumerateChunks(0, 1, reverse: true);
+            Assert.True(e.MoveNext());
+            Assert.False(e.MoveNext());
+            _ = e.Current;
+        });
+
+        // After pruning chunk 0, BaseOffset == 3; pruned ranges fail loudly and remaining chunks step cleanly.
+        buffer.Prune(4);
+        Assert.Equal(3, buffer.BaseOffset);
+        AssertInvalidEnumerateRange(buffer, 2, 1, "start");
+        AssertInvalidEnumerateRange(buffer, 2, 0, "start");
+        Assert.Equal(new[] { new[] { "e" }, new[] { "f", "g", "h" } }, CollectChunks(buffer, 4, 4));
+        Assert.Equal(new[] { new[] { "f", "g", "h" }, new[] { "e" } }, CollectChunksReverse(buffer, 4, 4));
+
+        // Full prune leaves length-0 slice at Length valid and empty.
+        buffer.Prune(buffer.Length);
+        Assert.Empty(CollectChunks(buffer, buffer.Length, 0));
+        Assert.Empty(CollectChunksReverse(buffer, buffer.Length, 0));
+
+        static List<string[]> CollectChunks(AddBuffer<string> buf, int start, int length)
+        {
+            var result = new List<string[]>();
+            foreach (var chunk in buf.EnumerateChunks(start, length))
+                result.Add(chunk.ToArray());
+            return result;
+        }
+
+        static List<string[]> CollectChunksReverse(AddBuffer<string> buf, int start, int length)
+        {
+            var result = new List<string[]>();
+            foreach (var chunk in buf.EnumerateChunks(start, length, reverse: true))
+                result.Add(chunk.ToArray());
+            return result;
+        }
+
+        static void AssertInvalidEnumerateRange(AddBuffer<string> buf, int start, int length, string expectedParam)
+        {
+            var forwardEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                _ = buf.EnumerateChunks(start, length);
+            });
+            Assert.Equal(expectedParam, forwardEx.ParamName);
+
+            var reverseEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                _ = buf.EnumerateChunks(start, length, reverse: true);
+            });
+            Assert.Equal(expectedParam, reverseEx.ParamName);
+        }
+    }
+
+    [Fact]
+    public void TextStorage_AndTextManager_CrossChunkCoalescedAddPieces_ReadSliceEditAndUndoRedoCleanly()
+    {
+        var prefix = "ORIG:";
+        var storage = new TextStorage(prefix);
+
+        // First exercise an exact 65,536-char TextAddBuffer boundary where TextTree coalesces into one Add piece.
+        var exactBoundaryA = new string('x', 65_530);
+        var exactBoundaryB = "012345"; // fills chunk 0 to 65,536
+        var exactBoundaryC = "6789";   // starts chunk 1 at 65,536 and coalesces with [0, 65536) in TextTree
+        storage.Insert(storage.Length, exactBoundaryA.AsSpan());
+        storage.Insert(storage.Length, exactBoundaryB.AsSpan());
+        storage.Insert(storage.Length, exactBoundaryC.AsSpan());
+
+        var expectedSmallBoundary = prefix + exactBoundaryA + exactBoundaryB + exactBoundaryC;
+        Assert.Equal(expectedSmallBoundary, TextSerializer.Serialize(storage));
+
+        var smallSpanLengths = new List<int>();
+        using (var enumerator = storage.GetEnumerator())
+        {
+            while (enumerator.MoveNext())
+                smallSpanLengths.Add(enumerator.Current.Length);
+        }
+        Assert.Equal(new[] { 5, 65_536, 4 }, smallSpanLengths);
+
+        // Append additional multi-chunk payloads sequentially at the end, mixing Original + multiple Add chunks.
+        var bigA = new string('A', 40_000);
+        var bigB = new string('B', 40_000);
+        var bigC = new string('C', 40_000);
+        var tail = "TAIL";
+        storage.Insert(storage.Length, bigA.AsSpan());
+        storage.Insert(storage.Length, bigB.AsSpan());
+        storage.Insert(storage.Length, bigC.AsSpan());
+        storage.Insert(storage.Length, tail.AsSpan());
+
+        var expectedFull = expectedSmallBoundary + bigA + bigB + bigC + tail;
+        Assert.Equal(expectedFull, TextSerializer.Serialize(storage));
+
+        // SlicedEnumerate and CopyTo across Original -> chunk 0 -> chunk 1 -> chunk 2 boundaries.
+        var sliceStart = 2;
+        var sliceLength = 150_000;
+        var slicedChunks = new List<string>();
+        using (var sliced = storage.SlicedEnumerate(sliceStart, sliceLength))
+        {
+            while (sliced.MoveNext())
+                slicedChunks.Add(sliced.Current.ToString());
+        }
+        Assert.True(slicedChunks.Count >= 3);
+        Assert.Equal(expectedFull.Substring(sliceStart, sliceLength), string.Concat(slicedChunks));
+
+        var copied = new char[sliceLength];
+        storage.CopyTo(sliceStart, sliceLength, copied);
+        Assert.Equal(expectedFull.Substring(sliceStart, sliceLength), new string(copied));
+
+        // TextStorage argument guards & TextPieceEnumerator.Current contracts.
+        Assert.Throws<ArgumentOutOfRangeException>("position", () => storage.Insert(-1, "z".AsSpan()));
+        Assert.Throws<ArgumentOutOfRangeException>("position", () => storage.Insert(storage.Length + 1, "z".AsSpan()));
+        storage.Insert(0, ReadOnlySpan<char>.Empty);
+        Assert.Equal(expectedFull.Length, storage.Length);
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => storage.CopyTo(1, int.MaxValue, new char[4]));
+
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var e = storage.SlicedEnumerate(0, 2);
+            _ = e.Current;
+        });
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var e = storage.SlicedEnumerate(0, 2);
+            Assert.True(e.MoveNext());
+            Assert.False(e.MoveNext());
+            _ = e.Current;
+        });
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            TextStorage.TextPieceEnumerator e = default;
+            Assert.False(e.MoveNext());
+            _ = e.Current;
+        });
+
+        // SourceBuffer.SlicedEnumerate across coalesced multi-chunk Add pieces.
+        var f1 = new TestMeasurableFormat(10f);
+        var f2 = new TestMeasurableFormat(16f);
+        var sourceBuffer = new SourceBuffer("01", new FormatTree(new FormatPiece(f1, 2)));
+        sourceBuffer.Insert(sourceBuffer.Length, new string('M', 65_530).AsSpan(), f1);
+        sourceBuffer.Insert(sourceBuffer.Length, "abcdef".AsSpan(), f2);
+        sourceBuffer.Insert(sourceBuffer.Length, "ghij".AsSpan(), f2);
+
+        var sbTail = new List<(char Char, IFormat Format)>();
+        using (var sbEnum = sourceBuffer.SlicedEnumerate(65_530, 12))
+        {
+            while (sbEnum.MoveNext())
+                sbTail.Add((sbEnum.Current.Char, sbEnum.Current.Format));
+        }
+        Assert.Equal(
+            new (char, IFormat)[]
+            {
+                ('M', f1), ('M', f1),
+                ('a', f2), ('b', f2), ('c', f2), ('d', f2), ('e', f2), ('f', f2),
+                ('g', f2), ('h', f2), ('i', f2), ('j', f2)
+            },
+            sbTail);
+
+        // TextManager sequential Paste (no UpdateCaret(0, 0) workaround) with undoStackSize 1 and 3.
+        var capOne = new TextManager(400f, undoStackSize: 1);
+        capOne.Paste(new string('a', 65_530).AsSpan(), f1);
+        capOne.Paste("012345".AsSpan(), f2);
+        capOne.Paste("6789".AsSpan(), f2);
+        capOne.Format(65_532, 6, f1);
+
+        Assert.Equal(10f, capOne.GetCharRect(65_536).Width);
+        capOne.Undo(); // undoes Format across chunk boundary
+        Assert.Equal(16f, capOne.GetCharRect(65_536).Width);
+        capOne.Undo(); // stack capacity 1: nothing further to undo
+        Assert.Equal(new string('a', 65_530) + "0123456789", TextSerializer.Serialize(capOne));
+        capOne.Redo();
+        Assert.Equal(10f, capOne.GetCharRect(65_536).Width);
+
+        var capThree = new TextManager(400f, undoStackSize: 3);
+        capThree.Paste(bigA.AsSpan(), f1);
+        capThree.Paste(bigB.AsSpan(), f2);
+        capThree.Paste(bigC.AsSpan(), f1);
+        capThree.Paste(tail.AsSpan(), f2);
+
+        Assert.Equal(bigA + bigB + bigC + tail, TextSerializer.Serialize(capThree));
+        capThree.Undo();
+        Assert.Equal(bigA + bigB + bigC, TextSerializer.Serialize(capThree));
+        capThree.Undo();
+        Assert.Equal(bigA + bigB, TextSerializer.Serialize(capThree));
+        capThree.Undo();
+        Assert.Equal(bigA, TextSerializer.Serialize(capThree));
+        capThree.Undo(); // pruned past capacity 3
+        Assert.Equal(bigA, TextSerializer.Serialize(capThree));
+
+        capThree.Redo();
+        capThree.Redo();
+        capThree.Redo();
+        Assert.Equal(bigA + bigB + bigC + tail, TextSerializer.Serialize(capThree));
+    }
+
+    [Fact]
+    public void RecordManager_MultiChunkTextUnitAndFormatUnit_UndoRedoAndCalculateLengthSucceed()
+    {
+        var f1 = new TestMeasurableFormat(10f);
+        var f2 = new TestMeasurableFormat(14f);
+        var f3 = new TestMeasurableFormat(18f);
+
+        // 1. Cross-chunk TextUnit in TextRefBuffer (8,191 -> 8,192) via merged Backspace + Undo/Redo.
+        var storage = new SourceBuffer();
+        var manager = new RecordManager(capacity: 8);
+        const int preBoundaryCount = 8_191;
+        for (var i = 0; i < preBoundaryCount; i++)
+        {
+            var ch = (char)('a' + (i % 26));
+            var span = new[] { ch }.AsSpan();
+            storage.Insert(i, span, f1);
+            manager.Insert(new Caret(i, 0), span, f1, forceNewRecord: true);
+        }
+
+        var expectedBeforeBackspace = TextSerializer.Serialize(storage);
+        var document = Document.Build(400f, storage);
+
+        for (var b = 0; b < 3; b++)
+        {
+            var pos = storage.Length - 1;
+            var removedChar = expectedBeforeBackspace[pos];
+            var removedSpan = new[] { removedChar }.AsSpan();
+            manager.Backspace(
+                new Caret(pos + 1, 0),
+                removedSpan,
+                new FormatPiece[] { new(f1, 1) },
+                forceNewRecord: b == 0);
+            storage.Remove(pos, 1);
+            document = document.Remove(pos, removedSpan, storage);
+        }
+
+        var expectedAfterBackspace = expectedBeforeBackspace[..^3];
+        Assert.Equal(expectedAfterBackspace, TextSerializer.Serialize(storage));
+
+        Assert.True(manager.TryUndo(storage, document, out document, out var undoCaret));
+        Assert.Equal(new Caret(preBoundaryCount, 0), undoCaret);
+        Assert.Equal(expectedBeforeBackspace, TextSerializer.Serialize(storage));
+        Assert.Equal(preBoundaryCount, document.Length);
+
+        Assert.True(manager.TryRedo(storage, document, out document, out var redoCaret));
+        Assert.Equal(new Caret(preBoundaryCount - 3, 0), redoCaret);
+        Assert.Equal(expectedAfterBackspace, TextSerializer.Serialize(storage));
+        Assert.Equal(preBoundaryCount - 3, document.Length);
+
+        // 2. Cross-chunk FormatUnit in FormatBuffer (8,191 -> 8,192) on both RemovedFormat and AppliedFormat.
+        var fmtStorage = new SourceBuffer(
+            "ABCDEFGH",
+            FormatTree.Empty
+                .Append(new FormatPiece(f1, 2))
+                .Append(new FormatPiece(f2, 2))
+                .Append(new FormatPiece(f1, 2))
+                .Append(new FormatPiece(f2, 2)));
+        var fmtManager = new RecordManager(capacity: 8);
+        var singleF1 = new FormatPiece[] { new(f1, 2) };
+        for (var i = 0; i < 4_095; i++)
+            fmtManager.ChangeFormat(null, 0, 2, singleF1, f2); // 4,095 * 2 = 8,190 FormatBuffer entries
+
+        // Push one more entry to land FormatBuffer.Length at 8,191.
+        fmtStorage.Insert(8, "!".AsSpan(), f1);
+        fmtManager.Insert(new Caret(8, 0), "!".AsSpan(), f1, forceNewRecord: true);
+        var fmtDoc = Document.Build(400f, fmtStorage);
+
+        var overridden = new FormatPiece[]
+        {
+            new(f1, 2),
+            new(f2, 2),
+            new(f1, 2),
+            new(f2, 2)
+        };
+        fmtManager.ChangeFormat(new Caret(0, 8), 0, 8, overridden, f3);
+        fmtStorage.ChangeFormat(0, 8, f3);
+        fmtDoc = fmtDoc.UpdateFormat(0, 8, fmtStorage);
+
+        Assert.True(fmtManager.TryUndo(fmtStorage, fmtDoc, out fmtDoc, out var fmtUndoCaret));
+        Assert.Equal(new Caret(0, 8), fmtUndoCaret);
+        Assert.Equal(
+            new IFormat[] { f1, f1, f2, f2, f1, f1, f2, f2, f1 },
+            CollectFormats(fmtStorage));
+
+        Assert.True(fmtManager.TryRedo(fmtStorage, fmtDoc, out fmtDoc, out var fmtRedoCaret));
+        Assert.Equal(new Caret(0, 8), fmtRedoCaret);
+        Assert.Equal(
+            new IFormat[] { f3, f3, f3, f3, f3, f3, f3, f3, f1 },
+            CollectFormats(fmtStorage));
+
+        // Multi-piece AppliedFormat crossing 8,191 -> 8,192 inside an Insert record.
+        var multiFmtSeed = new SourceBuffer("Z", new FormatTree(new FormatPiece(f1, 1)));
+        var multiFmtManager = new RecordManager(capacity: 8);
+        for (var i = 0; i < 4_095; i++)
+            multiFmtManager.ChangeFormat(null, 0, 1, new FormatPiece[] { new(f1, 1) }, f2); // 8,190 entries
+        multiFmtSeed.Insert(1, "!".AsSpan(), f1);
+        multiFmtManager.Insert(new Caret(1, 0), "!".AsSpan(), f1, forceNewRecord: true); // 8,191 entries
+
+        var appliedPieces = new FormatPiece[]
+        {
+            new(f1, 2),
+            new(f2, 2),
+            new(f3, 2),
+            new(f1, 2)
+        };
+        multiFmtSeed.Insert(2, "12345678".AsSpan(), appliedPieces.AsSpan());
+        multiFmtManager.Insert(new Caret(2, 0), "12345678".AsSpan(), appliedPieces.AsSpan(), forceNewRecord: true);
+        var multiFmtDoc = Document.Build(400f, multiFmtSeed);
+
+        Assert.True(multiFmtManager.TryUndo(multiFmtSeed, multiFmtDoc, out multiFmtDoc, out _));
+        Assert.Equal("Z!", TextSerializer.Serialize(multiFmtSeed));
+        Assert.True(multiFmtManager.TryRedo(multiFmtSeed, multiFmtDoc, out multiFmtDoc, out var multiRedoCaret));
+        Assert.Equal(new Caret(10, 0), multiRedoCaret);
+        Assert.Equal("Z!12345678", TextSerializer.Serialize(multiFmtSeed));
+        Assert.Equal(
+            new IFormat[] { f1, f1, f1, f1, f2, f2, f3, f3, f1, f1 },
+            CollectFormats(multiFmtSeed));
+
+        // 3. Single merged insert crossing BOTH TextBuffer (65,536) and TextRefBuffer (8,191 -> 8,192).
+        var mergedStorage = new SourceBuffer();
+        var mergedManager = new RecordManager(capacity: 8);
+        for (var i = 0; i < 8_191; i++)
+        {
+            var span = "x".AsSpan();
+            mergedStorage.Insert(i, span, f1);
+            mergedManager.Insert(new Caret(i, 0), span, f1, forceNewRecord: true);
+        }
+
+        var beforeHuge = TextSerializer.Serialize(mergedStorage);
+        var chunkA = new string('X', 40_000);
+        var chunkB = new string('Y', 40_000);
+
+        mergedManager.Insert(new Caret(8_191, 0), chunkA.AsSpan(), f1, forceNewRecord: true);
+        mergedStorage.Insert(8_191, chunkA.AsSpan(), f1);
+
+        mergedManager.Insert(new Caret(8_191 + 40_000, 0), chunkB.AsSpan(), f2, forceNewRecord: false);
+        mergedStorage.Insert(8_191 + 40_000, chunkB.AsSpan(), f2);
+
+        var mergedDoc = Document.Build(400f, mergedStorage);
+        Assert.Equal(beforeHuge + chunkA + chunkB, TextSerializer.Serialize(mergedStorage));
+
+        Assert.True(mergedManager.TryUndo(mergedStorage, mergedDoc, out mergedDoc, out var mergedUndoCaret));
+        Assert.Equal(new Caret(8_191, 0), mergedUndoCaret);
+        Assert.Equal(beforeHuge, TextSerializer.Serialize(mergedStorage));
+        Assert.Equal(8_191, mergedDoc.Length);
+
+        Assert.True(mergedManager.TryRedo(mergedStorage, mergedDoc, out mergedDoc, out var mergedRedoCaret));
+        Assert.Equal(new Caret(8_191 + 80_000, 0), mergedRedoCaret);
+        Assert.Equal(beforeHuge + chunkA + chunkB, TextSerializer.Serialize(mergedStorage));
+        Assert.Same(f1, CollectFormats(mergedStorage, 8_191, 1)[0]);
+        Assert.Same(f2, CollectFormats(mergedStorage, 8_191 + 40_000, 1)[0]);
+
+        static List<IFormat> CollectFormats(SourceBuffer buffer, int start = 0, int length = -1)
+        {
+            var formats = new List<IFormat>();
+            var sliceLen = length < 0 ? buffer.Length - start : length;
+            using var enumerator = buffer.SlicedEnumerate(start, sliceLen);
+            while (enumerator.MoveNext())
+                formats.Add(enumerator.Current.Format);
+            return formats;
+        }
     }
 }
