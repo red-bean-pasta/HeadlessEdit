@@ -14,7 +14,7 @@ public class TextEditingTests
     private static TextBox CreateTextBox(string text)
     {
         var format = new TestMeasurableFormat(charWidth: 10f);
-        var formatTree = new FormatTree(new FormatPiece(format, text.Length), null, null);
+        var formatTree = new FormatTree(new FormatPiece(format, text.Length));
         return new TextBox(x: 0f, y: 0f, width: 300f, height: 100f, text, formatTree);
     }
 
@@ -567,7 +567,7 @@ public class TextEditingTests
     [Fact]
     public void UndoAndRedo_WhenStackWrapsPastCapacity_PreservesRecentHistory()
     {
-        var formatTree = new FormatTree(new FormatPiece(new TestMeasurableFormat(10f), 1), null, null);
+        var formatTree = new FormatTree(new FormatPiece(new TestMeasurableFormat(10f), 1));
         var manager = new TextManager("0", formatTree, width: 300f, undoStackSize: 3);
         manager.PasteInherit("A".AsSpan(), DefaultTestFormat);
         manager.PasteInherit("B".AsSpan(), DefaultTestFormat);

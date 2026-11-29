@@ -411,7 +411,7 @@ public class LineBreakerTests
     private static (float Height, TextRect[] Rects) MeasureLayoutBaseline(string text, float width)
     {
         var format = new TestMeasurableFormat(charWidth: 10f);
-        var formatTree = new FormatTree(new FormatPiece(format, text.Length), null, null);
+        var formatTree = new FormatTree(new FormatPiece(format, text.Length));
         var box = new TextBox(0f, 0f, width, 400f, text, formatTree, locale: new Locale("en_US"));
 
         var rects = new TextRect[text.Length + 1];

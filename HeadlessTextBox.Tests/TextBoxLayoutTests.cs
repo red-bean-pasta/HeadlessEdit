@@ -17,7 +17,7 @@ public class TextBoxLayoutTests
         float y = 20f)
     {
         var format = new TestMeasurableFormat(charWidth: 10f);
-        var formatTree = new FormatTree(new FormatPiece(format, text.Length), null, null);
+        var formatTree = new FormatTree(new FormatPiece(format, text.Length));
         return new TextBox(x, y, width, height, text, formatTree);
     }
 
@@ -409,7 +409,7 @@ public class TextBoxLayoutTests
         var fracFormat = new TestMeasurableFormat(charWidth: 10f, ascender: 14.046875f, descender: -4f, lineGap: 2f);
         var paragraphs = Enumerable.Range(0, 40).Select(i => $"P{i:D2}");
         var multiText = string.Join('\n', paragraphs);
-        var multiBuffer = new SourceBuffer(multiText, new FormatTree(new FormatPiece(fracFormat, multiText.Length), null, null));
+        var multiBuffer = new SourceBuffer(multiText, new FormatTree(new FormatPiece(fracFormat, multiText.Length)));
         var multiDoc = Document.Build(200f, multiBuffer);
 
         var line0 = multiDoc.FindLineWithHeight(0f);
@@ -441,7 +441,7 @@ public class TextBoxLayoutTests
         // Above 2^24 scaled units, float conversion rounds SubTreeHeightY upward (16_778_499 -> 16_778_500).
         // FindLineWithHeight(SubTreeHeightY) must clamp cleanly without overshooting LineManager bounds.
         var tallFormat = new TestMeasurableFormat(charWidth: 10f, ascender: 262144f, descender: 0f, lineGap: 0f);
-        var highScaleTree = new FormatTree(new FormatPiece(tallFormat, 2), null, null)
+        var highScaleTree = new FormatTree(new FormatPiece(tallFormat, 2))
             .Append(new FormatPiece(fracFormat, 1));
         var highScaleDoc = Document.Build(200f, new SourceBuffer("A\nB", highScaleTree));
         Assert.Equal(262164.0625f, highScaleDoc.SubTreeHeightY);
@@ -460,7 +460,7 @@ public class TextBoxLayoutTests
         Assert.Throws<ArgumentOutOfRangeException>(() => multiDoc.FindLineWithHeight(float.PositiveInfinity));
 
         // Strict Paragraph.FindLineWithHeight contract (including (-1/64, 0) and (Height, Height + 1/64))
-        var singleParaBuffer = new SourceBuffer("Hello", new FormatTree(new FormatPiece(fracFormat, 5), null, null));
+        var singleParaBuffer = new SourceBuffer("Hello", new FormatTree(new FormatPiece(fracFormat, 5)));
         var para = Paragraph.Build(200f, singleParaBuffer[..], null);
         Assert.Throws<ArgumentOutOfRangeException>(() => para.FindLineWithHeight(-0.001f));
         Assert.Throws<ArgumentOutOfRangeException>(() => para.FindLineWithHeight(para.Height + 0.001f));

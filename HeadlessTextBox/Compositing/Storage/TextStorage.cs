@@ -16,12 +16,13 @@ public class TextStorage
 
     public TextStorage(string original)
     {
+        ArgumentNullException.ThrowIfNull(original);
         _original = original;
         _added = new TextAddBuffer();
-        
-        var piece = new TextPiece(0, _original.Length, TextPiece.SourceType.Original);
-        var tree = new TextTree(piece, null, null);
-        _textTree = tree;
+
+        _textTree = _original.Length == 0
+            ? TextTree.Empty
+            : new TextTree(new TextPiece(0, _original.Length, TextPiece.SourceType.Original));
     }
     
     

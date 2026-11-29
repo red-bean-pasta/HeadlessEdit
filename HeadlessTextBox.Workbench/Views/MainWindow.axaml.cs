@@ -39,7 +39,7 @@ public partial class MainWindow : Window
         var fontPath = Path.Combine(AppContext.BaseDirectory, "Assets", "LiberationSans-Regular.ttf");
         _fontFormat = new SkiaFontFormat(fontPath, 16);
 
-        var formatTree = new FormatTree(new FormatPiece(_fontFormat, InitialText.Length), null, null);
+        var formatTree = new FormatTree(new FormatPiece(_fontFormat, InitialText.Length));
         var textBox = new TextBox(
             x: 60f,
             y: 80f,

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using HeadlessTextBox.Compositing.Storage;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Utils;
 using JetBrains.Annotations;
 
@@ -246,9 +247,16 @@ public ref struct TextBufferEnumerator
         int start = 0, 
         int length = -1)
     {
-        Debug.Assert(text.Length == format.Length && text.Length >= length);
-        
-        var normalizedLength = length < 0 ? text.Length - start : length;
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(format);
+        Debug.Assert(text.Length == format.Length);
+
+        var normalizedLength = WeightedTreeBounds.NormalizeSliceLength(
+            start,
+            length,
+            text.Length,
+            nameof(start),
+            nameof(length));
         _textEnumerator = text.SlicedEnumerate(start, normalizedLength);
         _formatEnumerator = format.SliceEnumerate(start, normalizedLength);
 

@@ -555,11 +555,9 @@ public class FormatSerializationTests
         Assert.Throws<ArgumentNullException>(() => new SourceBuffer(null!, emptyTree));
         Assert.Throws<ArgumentNullException>(() => new SourceBuffer(string.Empty, null!));
 
-        var nullFormatTree = new FormatTree(new FormatPiece(null!, 2), null, null);
-        Assert.Throws<InvalidOperationException>(() => FormatSerializer.SerializeV1(nullFormatTree, registry));
-
-        var negativeLengthTree = new FormatTree(new FormatPiece(new NullEmittingFormat(), -1), null, null);
-        Assert.Throws<InvalidOperationException>(() => FormatSerializer.SerializeV1(negativeLengthTree, registry));
+        // Corrupted FormatTree pieces are rejected at construction so invalid trees cannot be created.
+        Assert.Throws<ArgumentNullException>(() => new FormatTree(new FormatPiece(null!, 2)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new FormatTree(new FormatPiece(new NullEmittingFormat(), -1)));
 
         var nullJsonTree = FormatTree.Empty.Append(new FormatPiece(new NullEmittingFormat(), 2));
         var options = new JsonSerializerOptions { Converters = { new NullEmittingConverter() } };

@@ -27,6 +27,11 @@ public class Node<T> where T : IBranch<T>
         Node<T>? leftSubNode, 
         Node<T>? rightSubNode)
     {
+        if (value is null)
+            throw new ArgumentNullException(nameof(value));
+        if (value.Length < 0)
+            throw new ArgumentOutOfRangeException(nameof(value), "Node value length cannot be negative.");
+
         Value = value;
         LeftSubNode = leftSubNode;
         RightSubNode = rightSubNode;
@@ -46,6 +51,8 @@ public class Node<T> where T : IBranch<T>
     
     protected (T Value, int RelativeIndex) Find(int absoluteIndex)
     {
+        WeightedTreeBounds.ValidateIndex(absoluteIndex, SubTreeLength, nameof(absoluteIndex));
+
         switch (CheckLeftRight(absoluteIndex))
         {
             case < 0:
@@ -69,8 +76,18 @@ public class Node<T> where T : IBranch<T>
     /// <returns>If depth added</returns>
     protected virtual Node<T> InsertAndBalance(int index, T value)
     {
+        ValidateInsertArguments(index, value);
         Insert(value, index);
         return Balance();
+    }
+
+    protected void ValidateInsertArguments(int index, T value)
+    {
+        WeightedTreeBounds.ValidateIndex(index, SubTreeLength, nameof(index));
+        if (value is null)
+            throw new ArgumentNullException(nameof(value));
+        if (value.Length < 0)
+            throw new ArgumentOutOfRangeException(nameof(value), "Node value length cannot be negative.");
     }
     
     protected void Insert(T value, int insertIndex)
@@ -110,6 +127,17 @@ public class Node<T> where T : IBranch<T>
     
     protected virtual Node<T> ChangeAndBalance(T value, int start, int length)
     {
+        WeightedTreeBounds.ValidateRange(start, length, SubTreeLength, nameof(start), nameof(length));
+        if (value is null)
+            throw new ArgumentNullException(nameof(value));
+        if (value.Length != length)
+            throw new ArgumentException(
+                $"Replacement value length ({value.Length}) must match range length ({length}).",
+                nameof(value));
+
+        if (length == 0)
+            return this;
+
         var result = this;
         var remainValue = value;
         
@@ -164,6 +192,12 @@ public class Node<T> where T : IBranch<T>
     
     protected virtual Node<T> ReplaceAndBalance(T value, int index)
     {
+        WeightedTreeBounds.ValidateIndex(index, SubTreeLength, nameof(index));
+        if (value is null)
+            throw new ArgumentNullException(nameof(value));
+        if (value.Length < 0)
+            throw new ArgumentOutOfRangeException(nameof(value), "Replacement value length cannot be negative.");
+
         switch (CheckLeftRight(index))
         {
             case < 0:
@@ -186,6 +220,10 @@ public class Node<T> where T : IBranch<T>
     
     protected virtual Node<T>? RemoveAndBalance(int start, int length)
     {
+        WeightedTreeBounds.ValidateRange(start, length, SubTreeLength, nameof(start), nameof(length));
+        if (length == 0)
+            return this;
+
         var result = this;
         
         var (leftSlice, middleSlice, rightSlice) = DivideRange(start, length);
@@ -206,15 +244,12 @@ public class Node<T> where T : IBranch<T>
 
         result.Recalculate();
 
-        if (inValueSlice.Length == result.Value.Length)
-        {
-            Debug.Assert(inValueSlice.Length > 0);
-            return result.PopAndBalance(result.LeftLength);
-        }
-
         if (inValueSlice.Length > 0)
         {
             var insertIndex = result.LeftLength;
+            if (inValueSlice.Length == result.Value.Length)
+                return result.PopAndBalance(insertIndex);
+
             var (l, _, r) = TrisectT(result.Value, inValueSlice.Start, inValueSlice.End);
             result = result.PopAndBalance(insertIndex);
             if (r.Length > 0)
@@ -230,6 +265,8 @@ public class Node<T> where T : IBranch<T>
 
     protected virtual Node<T>? PopAndBalance(int index)
     {
+        WeightedTreeBounds.ValidateIndex(index, SubTreeLength, nameof(index));
+
         switch (CheckLeftRight(index))
         {
             case < 0:
@@ -446,15 +483,27 @@ public class Node<T> where T : IBranch<T>
     
         public NodeEnumerator(Node<T> root, int start = 0, int length = -1)
         {
-            _remainingLength = length < 0 ? root.SubTreeLength - start : length;
+            ArgumentNullException.ThrowIfNull(root);
+            _remainingLength = WeightedTreeBounds.NormalizeSliceLength(
+                start,
+                length,
+                root.SubTreeLength,
+                nameof(start),
+                nameof(length));
             _startOffset = 0;
-            
-            var maxDepth = root.SubTreeHeight;
-            _paths = ArrayPool<Node<T>>.Shared.Rent(maxDepth);
             _depth = 0;
-            
+            _enumerateStarted = false;
+
             if (_remainingLength > 0)
+            {
+                var maxDepth = root.SubTreeHeight;
+                _paths = ArrayPool<Node<T>>.Shared.Rent(maxDepth);
                 MoveTo(root, start);
+            }
+            else
+            {
+                _paths = null!;
+            }
         }
         
         
@@ -477,7 +526,10 @@ public class Node<T> where T : IBranch<T>
             _remainingLength -= CurrentNode.Value.Length - _startOffset;
             _startOffset = 0;
             if (_remainingLength <= 0)
+            {
+                _depth = 0;
                 return false;
+            }
 
             var right = CurrentNode.RightSubNode;
             PopPath();
@@ -535,6 +587,9 @@ public class Node<T> where T : IBranch<T>
 
         private T GetCurrentValue()
         {
+            if (!_enumerateStarted || _depth <= 0)
+                throw new InvalidOperationException("Enumerator is not positioned on a valid element.");
+
             var value = CurrentNode.Value;
             if (_startOffset > 0)
                 (_, value) = value.Split(_startOffset);
@@ -549,6 +604,7 @@ public class Node<T> where T : IBranch<T>
     
         public void Dispose()
         {
+            _depth = 0;
             var paths = _paths;
             if (paths is not null)
             {

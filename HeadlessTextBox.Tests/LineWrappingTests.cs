@@ -12,14 +12,14 @@ public class LineWrappingTests
     private static TextBox CreateMeasurableBox(string text, float width, float height = 400f, float charWidth = 10f)
     {
         var format = new TestMeasurableFormat(charWidth: charWidth);
-        var formatTree = new FormatTree(new FormatPiece(format, text.Length), null, null);
+        var formatTree = new FormatTree(new FormatPiece(format, text.Length));
         return new TextBox(0f, 0f, width, height, text, formatTree);
     }
 
     private static TextBox CreateFontBox(string text, float width, int fontSize = 16, float height = 400f)
     {
         var format = new TestFontFormat(fontSize: fontSize);
-        var formatTree = new FormatTree(new FormatPiece(format, text.Length), null, null);
+        var formatTree = new FormatTree(new FormatPiece(format, text.Length));
         return new TextBox(0f, 0f, width, height, text, formatTree);
     }
 
