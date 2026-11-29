@@ -161,8 +161,8 @@ public ref struct TextBoxGlyphEnumerator
         _glyphEnumerator = textManager.EnumerateVisualGlyphs(scrolledY, height);
     }
 
-    public TextBoxGlyphEnumerator GetEnumerator() => this;
-        
+    // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
+    // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
     public bool MoveNext() => _glyphEnumerator.MoveNext();
 
     private VisualGlyph GetCurrentValue()

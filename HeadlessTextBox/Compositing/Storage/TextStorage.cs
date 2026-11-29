@@ -1,5 +1,6 @@
 using HeadlessTextBox.Storage;
 using HeadlessTextBox.TextStoring;
+using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Compositing.Storage;
 
@@ -27,6 +28,30 @@ public class TextStorage
     public TextPieceEnumerator GetEnumerator() => new(this);
 
     public TextPieceEnumerator SlicedEnumerate(int start, int length) => new(this, start, length);
+
+    public void CopyTo(int start, int length, Span<char> destination)
+    {
+        if (start < 0 || length < 0 || start + length > Length)
+            throw new ArgumentOutOfRangeException(nameof(start));
+        if (destination.Length < length)
+            throw new ArgumentException("Destination span is shorter than requested slice length.", nameof(destination));
+
+        if (length == 0)
+            return;
+
+        var written = 0;
+        // Iterate via using + MoveNext() rather than foreach, which copies the value-type
+        // enumerator and risks double-returning the underlying pooled NodeEnumerator buffer.
+        using var enumerator = SlicedEnumerate(start, length);
+        while (enumerator.MoveNext())
+        {
+            var pieceSpan = enumerator.Current;
+            pieceSpan.CopyTo(destination.Slice(written));
+            written += pieceSpan.Length;
+        }
+
+        AssertException.ThrowIf(written != length);
+    }
     
     
     public void Remove(int position, int length)
@@ -74,9 +99,8 @@ public class TextStorage
         }
     
     
-        public TextPieceEnumerator GetEnumerator() => this;
-
-
+        // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
+        // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
         public bool MoveNext() => _pieceEnumerator.MoveNext();
     
     

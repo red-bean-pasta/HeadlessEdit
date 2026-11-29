@@ -53,7 +53,11 @@ public struct RentedList<T> : IDisposable
     
     public void Dispose()
     {
-        if (_buffer != null) 
-            ArrayPool<T>.Shared.Return(_buffer, clearArray: true);
+        var buffer = _buffer;
+        if (buffer is not null)
+        {
+            _buffer = null!;
+            ArrayPool<T>.Shared.Return(buffer, clearArray: true);
+        }
     }
 }

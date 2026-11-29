@@ -90,9 +90,8 @@ public class FormatStorage
         }
     
     
-        public FormatEnumerator GetEnumerator() => this;
-
-
+        // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
+        // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
         public bool MoveNext()
         {
             if (_remaining > 0)

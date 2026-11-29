@@ -29,10 +29,17 @@ public readonly ref struct SourceRef
         TextStorage text,
         FormatStorage format)
     {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(format);
+        if (offset < 0 || length < 0 || offset + length > text.Length)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+
         Offset = offset;
         Length = length;
         _formatStorage = format;
-        _textCache = StitchPieceSlice(text, offset, length, new char[length]);
+        var cache = new char[length];
+        text.CopyTo(offset, length, cache);
+        _textCache = cache;
     }
 
     private SourceRef(
@@ -75,23 +82,6 @@ public readonly ref struct SourceRef
 
     
     public ReadOnlySpan<char> GetTextSpan() => _textCache;
-    
-
-    private static Span<char> StitchPieceSlice(
-        TextStorage storage,
-        int start, 
-        int length, 
-        Span<char> span)
-    {
-        var written = 0;
-        foreach (var pieceSpan in storage.SlicedEnumerate(start, length))
-        {
-            pieceSpan.CopyTo(span.Slice(written));
-            written += pieceSpan.Length;
-        }
-        System.Diagnostics.Debug.Assert(written == length);
-        return span;
-    }
 }
 
 

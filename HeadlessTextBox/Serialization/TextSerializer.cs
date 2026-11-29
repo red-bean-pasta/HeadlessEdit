@@ -11,7 +11,10 @@ public static class TextSerializer
     public static string Serialize(TextStorage storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
-        return string.Create(storage.Length, storage, CopyTextStorage);
+        return string.Create(
+            storage.Length,
+            storage,
+            static (dest, source) => source.CopyTo(0, source.Length, dest));
     }
 
     public static string Serialize(SourceBuffer buffer)
@@ -27,15 +30,5 @@ public static class TextSerializer
     {
         ArgumentNullException.ThrowIfNull(manager);
         return Serialize(manager.Storage);
-    }
-
-    private static void CopyTextStorage(Span<char> dest, TextStorage storage)
-    {
-        var pos = 0;
-        foreach (var span in storage)
-        {
-            span.CopyTo(dest[pos..]);
-            pos += span.Length;
-        }
     }
 }

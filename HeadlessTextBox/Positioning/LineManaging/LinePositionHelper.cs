@@ -41,8 +41,10 @@ public static class LinePositionHelper
             using var breakPoints = GetBreakPoints(locale, visibleSource);
 
             var addedCharCount = 0;
-            foreach (var extent in EnumeratePieceExtents(visibleSource, scale))
+            using var extentEnumerator = EnumeratePieceExtents(visibleSource, scale);
+            while (extentEnumerator.MoveNext())
             {
+                var extent = extentEnumerator.Current;
                 ShapeExtentToLine(
                     (int)(width * scale),
                     extent,
@@ -266,8 +268,8 @@ public static class LinePositionHelper
             _scale = scale;
         }
         
-        public PieceExtentEnumerator GetEnumerator() => this;
-
+        // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
+        // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
         public bool MoveNext()
         {
             return _pieceEnumerator.MoveNext();

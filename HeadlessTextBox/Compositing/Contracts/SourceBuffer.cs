@@ -191,28 +191,7 @@ public class SourceBuffer
     }
 
     public void CopyTextTo(int start, int length, Span<char> destination)
-    {
-        if (start < 0 || length < 0 || start + length > Length)
-            throw new ArgumentOutOfRangeException(nameof(start));
-        if (destination.Length < length)
-            throw new ArgumentException("Destination span is shorter than requested slice length.", nameof(destination));
-
-        if (length == 0)
-            return;
-
-        var written = 0;
-        using var enumerator = _text.SlicedEnumerate(start, length);
-        // Iterate via MoveNext() under using rather than foreach, which copies the ref struct
-        // via GetEnumerator() and disposes the copy as well, double-returning the pooled array.
-        while (enumerator.MoveNext())
-        {
-            var pieceSpan = enumerator.Current;
-            pieceSpan.CopyTo(destination.Slice(written));
-            written += pieceSpan.Length;
-        }
-
-        AssertException.ThrowIf(written != length);
-    }
+        => _text.CopyTo(start, length, destination);
 
     [MustDisposeResource]
     public FormatTree.NodeEnumerator SliceEnumerateFormatPieces(int start, int length)

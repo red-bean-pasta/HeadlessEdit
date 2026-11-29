@@ -434,13 +434,13 @@ public class Node<T> where T : IBranch<T>
         private int _remainingLength;
         private int _startOffset;
         
-        private Node<T>[]? _paths;
+        private Node<T>[] _paths;
         private int _depth;
 
         private bool _enumerateStarted = false;
 
             
-        private Node<T> CurrentNode => _paths![_depth - 1];
+        private Node<T> CurrentNode => _paths[_depth - 1];
         public T Current => GetCurrentValue();
     
     
@@ -458,8 +458,9 @@ public class Node<T> where T : IBranch<T>
         }
         
         
-        [MustDisposeResource]
-        public NodeEnumerator GetEnumerator() => this;
+        // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
+        // by value and disposes the copy, double-returning the pooled _paths buffer when
+        // combined with using. Callers must iterate with `using` + `while (MoveNext())`.
     
 
         public bool MoveNext()
@@ -523,7 +524,7 @@ public class Node<T> where T : IBranch<T>
         private void AddPath(Node<T> node)
         {
             _depth++;
-            _paths![_depth - 1] = node;
+            _paths[_depth - 1] = node;
         }
 
         private void PopPath()
@@ -551,7 +552,7 @@ public class Node<T> where T : IBranch<T>
             var paths = _paths;
             if (paths is not null)
             {
-                _paths = null;
+                _paths = null!;
                 ArrayPool<Node<T>>.Shared.Return(paths, clearArray: true);
             }
         }
