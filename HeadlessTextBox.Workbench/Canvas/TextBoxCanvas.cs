@@ -208,6 +208,8 @@ public sealed class TextBoxCanvas : Control, IDisposable
     {
         _caretTimer.Stop();
         _caretTimer.Tick -= OnCaretTimerTick;
+        Cursor = null;
+        _interaction.Dispose();
         _renderer.Dispose();
     }
 }

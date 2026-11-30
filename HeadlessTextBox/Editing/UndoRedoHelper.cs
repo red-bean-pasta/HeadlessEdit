@@ -161,8 +161,10 @@ public static class UndoRedoHelper
             }
         }
 
+        // All inserted refs were already seeded with initialFormat and text-edit FormatUnit pieces
+        // are disjoint, so any piece matching initialFormat needs no redundant ChangeFormat/UpdateFormat.
         if (formatUnit.Count > 1)
-            document = ApplyFormat(formatUnit, formatRecorder, storage, document);
+            document = ApplyFormat(formatUnit, formatRecorder, storage, document, skipFormat: initialFormat);
 
         return document;
     }
@@ -213,12 +215,16 @@ public static class UndoRedoHelper
         FormatUnit unit,
         FormatRecorder formatRecorder,
         SourceBuffer storage,
-        Document document)
+        Document document,
+        Formatting.IFormat? skipFormat = null)
     {
         foreach (var chunk in formatRecorder.EnumeratePieceChunks(unit.Start, unit.Count))
         {
             foreach (var f in chunk)
             {
+                if (skipFormat is not null && f.Format.Equals(skipFormat))
+                    continue;
+
                 storage.ChangeFormat(f.Position, f.Length, f.Format);
                 document = document.UpdateFormat(f.Position, f.Length, storage);
             }

@@ -4,12 +4,14 @@ using Avalonia.Input;
 
 namespace HeadlessTextBox.Workbench.Canvas;
 
-public sealed class CanvasInteractionManager
+public sealed class CanvasInteractionManager : IDisposable
 {
     private const float HandleSize = 10f;
     private const float HeaderHeight = 24f;
     private const float MinDimension = 30f;
 
+    private readonly Dictionary<StandardCursorType, Cursor> _cursorCache = new();
+    private bool _disposed;
     private DragTarget _activeDrag = DragTarget.None;
     private Vector2 _dragStartMouse = Vector2.Zero;
     private Vector2 _dragStartBoxPos = Vector2.Zero;
@@ -34,16 +36,43 @@ public sealed class CanvasInteractionManager
         return DragTarget.None;
     }
 
-    public Cursor GetCursorForTarget(DragTarget target) => target switch
+    public Cursor GetCursorForTarget(DragTarget target)
     {
-        DragTarget.Header => new Cursor(StandardCursorType.SizeAll),
-        DragTarget.TopLeft or DragTarget.BottomRight => new Cursor(StandardCursorType.TopLeftCorner),
-        DragTarget.TopRight or DragTarget.BottomLeft => new Cursor(StandardCursorType.TopRightCorner),
-        DragTarget.Top or DragTarget.Bottom => new Cursor(StandardCursorType.SizeNorthSouth),
-        DragTarget.Left or DragTarget.Right => new Cursor(StandardCursorType.SizeWestEast),
-        DragTarget.TextSelection => new Cursor(StandardCursorType.Ibeam),
-        _ => new Cursor(StandardCursorType.Arrow)
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(CanvasInteractionManager));
+
+        var cursorType = MapCursorType(target);
+        if (!_cursorCache.TryGetValue(cursorType, out var cursor))
+        {
+            cursor = new Cursor(cursorType);
+            _cursorCache[cursorType] = cursor;
+        }
+
+        return cursor;
+    }
+
+    private static StandardCursorType MapCursorType(DragTarget target) => target switch
+    {
+        DragTarget.None => StandardCursorType.Arrow,
+        DragTarget.Header => StandardCursorType.SizeAll,
+        DragTarget.TopLeft or DragTarget.BottomRight => StandardCursorType.TopLeftCorner,
+        DragTarget.TopRight or DragTarget.BottomLeft => StandardCursorType.TopRightCorner,
+        DragTarget.Top or DragTarget.Bottom => StandardCursorType.SizeNorthSouth,
+        DragTarget.Left or DragTarget.Right => StandardCursorType.SizeWestEast,
+        DragTarget.TextSelection => StandardCursorType.Ibeam,
+        _ => throw new ArgumentOutOfRangeException(nameof(target), target, "Unknown drag target.")
     };
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        foreach (var cursor in _cursorCache.Values)
+            cursor.Dispose();
+        _cursorCache.Clear();
+    }
 
     public void StartDrag(DragTarget target, TextBox box, Vector2 mousePosition)
     {

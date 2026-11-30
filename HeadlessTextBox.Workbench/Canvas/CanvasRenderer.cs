@@ -1,3 +1,4 @@
+using HeadlessTextBox.Utils;
 using HeadlessTextBox.Workbench.Adapters;
 using SkiaSharp;
 
@@ -126,8 +127,8 @@ public sealed class CanvasRenderer : IDisposable
 
     private void DrawGlyphs(SKCanvas canvas, TextBox box, SkiaFontFormat fontFormat)
     {
-        var glyphs = new List<ushort>();
-        var positions = new List<SKPoint>();
+        using var glyphs = new RentedList<ushort>(256);
+        using var positions = new RentedList<SKPoint>(256);
 
         foreach (var glyph in box.EnumerateInScope())
         {
@@ -140,14 +141,8 @@ public sealed class CanvasRenderer : IDisposable
 
         using var builder = new SKTextBlobBuilder();
         var run = builder.AllocatePositionedRun(fontFormat.SkFont, glyphs.Count);
-        var glyphSpan = run.GetGlyphSpan();
-        var posSpan = run.GetPositionSpan();
-
-        for (var i = 0; i < glyphs.Count; i++)
-        {
-            glyphSpan[i] = glyphs[i];
-            posSpan[i] = positions[i];
-        }
+        glyphs.AsSpan().CopyTo(run.GetGlyphSpan());
+        positions.AsSpan().CopyTo(run.GetPositionSpan());
 
         using var blob = builder.Build();
         if (blob is not null)

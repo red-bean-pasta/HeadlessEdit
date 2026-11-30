@@ -169,21 +169,38 @@ public class Node<T> where T : IBranch<T>
 
         if (inValueSlice.Length > 0)
         {
-            var insertIndex = result.LeftLength;
             if (inValueSlice.Length == result.Value.Length)
             {
-                result = result.ReplaceAndBalance(middleValue, insertIndex);
+                result.Value = middleValue;
+                result.Recalculate();
+                return result.Balance();
             }
-            else 
+
+            if (inValueSlice.Start == 0)
             {
-                var (l, _, r) = TrisectT(result.Value, inValueSlice.Start, inValueSlice.End);
-                result = result.PopAndBalance(insertIndex);
-                if (r.Length > 0)
-                    result = result?.InsertAndBalance(insertIndex, r) ?? BuildChildNode(r);
-                result = result?.InsertAndBalance(insertIndex, middleValue) ?? BuildChildNode(middleValue);
-                if (l.Length > 0)
-                    result = result.InsertAndBalance(insertIndex, l);
+                var insertIndex = result.LeftLength;
+                (_, result.Value) = result.Value.Split(inValueSlice.End);
+                result.Recalculate();
+                result = result.Balance();
+                return result.InsertAndBalance(insertIndex, middleValue);
             }
+
+            if (inValueSlice.End == result.Value.Length)
+            {
+                (result.Value, _) = result.Value.Split(inValueSlice.Start);
+                result.Recalculate();
+                var insertIndex = result.BeforeRightLength;
+                result = result.Balance();
+                return result.InsertAndBalance(insertIndex, middleValue);
+            }
+
+            var leftStart = result.LeftLength;
+            var (l, _, r) = TrisectT(result.Value, inValueSlice.Start, inValueSlice.End);
+            result.Value = l;
+            result.Recalculate();
+            result = result.Balance();
+            result = result.InsertAndBalance(leftStart + l.Length, middleValue);
+            return result.InsertAndBalance(leftStart + l.Length + middleValue.Length, r);
         }
 
         return result.Balance();
@@ -246,17 +263,29 @@ public class Node<T> where T : IBranch<T>
 
         if (inValueSlice.Length > 0)
         {
-            var insertIndex = result.LeftLength;
             if (inValueSlice.Length == result.Value.Length)
-                return result.PopAndBalance(insertIndex);
+                return result.PopAndBalance(result.LeftLength);
+
+            if (inValueSlice.Start == 0)
+            {
+                (_, result.Value) = result.Value.Split(inValueSlice.End);
+                result.Recalculate();
+                return result.Balance();
+            }
+
+            if (inValueSlice.End == result.Value.Length)
+            {
+                (result.Value, _) = result.Value.Split(inValueSlice.Start);
+                result.Recalculate();
+                return result.Balance();
+            }
 
             var (l, _, r) = TrisectT(result.Value, inValueSlice.Start, inValueSlice.End);
-            result = result.PopAndBalance(insertIndex);
-            if (r.Length > 0)
-                result = result?.InsertAndBalance(insertIndex, r) ?? BuildChildNode(r);
-            if (l.Length > 0)
-                result = result?.InsertAndBalance(insertIndex, l) ?? BuildChildNode(l);
-            return result;
+            result.Value = l;
+            result.Recalculate();
+            var insertIndex = result.BeforeRightLength;
+            result = result.Balance();
+            return result.InsertAndBalance(insertIndex, r);
         }
 
         return result.Balance();

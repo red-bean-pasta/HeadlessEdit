@@ -175,7 +175,9 @@ public class AddBuffer<T>
         if (length <= 1)
             return true;
 
-        return FindChunk(start) == FindChunk(start + length - 1);
+        var chunkIndex = FindChunk(start);
+        AssertException.ThrowIf(chunkIndex < 0, "AddBuffer failed to locate chunk for valid offset.");
+        return length <= ChunkSums[chunkIndex] - start;
     }
 
 

@@ -365,11 +365,31 @@ public class TextManager
         if (_storage.Length - _caret.Left < 1)
             return;
 
-        var removed = RecordDelete();
-        _storage.Remove(_caret.Left, Math.Max(1, _caret.Length));
-        _document = _document.Remove(_caret.Left, removed, _storage);
-        
-        _caret = new Caret(_caret.Left, 0);
+        var removePos = _caret.Left;
+        var removeLength = Math.Max(1, _caret.Length);
+        if (removeLength == 1)
+        {
+            RemoveSingleChar(removePos, isBackspace: false);
+            return;
+        }
+
+        var rented = ArrayPool<char>.Shared.Rent(removeLength);
+        try
+        {
+            var removed = rented.AsSpan(0, removeLength);
+            _storage.CopyTextTo(removePos, removeLength, removed);
+            using var deletedFormats = FlattenFormatPieces(
+                _storage.SliceEnumerateFormatPieces(removePos, removeLength));
+
+            _undoRedoManager.Delete(_caret, removed, deletedFormats.AsSpan(), ConsumeForceNewRecord());
+            _storage.Remove(removePos, removeLength);
+            _document = _document.Remove(removePos, removed, _storage);
+            _caret = new Caret(removePos, 0);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
     }
 
     public void Backspace()
@@ -383,11 +403,27 @@ public class TextManager
         if (_caret.Left <= 0)
             return;
 
-        var removed = RecordBackspace();
-        _storage.Remove(_caret.Left - 1, 1);
-        _document = _document.Remove(_caret.Left - 1, removed, _storage);
-        
-        _caret = new Caret(_caret.Left - 1, 0);
+        RemoveSingleChar(_caret.Left - 1, isBackspace: true);
+    }
+
+    private void RemoveSingleChar(int removePos, bool isBackspace)
+    {
+        Span<char> removed = stackalloc char[1];
+        _storage.CopyTextTo(removePos, 1, removed);
+        var hasFormat = _storage.TryGetFormatAt(removePos, out var format);
+        AssertException.ThrowIf(!hasFormat || format is null, "Deleted character is missing format.");
+
+        var formatPiece = new FormatPiece(format!, 1);
+        var formatSpan = MemoryMarshal.CreateReadOnlySpan(ref formatPiece, 1);
+        var forceNewRecord = ConsumeForceNewRecord();
+        if (isBackspace)
+            _undoRedoManager.Backspace(_caret, removed, formatSpan, forceNewRecord);
+        else
+            _undoRedoManager.Delete(_caret, removed, formatSpan, forceNewRecord);
+
+        _storage.Remove(removePos, 1);
+        _document = _document.Remove(removePos, removed, _storage);
+        _caret = new Caret(removePos, 0);
     }
 
     public void Move(int dest)
@@ -663,26 +699,6 @@ public class TextManager
         _undoRedoManager.Insert(_caret, inserted, formats, ConsumeForceNewRecord());
     }
     
-    private ReadOnlySpan<char> RecordDelete()
-    {
-        var slice = _storage.Slice(_caret.Left, Math.Max(_caret.Length, 1));
-        var deletedText = slice.GetTextSpan();
-        using var deletedFormats = FlattenFormatPieces(slice);
-        _undoRedoManager.Delete(_caret, deletedText, deletedFormats.AsSpan(), ConsumeForceNewRecord());
-        return deletedText;
-    }
-    
-    private ReadOnlySpan<char> RecordBackspace()
-    {
-        var slice = _caret.Length == 0 
-            ? _storage.Slice(_caret.Left - 1, 1)
-            : _storage.Slice(_caret.Left, _caret.Length);
-        var backspacedText = slice.GetTextSpan();
-        using var backspacedFormats = FlattenFormatPieces(slice);
-        _undoRedoManager.Backspace(_caret, backspacedText, backspacedFormats.AsSpan(), ConsumeForceNewRecord());
-        return backspacedText;
-    }
-    
     private bool ConsumeForceNewRecord()
     {
         if (!_newRecordForced)
@@ -697,10 +713,6 @@ public class TextManager
         _newRecordForced = true;
     }
 
-
-    [MustDisposeResource]
-    private static RentedList<FormatPiece> FlattenFormatPieces(in SourceRef source)
-        => FlattenFormatPieces(source.EnumerateFormatPieces());
 
     [MustDisposeResource]
     private static RentedList<FormatPiece> FlattenFormatPieces(FormatTree.NodeEnumerator enumerator)

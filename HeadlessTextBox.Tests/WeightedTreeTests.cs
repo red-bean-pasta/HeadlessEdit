@@ -455,11 +455,145 @@ public class WeightedTreeTests
         public TestNode Change(FormatPiece value, int start, int length) => (TestNode)ChangeAndBalance(value, start, length);
         public NodeEnumerator SliceEnumerate(int start, int length) => GetEnumerator(start, length);
 
+        public void AssertAvlBalanced()
+        {
+            var left = (TestNode?)LeftSubNode;
+            var right = (TestNode?)RightSubNode;
+            var leftH = left?.SubTreeHeight ?? 0;
+            var rightH = right?.SubTreeHeight ?? 0;
+            Assert.InRange(leftH - rightH, -1, 1);
+            Assert.Equal(Math.Max(leftH, rightH) + 1, SubTreeHeight);
+            Assert.Equal(Value.Length + (left?.SubTreeLength ?? 0) + (right?.SubTreeLength ?? 0), SubTreeLength);
+            left?.AssertAvlBalanced();
+            right?.AssertAvlBalanced();
+        }
+
         protected override Node<FormatPiece> BuildChildNode(
             FormatPiece value,
             Node<FormatPiece>? leftSubNode = null,
             Node<FormatPiece>? rightSubNode = null)
             => new TestNode(value, (TestNode?)leftSubNode, (TestNode?)rightSubNode);
+    }
+
+    [Fact]
+    public void Node_RemoveAndChange_InPlaceTrimAndInteriorSplit_PreserveBalanceAndCoalescing()
+    {
+        var f1 = new TestMeasurableFormat(10f);
+        var f2 = new TestMeasurableFormat(20f);
+        var f3 = new TestMeasurableFormat(30f);
+
+        // 1. Single-node TextTree prefix trim, suffix trim, and interior split.
+        var prefixText = new TextTree(new TextPiece(0, 10, TextPiece.SourceType.Original));
+        Assert.Equal(new[] { new TextPiece(3, 7, TextPiece.SourceType.Original) }, CollectPieces(prefixText.Remove(0, 3)));
+        var suffixText = new TextTree(new TextPiece(0, 10, TextPiece.SourceType.Original));
+        Assert.Equal(new[] { new TextPiece(0, 7, TextPiece.SourceType.Original) }, CollectPieces(suffixText.Remove(7, 3)));
+        var interiorText = new TextTree(new TextPiece(0, 10, TextPiece.SourceType.Original));
+        Assert.Equal(
+            new[]
+            {
+                new TextPiece(0, 3, TextPiece.SourceType.Original),
+                new TextPiece(6, 4, TextPiece.SourceType.Original)
+            },
+            CollectPieces(interiorText.Remove(3, 3)));
+
+        // 2. Single-node FormatTree prefix/suffix/interior Change + coalescing, and interior Remove coalescing.
+        Assert.Equal(
+            new[] { new FormatPiece(f2, 3), new FormatPiece(f1, 7) },
+            CollectPieces(new FormatTree(new FormatPiece(f1, 10)).Change(0, 3, f2)));
+        Assert.Equal(
+            new[] { new FormatPiece(f1, 7), new FormatPiece(f2, 3) },
+            CollectPieces(new FormatTree(new FormatPiece(f1, 10)).Change(7, 3, f2)));
+        Assert.Equal(
+            new[] { new FormatPiece(f1, 3), new FormatPiece(f2, 4), new FormatPiece(f1, 3) },
+            CollectPieces(new FormatTree(new FormatPiece(f1, 10)).Change(3, 4, f2)));
+        Assert.Equal(
+            new[] { new FormatPiece(f1, 10) },
+            CollectPieces(new FormatTree(new FormatPiece(f1, 10)).Change(3, 4, f1)));
+        Assert.Equal(
+            new[] { new FormatPiece(f1, 6) },
+            CollectPieces(new FormatTree(new FormatPiece(f1, 10)).Remove(3, 4)));
+
+        // 3. Multi-node FormatTree with 24 alternating pieces: cross-node Change & Remove preserve exact per-char formats.
+        FormatTree BuildMultiFmt()
+        {
+            var fmt = FormatTree.Empty;
+            for (var i = 0; i < 24; i++)
+                fmt = fmt.Append(new FormatPiece(i % 2 == 0 ? f1 : f2, 4)); // total 96
+            return fmt;
+        }
+
+        static List<IFormat> ExpandPerCharFormats(FormatTree tree)
+        {
+            var result = new List<IFormat>(tree.Length);
+            foreach (var piece in CollectPieces(tree))
+            {
+                for (var i = 0; i < piece.Length; i++)
+                    result.Add(piece.Format);
+            }
+            return result;
+        }
+
+        var crossChanged = BuildMultiFmt().Change(10, 20, f3); // partial piece[2] + pieces 3..6 + partial piece[7]
+        Assert.Equal(96, crossChanged.Length);
+        var actualCross = ExpandPerCharFormats(crossChanged);
+        Assert.Equal(96, actualCross.Count);
+        for (var i = 0; i < 96; i++)
+        {
+            var expected = i is >= 10 and < 30 ? f3 : ((i / 4) % 2 == 0 ? f1 : f2);
+            Assert.Same(expected, actualCross[i]);
+        }
+
+        var prefixChanged = BuildMultiFmt().Change(0, 12, f1);
+        Assert.Equal(96, prefixChanged.Length);
+        var actualPrefix = ExpandPerCharFormats(prefixChanged);
+        for (var i = 0; i < 96; i++)
+        {
+            var expected = i < 12 ? f1 : ((i / 4) % 2 == 0 ? f1 : f2);
+            Assert.Same(expected, actualPrefix[i]);
+        }
+
+        // Removing an interior slice from a multi-node TextTree preserves exact piece offsets.
+        var multiText = TextTree.Empty;
+        for (var i = 0; i < 20; i++)
+            multiText = multiText.Insert(i * 5, new TextPiece(i * 5, 5, i % 2 == 0 ? TextPiece.SourceType.Original : TextPiece.SourceType.Add));
+        var removedMultiText = multiText.Remove(12, 16); // trims node at [10,15), pops [15,20) & [20,25), trims [25,30)
+        Assert.Equal(84, removedMultiText.Length);
+        var collectedMultiText = CollectPieces(removedMultiText);
+        Assert.Equal(84, collectedMultiText.Sum(p => p.Length));
+        Assert.Equal(new TextPiece(10, 2, TextPiece.SourceType.Original), collectedMultiText[2]);
+        Assert.Equal(new TextPiece(28, 2, TextPiece.SourceType.Add), collectedMultiText[3]);
+
+        // 4. Direct Node<T> (TestNode) AVL balance check under prefix, suffix, interior, and cross-node Remove/Change.
+        TestNode BuildBalancedTestNode(int count)
+        {
+            TestNode BuildRange(int lo, int hi)
+            {
+                var mid = lo + (hi - lo) / 2;
+                var left = lo < mid ? BuildRange(lo, mid) : null;
+                var right = mid + 1 < hi ? BuildRange(mid + 1, hi) : null;
+                return new TestNode(new FormatPiece(mid % 2 == 0 ? f1 : f2, 6), left, right);
+            }
+            return BuildRange(0, count);
+        }
+
+        var testRoot = BuildBalancedTestNode(15); // 15 nodes * 6 = 90
+        testRoot.AssertAvlBalanced();
+
+        var afterPrefix = testRoot.Remove(42, 2); // start == 0 in root/mid node
+        afterPrefix!.AssertAvlBalanced();
+        Assert.Equal(88, afterPrefix.TotalLength);
+
+        var afterSuffix = BuildBalancedTestNode(15).Remove(46, 2); // end == Length in node
+        afterSuffix!.AssertAvlBalanced();
+        Assert.Equal(88, afterSuffix.TotalLength);
+
+        var afterInterior = BuildBalancedTestNode(15).Remove(44, 2); // interior split in root node
+        afterInterior!.AssertAvlBalanced();
+        Assert.Equal(88, afterInterior.TotalLength);
+
+        var afterCrossChange = BuildBalancedTestNode(15).Change(new FormatPiece(f3, 24), 20, 24);
+        afterCrossChange.AssertAvlBalanced();
+        Assert.Equal(90, afterCrossChange.TotalLength);
     }
 }
 
