@@ -573,7 +573,7 @@ public class TextFormattingTests
         var (rt, it) = textRecorder.GetNewUnits();
         var (rf, af) = formatRecorder.GetNewUnits();
 
-        var emptyRecord = new UndoRecord(null, rt, rf, it, af);
+        var emptyRecord = new UndoRecord(null, rt, rf, it, af, null);
         Assert.Throws<AssertException.AssertFailedException>(() =>
             UndoRedoHelper.Undo(emptyRecord, textRecorder, formatRecorder, buffer, doc));
         Assert.Throws<AssertException.AssertFailedException>(() =>
@@ -584,19 +584,31 @@ public class TextFormattingTests
             new TextUnit(0, 0, 0),
             new FormatUnit(0, 0),
             new TextUnit(0, 1, 1),
-            new FormatUnit(0, 1));
+            new FormatUnit(0, 1),
+            new Caret(1, 0));
         Assert.Throws<AssertException.AssertFailedException>(() =>
             UndoRedoHelper.Undo(missingCaretTextRecord, textRecorder, formatRecorder, buffer, doc));
 
+        var missingCaretAfterTextRecord = new UndoRecord(
+            new Caret(0, 0),
+            new TextUnit(0, 0, 0),
+            new FormatUnit(0, 0),
+            new TextUnit(0, 1, 1),
+            new FormatUnit(0, 1),
+            null);
+        Assert.Throws<AssertException.AssertFailedException>(() =>
+            UndoRedoHelper.Redo(missingCaretAfterTextRecord, textRecorder, formatRecorder, buffer, doc));
+        Assert.Equal("Hello", TextSerializer.Serialize(buffer));
+
         var recordManager = new RecordManager(8);
         Assert.Throws<ArgumentNullException>("formatApplied", () =>
-            recordManager.ChangeFormat(null, 0, 1, new FormatPiece[] { new(DefaultFormat, 1) }, null!));
+            recordManager.ChangeFormat(null, null, 0, 1, new FormatPiece[] { new(DefaultFormat, 1) }, null!));
         Assert.Throws<ArgumentOutOfRangeException>("start", () =>
-            recordManager.ChangeFormat(null, -1, 1, new FormatPiece[] { new(DefaultFormat, 1) }, HighlightFormat));
+            recordManager.ChangeFormat(null, null, -1, 1, new FormatPiece[] { new(DefaultFormat, 1) }, HighlightFormat));
         Assert.Throws<ArgumentOutOfRangeException>("length", () =>
-            recordManager.ChangeFormat(null, 0, 0, ReadOnlySpan<FormatPiece>.Empty, HighlightFormat));
+            recordManager.ChangeFormat(null, null, 0, 0, ReadOnlySpan<FormatPiece>.Empty, HighlightFormat));
         Assert.Throws<AssertException.AssertFailedException>(() =>
-            recordManager.ChangeFormat(null, 0, 2, new FormatPiece[] { new(DefaultFormat, 1) }, HighlightFormat));
+            recordManager.ChangeFormat(null, null, 0, 2, new FormatPiece[] { new(DefaultFormat, 1) }, HighlightFormat));
     }
 
     [Fact]

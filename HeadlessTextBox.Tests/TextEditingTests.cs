@@ -1249,4 +1249,77 @@ public class TextEditingTests
         Assert.Equal(new Caret(1, 0), manager.Caret);
         Assert.Equal("ZAD", TextSerializer.Serialize(manager));
     }
+
+    [Fact]
+    public void MergedEdits_AndMoveFollowedByInsert_RestoreCaretAfterOnRedo()
+    {
+        var format = new TestMeasurableFormat(charWidth: 10f);
+        var manager = new TextManager(200f);
+
+        // Merged Insert: "a" + "b" + "c" -> Undo to 0, Redo to 3
+        manager.Insert('a', format);
+        manager.Insert('b', format);
+        manager.Insert('c', format);
+        Assert.Equal(new Caret(3, 0), manager.Caret);
+        manager.Undo();
+        Assert.Equal(new Caret(0, 0), manager.Caret);
+        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        manager.Redo();
+        Assert.Equal(new Caret(3, 0), manager.Caret);
+        Assert.Equal("abc", TextSerializer.Serialize(manager));
+
+        // Merged Backspace: remove 'c', then 'b' -> Undo to 3, Redo to 1
+        manager.UpdateCaret(3, 0, toLeft: false);
+        manager.Backspace();
+        manager.Backspace();
+        Assert.Equal(new Caret(1, 0), manager.Caret);
+        Assert.Equal("a", TextSerializer.Serialize(manager));
+        manager.Undo();
+        Assert.Equal(new Caret(3, 0), manager.Caret);
+        Assert.Equal("abc", TextSerializer.Serialize(manager));
+        manager.Redo();
+        Assert.Equal(new Caret(1, 0), manager.Caret);
+        Assert.Equal("a", TextSerializer.Serialize(manager));
+
+        // Merged Delete: from index 0, delete 'a', then 'b' -> Undo to 0, Redo to 0
+        manager.UpdateCaret(0, 0, toLeft: false);
+        manager.Insert("bc".AsSpan(), format); // "bca", caret at 2
+        manager.UpdateCaret(0, 0, toLeft: false);
+        manager.Delete();
+        manager.Delete();
+        Assert.Equal(new Caret(0, 0), manager.Caret);
+        Assert.Equal("a", TextSerializer.Serialize(manager));
+        manager.Undo();
+        Assert.Equal(new Caret(0, 0), manager.Caret);
+        Assert.Equal("bca", TextSerializer.Serialize(manager));
+        manager.Redo();
+        Assert.Equal(new Caret(0, 0), manager.Caret);
+        Assert.Equal("a", TextSerializer.Serialize(manager));
+
+        // Move followed by Insert does not coalesce
+        manager.UpdateCaret(1, 0, toLeft: false);
+        manager.Insert("XYZ".AsSpan(), format); // "aXYZ"
+        manager.UpdateCaret(1, 2, toLeft: false); // select "XY"
+        manager.Move(4); // "aZXY", caret is [2, 4)
+        Assert.Equal(new Caret(2, 2), manager.Caret);
+        manager.Insert("!".AsSpan(), format); // replaces "XY" -> "aZ!", caret at 3
+        Assert.Equal(new Caret(3, 0), manager.Caret);
+        Assert.Equal("aZ!", TextSerializer.Serialize(manager));
+
+        manager.Undo();
+        Assert.Equal(new Caret(2, 2), manager.Caret);
+        Assert.Equal("aZXY", TextSerializer.Serialize(manager));
+
+        manager.Undo();
+        Assert.Equal(new Caret(1, 2), manager.Caret);
+        Assert.Equal("aXYZ", TextSerializer.Serialize(manager));
+
+        manager.Redo();
+        Assert.Equal(new Caret(2, 2), manager.Caret);
+        Assert.Equal("aZXY", TextSerializer.Serialize(manager));
+
+        manager.Redo();
+        Assert.Equal(new Caret(3, 0), manager.Caret);
+        Assert.Equal("aZ!", TextSerializer.Serialize(manager));
+    }
 }

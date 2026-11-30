@@ -348,9 +348,10 @@ public class TextManager
 
         var formatPiece = new FormatPiece(format, text.Length);
         var formatSpan = MemoryMarshal.CreateReadOnlySpan(ref formatPiece, 1);
-        RecordInsert(text, formatSpan);
+        var caretAfter = new Caret(_caret.Left + text.Length, 0);
+        RecordInsert(caretAfter, text, formatSpan);
 
-        _caret = new Caret(_caret.Left + text.Length, 0);
+        _caret = caretAfter;
     }
 
     /// <summary>
@@ -371,9 +372,10 @@ public class TextManager
 
         _document = _document.Insert(_caret.Left, text.Length, _storage);
 
-        RecordInsert(text, formats);
+        var caretAfter = new Caret(_caret.Left + text.Length, 0);
+        RecordInsert(caretAfter, text, formats);
 
-        _caret = new Caret(_caret.Left + text.Length, 0);
+        _caret = caretAfter;
     }
 
     private void ReplaceSelection(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
@@ -406,18 +408,20 @@ public class TextManager
                 _document = _document.Insert(start, text.Length, _storage);
 
             var forceNewRecord = ConsumeForceNewRecord();
+            var caretAfter = new Caret(start + text.Length, 0);
             if (text.IsEmpty)
-                _undoRedoManager.Delete(_caret, deletedText, deletedFormats.AsSpan(), forceNewRecord);
+                _undoRedoManager.Delete(_caret, caretAfter, deletedText, deletedFormats.AsSpan(), forceNewRecord);
             else
                 _undoRedoManager.Replace(
                     _caret,
+                    caretAfter,
                     deletedText,
                     deletedFormats.AsSpan(),
                     text,
                     formats,
                     forceNewRecord);
 
-            _caret = new Caret(start + text.Length, 0);
+            _caret = caretAfter;
         }
         finally
         {
@@ -472,12 +476,13 @@ public class TextManager
             _document = _document.Remove(removePos, removed, _storage);
 
             var forceNewRecord = ConsumeForceNewRecord();
+            var caretAfter = new Caret(removePos, 0);
             if (isBackspace)
-                _undoRedoManager.Backspace(_caret, removed, deletedFormats.AsSpan(), forceNewRecord);
+                _undoRedoManager.Backspace(_caret, caretAfter, removed, deletedFormats.AsSpan(), forceNewRecord);
             else
-                _undoRedoManager.Delete(_caret, removed, deletedFormats.AsSpan(), forceNewRecord);
+                _undoRedoManager.Delete(_caret, caretAfter, removed, deletedFormats.AsSpan(), forceNewRecord);
 
-            _caret = new Caret(removePos, 0);
+            _caret = caretAfter;
         }
         finally
         {
@@ -499,12 +504,13 @@ public class TextManager
         _document = _document.Remove(removePos, removed, _storage);
 
         var forceNewRecord = ConsumeForceNewRecord();
+        var caretAfter = new Caret(removePos, 0);
         if (isBackspace)
-            _undoRedoManager.Backspace(_caret, removed, formatSpan, forceNewRecord);
+            _undoRedoManager.Backspace(_caret, caretAfter, removed, formatSpan, forceNewRecord);
         else
-            _undoRedoManager.Delete(_caret, removed, formatSpan, forceNewRecord);
+            _undoRedoManager.Delete(_caret, caretAfter, removed, formatSpan, forceNewRecord);
 
-        _caret = new Caret(removePos, 0);
+        _caret = caretAfter;
     }
 
     public void Move(int dest)
@@ -728,7 +734,7 @@ public class TextManager
 
         _storage.ChangeFormat(start, length, format);
         _document = _document.UpdateFormat(start, length, _storage);
-        _undoRedoManager.ChangeFormat(caretBefore, start, length, previousFormats.AsSpan(), format);
+        _undoRedoManager.ChangeFormat(caretBefore, caretBefore, start, length, previousFormats.AsSpan(), format);
 
         EnforceNextUndoNew();
     }
@@ -776,9 +782,9 @@ public class TextManager
 
 
     // Undo and redo management
-    private void RecordInsert(ReadOnlySpan<char> inserted, ReadOnlySpan<FormatPiece> formats)
+    private void RecordInsert(Caret caretAfter, ReadOnlySpan<char> inserted, ReadOnlySpan<FormatPiece> formats)
     {
-        _undoRedoManager.Insert(_caret, inserted, formats, ConsumeForceNewRecord());
+        _undoRedoManager.Insert(_caret, caretAfter, inserted, formats, ConsumeForceNewRecord());
     }
     
     private bool ConsumeForceNewRecord()

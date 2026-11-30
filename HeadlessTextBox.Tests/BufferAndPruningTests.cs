@@ -186,7 +186,7 @@ public class BufferAndPruningTests
             var span = new[] { ch }.AsSpan();
             storage.Insert(pos, span, fmt);
             document = document.Insert(pos, 1, storage);
-            manager.Insert(new Caret(pos, 0), span, fmt, forceNewRecord: true);
+            manager.Insert(new Caret(pos, 0), new Caret(pos + 1, 0), span, fmt, forceNewRecord: true);
         }
 
         Assert.Equal(totalEdits, storage.Length);
@@ -478,7 +478,7 @@ public class BufferAndPruningTests
             var ch = (char)('a' + (i % 26));
             var span = new[] { ch }.AsSpan();
             storage.Insert(i, span, f1);
-            manager.Insert(new Caret(i, 0), span, f1, forceNewRecord: true);
+            manager.Insert(new Caret(i, 0), new Caret(i + 1, 0), span, f1, forceNewRecord: true);
         }
 
         var expectedBeforeBackspace = TextSerializer.Serialize(storage);
@@ -491,6 +491,7 @@ public class BufferAndPruningTests
             var removedSpan = new[] { removedChar }.AsSpan();
             manager.Backspace(
                 new Caret(pos + 1, 0),
+                new Caret(pos, 0),
                 removedSpan,
                 new FormatPiece[] { new(f1, 1) },
                 forceNewRecord: b == 0);
@@ -522,11 +523,11 @@ public class BufferAndPruningTests
         var fmtManager = new RecordManager(capacity: 8);
         var singleF1 = new FormatPiece[] { new(f1, 2) };
         for (var i = 0; i < 4_095; i++)
-            fmtManager.ChangeFormat(null, 0, 2, singleF1, f2); // 4,095 * 2 = 8,190 FormatBuffer entries
+            fmtManager.ChangeFormat(null, null, 0, 2, singleF1, f2); // 4,095 * 2 = 8,190 FormatBuffer entries
 
         // Push one more entry to land FormatBuffer.Length at 8,191.
         fmtStorage.Insert(8, "!".AsSpan(), f1);
-        fmtManager.Insert(new Caret(8, 0), "!".AsSpan(), f1, forceNewRecord: true);
+        fmtManager.Insert(new Caret(8, 0), new Caret(9, 0), "!".AsSpan(), f1, forceNewRecord: true);
         var fmtDoc = Document.Build(400f, fmtStorage);
 
         var overridden = new FormatPiece[]
@@ -536,7 +537,7 @@ public class BufferAndPruningTests
             new(f1, 2),
             new(f2, 2)
         };
-        fmtManager.ChangeFormat(new Caret(0, 8), 0, 8, overridden, f3);
+        fmtManager.ChangeFormat(new Caret(0, 8), new Caret(0, 8), 0, 8, overridden, f3);
         fmtStorage.ChangeFormat(0, 8, f3);
         fmtDoc = fmtDoc.UpdateFormat(0, 8, fmtStorage);
 
@@ -556,9 +557,9 @@ public class BufferAndPruningTests
         var multiFmtSeed = new SourceBuffer("Z", new FormatTree(new FormatPiece(f1, 1)));
         var multiFmtManager = new RecordManager(capacity: 8);
         for (var i = 0; i < 4_095; i++)
-            multiFmtManager.ChangeFormat(null, 0, 1, new FormatPiece[] { new(f1, 1) }, f2); // 8,190 entries
+            multiFmtManager.ChangeFormat(null, null, 0, 1, new FormatPiece[] { new(f1, 1) }, f2); // 8,190 entries
         multiFmtSeed.Insert(1, "!".AsSpan(), f1);
-        multiFmtManager.Insert(new Caret(1, 0), "!".AsSpan(), f1, forceNewRecord: true); // 8,191 entries
+        multiFmtManager.Insert(new Caret(1, 0), new Caret(2, 0), "!".AsSpan(), f1, forceNewRecord: true); // 8,191 entries
 
         var appliedPieces = new FormatPiece[]
         {
@@ -568,7 +569,7 @@ public class BufferAndPruningTests
             new(f1, 2)
         };
         multiFmtSeed.Insert(2, "12345678".AsSpan(), appliedPieces.AsSpan());
-        multiFmtManager.Insert(new Caret(2, 0), "12345678".AsSpan(), appliedPieces.AsSpan(), forceNewRecord: true);
+        multiFmtManager.Insert(new Caret(2, 0), new Caret(10, 0), "12345678".AsSpan(), appliedPieces.AsSpan(), forceNewRecord: true);
         var multiFmtDoc = Document.Build(400f, multiFmtSeed);
 
         Assert.True(multiFmtManager.TryUndo(multiFmtSeed, multiFmtDoc, out multiFmtDoc, out _));
@@ -587,17 +588,17 @@ public class BufferAndPruningTests
         {
             var span = "x".AsSpan();
             mergedStorage.Insert(i, span, f1);
-            mergedManager.Insert(new Caret(i, 0), span, f1, forceNewRecord: true);
+            mergedManager.Insert(new Caret(i, 0), new Caret(i + 1, 0), span, f1, forceNewRecord: true);
         }
 
         var beforeHuge = TextSerializer.Serialize(mergedStorage);
         var chunkA = new string('X', 40_000);
         var chunkB = new string('Y', 40_000);
 
-        mergedManager.Insert(new Caret(8_191, 0), chunkA.AsSpan(), f1, forceNewRecord: true);
+        mergedManager.Insert(new Caret(8_191, 0), new Caret(8_191 + 40_000, 0), chunkA.AsSpan(), f1, forceNewRecord: true);
         mergedStorage.Insert(8_191, chunkA.AsSpan(), f1);
 
-        mergedManager.Insert(new Caret(8_191 + 40_000, 0), chunkB.AsSpan(), f2, forceNewRecord: false);
+        mergedManager.Insert(new Caret(8_191 + 40_000, 0), new Caret(8_191 + 80_000, 0), chunkB.AsSpan(), f2, forceNewRecord: false);
         mergedStorage.Insert(8_191 + 40_000, chunkB.AsSpan(), f2);
 
         var mergedDoc = Document.Build(400f, mergedStorage);
@@ -685,7 +686,7 @@ public class BufferAndPruningTests
         {
             var span = "a".AsSpan();
             rmStorage.Insert(i, span, f1);
-            recordManager.Insert(new Caret(i, 0), span, f1, forceNewRecord: true);
+            recordManager.Insert(new Caret(i, 0), new Caret(i + 1, 0), span, f1, forceNewRecord: true);
         }
 
         var beforeDelete = TextSerializer.Serialize(rmStorage);
@@ -693,6 +694,7 @@ public class BufferAndPruningTests
         {
             var removed = beforeDelete.Substring(d, 1).AsSpan();
             recordManager.Delete(
+                new Caret(0, 0),
                 new Caret(0, 0),
                 removed,
                 new FormatPiece[] { new(f1, 1) },
@@ -823,18 +825,18 @@ public class BufferAndPruningTests
             var caret = new Caret(i, 0);
             buffer.Insert(i, ch, formats[i]);
             doc = doc.Insert(i, 1, buffer);
-            rm.Insert(caret, ch, formats[i], forceNewRecord: i == 0);
+            rm.Insert(caret, new Caret(i + 1, 0), ch, formats[i], forceNewRecord: i == 0);
         }
 
         // Force a second non-coalesced TextBufferRef in the same TextUnit via a non-adjacent Delete/Re-insert pair
         // or distinct caret jump through UndoRedoHelper directly: test multi-piece delete undo/redo.
-        rm.Delete(new Caret(0, 0), "A".AsSpan(), new FormatPiece[] { new(f1, 1) }, forceNewRecord: true);
+        rm.Delete(new Caret(0, 0), new Caret(0, 0), "A".AsSpan(), new FormatPiece[] { new(f1, 1) }, forceNewRecord: true);
         buffer.Remove(0, 1);
         doc = doc.Remove(0, "A".AsSpan(), buffer);
-        rm.Delete(new Caret(0, 0), "B".AsSpan(), new FormatPiece[] { new(f2, 1) }, forceNewRecord: false);
+        rm.Delete(new Caret(0, 0), new Caret(0, 0), "B".AsSpan(), new FormatPiece[] { new(f2, 1) }, forceNewRecord: false);
         buffer.Remove(0, 1);
         doc = doc.Remove(0, "B".AsSpan(), buffer);
-        rm.Delete(new Caret(0, 0), "C".AsSpan(), new FormatPiece[] { new(f1, 1) }, forceNewRecord: false);
+        rm.Delete(new Caret(0, 0), new Caret(0, 0), "C".AsSpan(), new FormatPiece[] { new(f1, 1) }, forceNewRecord: false);
         buffer.Remove(0, 1);
         doc = doc.Remove(0, "C".AsSpan(), buffer);
 

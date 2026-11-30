@@ -57,6 +57,10 @@ public static class UndoRedoHelper
     {
         if (record.InsertedText.Count > 0 || record.RemovedText.Count > 0)
         {
+            AssertException.ThrowIf(
+                !record.CaretAfter.HasValue,
+                "Text edit record must record CaretAfter.");
+
             if (record.RemovedText.Count > 0)
                 document = RemoveRefs(record.RemovedText, textRecorder, storage, document, reverse: false);
 
@@ -70,9 +74,8 @@ public static class UndoRedoHelper
                     document,
                     reverse: false);
 
-            var caretAfter = record.CaretAfter ?? ComputeRedoTextCaret(record, textRecorder);
-            AssertValidCaret(caretAfter, storage.Length);
-            return (document, caretAfter);
+            AssertValidCaret(record.CaretAfter!.Value, storage.Length);
+            return (document, record.CaretAfter);
         }
 
         AssertException.ThrowIf(
@@ -80,10 +83,10 @@ public static class UndoRedoHelper
             "Cannot redo an empty record.");
 
         document = ApplyFormat(record.AppliedFormat, formatRecorder, storage, document);
-        if (record.CaretBefore.HasValue)
-            AssertValidCaret(record.CaretBefore.Value, storage.Length);
+        if (record.CaretAfter.HasValue)
+            AssertValidCaret(record.CaretAfter.Value, storage.Length);
 
-        return (document, record.CaretBefore);
+        return (document, record.CaretAfter);
     }
 
 
@@ -179,29 +182,6 @@ public static class UndoRedoHelper
         var chars = textRecorder.GetChars(r.Start, r.Length);
         storage.Insert(r.Position, chars, initialFormat);
         return document.Insert(r.Position, chars.Length, storage);
-    }
-
-    private static Caret ComputeRedoTextCaret(Record record, TextRecorder textRecorder)
-    {
-        if (record.InsertedText.Count > 0)
-        {
-            var insertedChunks = textRecorder.EnumerateRefChunks(
-                record.InsertedText.Start,
-                record.InsertedText.Count,
-                reverse: true);
-            AssertException.ThrowIf(!insertedChunks.MoveNext(), "Inserted text record is missing refs.");
-            var lastInserted = insertedChunks.Current[^1];
-            return new Caret(lastInserted.Position + lastInserted.Length, 0);
-        }
-
-        AssertException.ThrowIf(record.RemovedText.Count <= 0);
-        var removedChunks = textRecorder.EnumerateRefChunks(
-            record.RemovedText.Start,
-            record.RemovedText.Count,
-            reverse: true);
-        AssertException.ThrowIf(!removedChunks.MoveNext(), "Removed text record is missing refs.");
-        var lastRemoved = removedChunks.Current[^1];
-        return new Caret(lastRemoved.Position, 0);
     }
 
     private static void AssertValidCaret(Caret caret, int storageLength)

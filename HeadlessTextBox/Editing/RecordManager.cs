@@ -63,29 +63,32 @@ public class RecordManager: CeiledStack<Record>
     
     public void Insert(
         Caret caretBefore,
+        Caret caretAfter,
         ReadOnlySpan<char> text,
         IFormat format,
         bool forceNewRecord)
     {
         var formatPiece = new FormatPiece(format, text.Length);
         var formatSpan = MemoryMarshal.CreateSpan(ref formatPiece, 1);
-        Insert(caretBefore, text, formatSpan, forceNewRecord);
+        Insert(caretBefore, caretAfter, text, formatSpan, forceNewRecord);
     }
     
     public void Insert(
         Caret caretBefore,
+        Caret caretAfter,
         ReadOnlySpan<char> text,
         ReadOnlySpan<FormatPiece> format,
         bool forceNewRecord)
     {
         if (forceNewRecord || !CheckInsertMergeable(caretBefore)) 
-            AddNewEmptyRecord(caretBefore);
+            AddNewEmptyRecord(caretBefore, caretAfter);
         
-        AppendInsertToCurrentRecord(caretBefore, text, format);
+        AppendInsertToCurrentRecord(caretBefore, caretAfter, text, format);
     }
 
     private void AppendInsertToCurrentRecord(
         Caret caretBefore,
+        Caret caretAfter,
         ReadOnlySpan<char> text,
         ReadOnlySpan<FormatPiece> format)
     {
@@ -93,27 +96,18 @@ public class RecordManager: CeiledStack<Record>
         var updatedRecord = record with
         {
             InsertedText = _textRecorder.ExtendInsert(caretBefore, text, record.InsertedText),
-            AppliedFormat = _formatRecorder.ExtendApply(caretBefore.Left, format, record.AppliedFormat)
+            AppliedFormat = _formatRecorder.ExtendApply(caretBefore.Left, format, record.AppliedFormat),
+            CaretAfter = caretAfter
         };
         UpdateCurrentRecord(updatedRecord);
     }
 
     private bool CheckInsertMergeable(Caret caretBefore)
     {
-        if (!base.GetCurrentValue(out var last))
+        if (!TryGetMergeableTextRecord(out var last))
             return false;
 
-        if (CheckIfFormatChangeOnly(last))
-            return false;
-
-        if (last.CaretAfter.HasValue)
-            return false;
-
-        AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
-        if (last.CaretBefore!.Value.Left + last.InsertedText.Length != caretBefore.Left)
-            return false;
-        
-        return true;
+        return last.CaretBefore!.Value.Left + last.InsertedText.Length == caretBefore.Left;
     }
 
 
@@ -121,17 +115,19 @@ public class RecordManager: CeiledStack<Record>
     /// Distinguish with <see cref="Backspace"/>
     /// </summary>
     /// <param name="caretBefore"></param>
+    /// <param name="caretAfter"></param>
     /// <param name="textDeleted"></param>
     /// <param name="formatAttached"></param>
     /// <param name="forceNewRecord"></param>
     public void Delete(
         Caret caretBefore,
+        Caret caretAfter,
         ReadOnlySpan<char> textDeleted,
         ReadOnlySpan<FormatPiece> formatAttached,
         bool forceNewRecord)
     {
         if (forceNewRecord || !CheckDeleteMergeable(caretBefore)) 
-            AddNewEmptyRecord(caretBefore);
+            AddNewEmptyRecord(caretBefore, caretAfter);
         
         GetCurrentValue(out var record);
         var removedLengthBefore = record.RemovedText.Length;
@@ -141,41 +137,30 @@ public class RecordManager: CeiledStack<Record>
             RemovedFormat = _formatRecorder.ExtendRemove(
                 caretBefore.Left + removedLengthBefore,
                 formatAttached,
-                record.RemovedFormat)
+                record.RemovedFormat),
+            CaretAfter = caretAfter
         };
         UpdateCurrentRecord(updatedRecord);
     }
 
     private bool CheckDeleteMergeable(Caret caretBefore)
     {
-        if (!GetCurrentValue(out var last))
-            return false;
-        
-        if (last.InsertedText.Count > 0)
+        if (!TryGetMergeableTextRecord(out var last, requireNoInsertedText: true))
             return false;
 
-        if (CheckIfFormatChangeOnly(last))
-            return false;
-
-        if (last.CaretAfter.HasValue)
-            return false;
-
-        AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
-        if (last.CaretBefore!.Value.Left != caretBefore.Left)
-            return false;
-
-        return true;
+        return last.CaretBefore!.Value.Left == caretBefore.Left;
     }
     
     
     public void Backspace(
         Caret caretBefore,
+        Caret caretAfter,
         ReadOnlySpan<char> textRemoved,
         ReadOnlySpan<FormatPiece> formatAttached,
         bool forceNewRecord)
     {
         if (forceNewRecord || !CheckBackspaceMergeable(caretBefore)) 
-            AddNewEmptyRecord(caretBefore);
+            AddNewEmptyRecord(caretBefore, caretAfter);
         
         GetCurrentValue(out var record);
         var position = caretBefore.Length > 0 ? caretBefore.Left : caretBefore.Start - textRemoved.Length;
@@ -183,55 +168,64 @@ public class RecordManager: CeiledStack<Record>
         var updatedRecord = record with
         {
             RemovedText = _textRecorder.ExtendBackspace(caretBefore, textRemoved, record.RemovedText),
-            RemovedFormat = _formatRecorder.ExtendBackspace(position, formatAttached, record.RemovedFormat)
+            RemovedFormat = _formatRecorder.ExtendBackspace(position, formatAttached, record.RemovedFormat),
+            CaretAfter = caretAfter
         };
         UpdateCurrentRecord(updatedRecord);
     }
     
     private bool CheckBackspaceMergeable(Caret caretBefore)
     {
-        if (!GetCurrentValue(out var last))
+        if (!TryGetMergeableTextRecord(out var last, requireNoInsertedText: true))
             return false;
 
-        if (last.InsertedText.Count > 0)
+        return caretBefore.Left + last.RemovedText.Length == last.CaretBefore!.Value.Right;
+    }
+
+    private bool TryGetMergeableTextRecord(out Record last, bool requireNoInsertedText = false)
+    {
+        if (!GetCurrentValue(out last))
+            return false;
+
+        if (requireNoInsertedText && last.InsertedText.Count > 0)
             return false;
 
         if (CheckIfFormatChangeOnly(last))
             return false;
 
-        if (last.CaretAfter.HasValue)
+        AssertException.ThrowIf(!last.CaretAfter.HasValue, "Text edit record is missing CaretAfter.");
+        if (last.CaretAfter!.Value.Length > 0)
             return false;
 
         AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
-        if (caretBefore.Left + last.RemovedText.Length != last.CaretBefore!.Value.Right)
-            return false;
-
         return true;
     }
 
 
     public void Replace(
         Caret caretBefore,
+        Caret caretAfter,
         ReadOnlySpan<char> textDeleted,
         ReadOnlySpan<FormatPiece> formatDeleted,
         ReadOnlySpan<char> textInserted,
         IFormat formatInserted,
         bool forceNewRecord)
     {
-        Delete(caretBefore, textDeleted, formatDeleted, forceNewRecord);
-        Insert(caretBefore, textInserted, formatInserted, forceNewRecord: false);
+        Delete(caretBefore, new Caret(caretBefore.Left, 0), textDeleted, formatDeleted, forceNewRecord);
+        Insert(caretBefore, caretAfter, textInserted, formatInserted, forceNewRecord: false);
     }
     
     public void Replace(
         Caret caretBefore,
+        Caret caretAfter,
         ReadOnlySpan<char> textDeleted,
         ReadOnlySpan<FormatPiece> formatDeleted,
         ReadOnlySpan<char> textInserted,
         ReadOnlySpan<FormatPiece> formatInserted,
         bool forceNewRecord)
     {
-        Delete(caretBefore, textDeleted, formatDeleted, forceNewRecord);
-        Insert(caretBefore, textInserted, formatInserted, forceNewRecord: false);
+        Delete(caretBefore, new Caret(caretBefore.Left, 0), textDeleted, formatDeleted, forceNewRecord);
+        Insert(caretBefore, caretAfter, textInserted, formatInserted, forceNewRecord: false);
     }
 
     public void Move(
@@ -247,19 +241,18 @@ public class RecordManager: CeiledStack<Record>
 
         // Move is a single undoable operation whose insert happens at a different index than
         // the delete, so bypass CheckInsertMergeable while keeping CaretBefore at the source.
-        Delete(caretBefore, movedText, movedFormats, forceNewRecord: true);
-        AppendInsertToCurrentRecord(new Caret(destination, 0), movedText, movedFormats);
-        GetCurrentValue(out var record);
-        UpdateCurrentRecord(record with { CaretAfter = caretAfter });
+        Delete(caretBefore, new Caret(caretBefore.Left, 0), movedText, movedFormats, forceNewRecord: true);
+        AppendInsertToCurrentRecord(new Caret(destination, 0), caretAfter, movedText, movedFormats);
     }
 
 
     /// <summary>
     /// Records a standalone format-only undo step covering [<paramref name="start"/>, <paramref name="start"/> + <paramref name="length"/>).
-    /// Pass <see langword="null"/> for <paramref name="caretBefore"/> for caret-free formatting.
+    /// Pass <see langword="null"/> for <paramref name="caretBefore"/> and <paramref name="caretAfter"/> for caret-free formatting.
     /// </summary>
     public void ChangeFormat(
         Caret? caretBefore,
+        Caret? caretAfter,
         int start,
         int length,
         ReadOnlySpan<FormatPiece> formatOverridden,
@@ -273,7 +266,7 @@ public class RecordManager: CeiledStack<Record>
 
         FormatPiece.ValidateSpan(formatOverridden, length, nameof(formatOverridden));
 
-        AddNewEmptyRecord(caretBefore);
+        AddNewEmptyRecord(caretBefore, caretAfter);
 
         GetCurrentValue(out var record);
         var appliedPiece = new FormatPiece(formatApplied, length);
@@ -287,11 +280,11 @@ public class RecordManager: CeiledStack<Record>
     }
 
 
-    private void AddNewEmptyRecord(Caret? caretBefore)
+    private void AddNewEmptyRecord(Caret? caretBefore, Caret? caretAfter)
     {
         var (removedTextUnit, insertedTextUnit) = _textRecorder.GetNewUnits();
         var (removedFormatUnit, appliedFormatUnit) = _formatRecorder.GetNewUnits();
-        var newRecord = new Record(caretBefore, removedTextUnit, removedFormatUnit, insertedTextUnit, appliedFormatUnit);
+        var newRecord = new Record(caretBefore, removedTextUnit, removedFormatUnit, insertedTextUnit, appliedFormatUnit, caretAfter);
         Add(newRecord);
         
         CountAndPrune();
