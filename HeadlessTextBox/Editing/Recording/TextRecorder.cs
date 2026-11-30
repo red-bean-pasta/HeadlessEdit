@@ -56,8 +56,8 @@ public class TextRecorder
 
         var (addStart, addLength) = _textBuffer.Append(textRemoved);
         
-        var position = caretBefore.Length > 0 ? caretBefore.Left : caretBefore.Start - 1;
-        Debug.Assert(position >= 0);
+        var position = caretBefore.Length > 0 ? caretBefore.Left : caretBefore.Start - textRemoved.Length;
+        AssertException.ThrowIf(position < 0, "Backspace position cannot be negative.");
         var (refStart, refCount) = _refBuffer.Append(new TextBufferRef(position, addStart, addLength));
 
         if (backspaceUnit.Count <= 0)

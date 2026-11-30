@@ -4,9 +4,9 @@ using Icu;
 namespace HeadlessTextBox.Positioning.WordBreaking;
 
 /// <summary>
-/// Caches per-locale ICU objects in physical-thread TLS, resetting entries automatically if ICU is reinitialized.
+/// Caches per-locale ICU breakers in physical-thread TLS, resetting entries automatically if ICU is reinitialized.
 /// </summary>
-internal static class IcuThreadCache<T>
+internal static class IcuThreadCache
 {
     private sealed class ThreadState
     {
@@ -18,7 +18,9 @@ internal static class IcuThreadCache<T>
 
         public IntPtr LibraryHandle { get; }
         public object SessionToken { get; }
-        public Dictionary<string, T> Items { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, LineBreaker> LineBreakers { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, IcuBreakIterator> WordBreakers { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, IcuBreakIterator> CharacterBreakers { get; } = new(StringComparer.Ordinal);
     }
 
     // Physical-thread TLS isolates mutable ICU iterators per OS thread without locking
@@ -26,10 +28,17 @@ internal static class IcuThreadCache<T>
     [ThreadStatic]
     private static ThreadState? _threadState;
 
-    public static T GetOrCreate(Locale? locale, Func<Locale, T> factory)
-    {
-        ArgumentNullException.ThrowIfNull(factory);
+    public static LineBreaker GetOrCreateLineBreaker(Locale? locale)
+        => GetOrCreate(GetThreadState().LineBreakers, locale, static loc => new LineBreaker(loc));
 
+    public static IcuBreakIterator GetOrCreateWordBreaker(Locale? locale)
+        => GetOrCreate(GetThreadState().WordBreakers, locale, static loc => new IcuBreakIterator(IcuBreakIteratorType.Word, loc));
+
+    public static IcuBreakIterator GetOrCreateCharacterBreaker(Locale? locale)
+        => GetOrCreate(GetThreadState().CharacterBreakers, locale, static loc => new IcuBreakIterator(IcuBreakIteratorType.Character, loc));
+
+    private static ThreadState GetThreadState()
+    {
         var (libraryHandle, sessionToken) = IcuHooks.GetActiveSession();
 
         var state = _threadState;
@@ -41,15 +50,20 @@ internal static class IcuThreadCache<T>
             _threadState = state;
         }
 
+        return state;
+    }
+
+    private static T GetOrCreate<T>(Dictionary<string, T> map, Locale? locale, Func<Locale, T> factory)
+    {
         var resolvedLocale = locale ?? new Locale();
         if (resolvedLocale.Id is null)
             throw new ArgumentException("Locale Id cannot be null.", nameof(locale));
 
-        if (state.Items.TryGetValue(resolvedLocale.Id, out var existing))
+        if (map.TryGetValue(resolvedLocale.Id, out var existing))
             return existing;
 
         var created = factory(resolvedLocale);
-        state.Items.Add(resolvedLocale.Id, created);
+        map.Add(resolvedLocale.Id, created);
         return created;
     }
 }

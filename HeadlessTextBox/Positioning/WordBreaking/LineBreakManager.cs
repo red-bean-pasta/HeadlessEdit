@@ -20,5 +20,5 @@ public static unsafe class LineBreakerManager
     }
 
     internal static LineBreaker GetOrCreateForCurrentThread(Locale? locale)
-        => IcuThreadCache<LineBreaker>.GetOrCreate(locale, static loc => new LineBreaker(loc));
+        => IcuThreadCache.GetOrCreateLineBreaker(locale);
 }

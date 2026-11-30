@@ -207,6 +207,46 @@ public class WeightedTreeTests
     }
 
     [Fact]
+    public void FormatTree_ChangeAndRemove_CoalesceAdjacentEqualFormats()
+    {
+        var f1 = new TestMeasurableFormat(10f);
+        var f2 = new TestMeasurableFormat(20f);
+        var f3 = new TestMeasurableFormat(30f);
+
+        // Formatting a subrange to another format and back coalesces to a single piece.
+        var initial = new FormatTree(new FormatPiece(f1, 10));
+        Assert.Same(initial, initial.Change(2, 4, f1));
+
+        var split = initial.Change(2, 4, f2);
+        Assert.Equal(
+            new[] { new FormatPiece(f1, 2), new FormatPiece(f2, 4), new FormatPiece(f1, 4) },
+            CollectPieces(split));
+
+        var coalesced = split.Change(2, 4, f1);
+        Assert.Equal(new[] { new FormatPiece(f1, 10) }, CollectPieces(coalesced));
+
+        // Formatting across multiple distinct pieces coalesces all interior and boundary pieces.
+        var multi = FormatTree.Empty
+            .Append(new FormatPiece(f1, 3))
+            .Append(new FormatPiece(f2, 3))
+            .Append(new FormatPiece(f3, 3))
+            .Append(new FormatPiece(f1, 3));
+        var fullyUnified = multi.Change(1, 10, f1);
+        Assert.Equal(new[] { new FormatPiece(f1, 12) }, CollectPieces(fullyUnified));
+
+        // Prefix/suffix formatting to match an adjacent piece coalesces cleanly.
+        FormatTree BuildTwoPieces() => FormatTree.Empty
+            .Append(new FormatPiece(f1, 4))
+            .Append(new FormatPiece(f2, 4));
+        Assert.Equal(new[] { new FormatPiece(f2, 8) }, CollectPieces(BuildTwoPieces().Change(0, 4, f2)));
+        Assert.Equal(new[] { new FormatPiece(f1, 8) }, CollectPieces(BuildTwoPieces().Change(4, 4, f1)));
+
+        // Remove bridging two equal-format pieces coalesces them into one piece.
+        var removedBridge = split.Remove(2, 4);
+        Assert.Equal(new[] { new FormatPiece(f1, 6) }, CollectPieces(removedBridge));
+    }
+
+    [Fact]
     public void FormatTree_SliceEnumerate_ValidatesBoundsAndEnumeratorLifecycle()
     {
         var f1 = new TestMeasurableFormat(10f);

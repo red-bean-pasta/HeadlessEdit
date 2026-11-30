@@ -79,10 +79,11 @@ public class TextFormattingTests
         string expectedFormatted,
         bool useClause,
         bool preferLeft = true,
-        Locale? locale = null)
+        Locale? locale = null,
+        bool snapToGrapheme = true)
     {
         var manager = CreateManager(text, DefaultFormat, locale ?? new Locale("en_US"), width: 1000f);
-        manager.UpdateCaret(caretIndex, 0, toLeft: false);
+        manager.UpdateCaret(caretIndex, 0, toLeft: false, snapToGrapheme: snapToGrapheme);
 
         if (useClause)
             manager.FormatSelectionOrClause(HighlightFormat);
@@ -440,7 +441,8 @@ public class TextFormattingTests
         AssertFormattedSubstring("abc\ndef", caretIndex: 3, expectedFormatted: "abc", useClause: false, locale: enUs);
         AssertFormattedSubstring("abc\ndef", caretIndex: 4, expectedFormatted: "def", useClause: false, locale: enUs);
         AssertFormattedSubstring("abc\n", caretIndex: 4, expectedFormatted: "", useClause: false, locale: enUs);
-        AssertFormattedSubstring("abc\r\ndef", caretIndex: 4, expectedFormatted: "", useClause: false, locale: enUs);
+        AssertFormattedSubstring("abc\r\ndef", caretIndex: 4, expectedFormatted: "", useClause: false, locale: enUs, snapToGrapheme: false);
+        AssertFormattedSubstring("abc\r\ndef", caretIndex: 4, expectedFormatted: "abc", useClause: false, locale: enUs);
     }
 
     [Fact]
@@ -514,7 +516,8 @@ public class TextFormattingTests
         // Newlines, empty, and delimiter-only spans
         AssertFormattedSubstring("first\nsecond\nthird", caretIndex: 9, expectedFormatted: "second", useClause: true, locale: enUs);
         AssertFormattedSubstring("a\n", caretIndex: 2, expectedFormatted: "", useClause: true, locale: enUs);
-        AssertFormattedSubstring("a\r\nb", caretIndex: 2, expectedFormatted: "", useClause: true, locale: enUs);
+        AssertFormattedSubstring("a\r\nb", caretIndex: 2, expectedFormatted: "", useClause: true, locale: enUs, snapToGrapheme: false);
+        AssertFormattedSubstring("a\r\nb", caretIndex: 2, expectedFormatted: "a", useClause: true, locale: enUs);
         AssertFormattedSubstring(",.", caretIndex: 1, expectedFormatted: "", useClause: true, locale: enUs);
         AssertFormattedSubstring(string.Empty, caretIndex: 0, expectedFormatted: "", useClause: true, locale: enUs);
     }

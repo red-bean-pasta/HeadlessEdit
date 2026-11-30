@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using HeadlessTextBox.Storage.WeightedTree;
+using HeadlessTextBox.Utils;
 using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Formatting;
@@ -160,10 +161,43 @@ public class FormatTree
 
         public FormatNode Insert(int index, FormatPiece value) => InsertAndBalance(index, value);
 
-        public FormatNode? Remove(int start, int length) => (FormatNode?)RemoveAndBalance(start, length);
+        public FormatNode? Remove(int start, int length)
+        {
+            var result = (FormatNode?)RemoveAndBalance(start, length);
+            if (result is not null && start > 0 && start < result.TotalLength)
+                result = result.CoalesceAtBoundary(start);
+            return result;
+        }
 
         public FormatNode Change(FormatPiece piece, int start, int length)
-            => (FormatNode)ChangeAndBalance(piece, start, length);
+        {
+            var (existing, relIndex) = Locate(start);
+            if (relIndex + length <= existing.Length && existing.Format.Equals(piece.Format))
+                return this;
+
+            if (start == 0 && length == TotalLength)
+                return new FormatNode(piece);
+
+            // Remove deletes the replaced range and coalesces any newly-adjacent neighbors at start;
+            // Insert then merges piece with matching left/right neighbors via OptimizedInsert.
+            var remaining = Remove(start, length);
+            return remaining is null ? new FormatNode(piece) : remaining.Insert(start, piece);
+        }
+
+        private FormatNode CoalesceAtBoundary(int boundaryIndex)
+        {
+            Debug.Assert(boundaryIndex > 0 && boundaryIndex < TotalLength);
+
+            var (leftPiece, _) = Locate(boundaryIndex - 1);
+            var (rightPiece, rightRel) = Locate(boundaryIndex);
+            if (rightRel != 0 || !leftPiece.Format.Equals(rightPiece.Format))
+                return this;
+
+            var afterPop = (FormatNode?)PopAndBalance(boundaryIndex);
+            AssertException.ThrowIf(afterPop is null, "Coalescing boundary expected a preceding FormatNode.");
+            (afterPop, _) = afterPop!.Extend(boundaryIndex, rightPiece.Length);
+            return afterPop;
+        }
 
         public (FormatNode Tree, IFormat Format) Extend(int index, int length)
         {

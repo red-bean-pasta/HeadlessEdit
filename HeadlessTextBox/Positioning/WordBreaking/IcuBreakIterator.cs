@@ -73,6 +73,67 @@ internal sealed unsafe class IcuBreakIterator
         return new WordBreakEnumerator(_handle, _bindings.First, _bindings.Next, _bindings.GetRuleStatus);
     }
 
+    public int Preceding(ReadOnlySpan<char> text, int offset)
+    {
+        if (offset <= 0 || offset > text.Length)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+
+        fixed (char* ptr = text)
+        {
+            SetText(ptr, text.Length);
+            var boundary = offset < text.Length && _bindings.IsBoundary(_handle, offset) == 0
+                ? FollowingCore(offset, text.Length)
+                : offset;
+            return PrecedingCore(boundary, offset);
+        }
+    }
+
+    public int Following(ReadOnlySpan<char> text, int offset)
+    {
+        if (offset < 0 || offset >= text.Length)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+
+        fixed (char* ptr = text)
+        {
+            SetText(ptr, text.Length);
+            return FollowingCore(offset, text.Length);
+        }
+    }
+
+    public int SnapToBoundary(ReadOnlySpan<char> text, int offset, bool toEnd)
+    {
+        if (offset < 0 || offset > text.Length)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        if (offset == 0 || offset == text.Length)
+            return offset;
+
+        fixed (char* ptr = text)
+        {
+            SetText(ptr, text.Length);
+            if (_bindings.IsBoundary(_handle, offset) != 0)
+                return offset;
+
+            // Advance to the end of the enclosing cluster first so trail-surrogate offsets
+            // don't cause ICU ubrk_preceding to normalize backward onto the lead surrogate.
+            var next = FollowingCore(offset, text.Length);
+            return toEnd ? next : PrecedingCore(next, offset);
+        }
+    }
+
+    private int FollowingCore(int offset, int textLength)
+    {
+        var next = _bindings.Following(_handle, offset);
+        AssertException.ThrowIf(next <= offset || next > textLength, "ICU following boundary returned an invalid offset.");
+        return next;
+    }
+
+    private int PrecedingCore(int boundaryOffset, int upperBound)
+    {
+        var prev = _bindings.Preceding(_handle, boundaryOffset);
+        AssertException.ThrowIf(prev < 0 || prev >= upperBound, "ICU preceding boundary returned an invalid offset.");
+        return prev;
+    }
+
     internal static void ValidateTextInput(char* pinnedText, int textLength)
     {
         if (textLength < 0)

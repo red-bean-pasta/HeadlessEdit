@@ -6,12 +6,14 @@ namespace HeadlessTextBox.Editing.Recording;
 // To avoid ambiguous indexing:
 //  Insert can only happen after remove
 //  Format-only change cannot co-exist with text change
+//  CaretAfter is stored only for operations (such as Move) whose post-edit selection cannot be derived from InsertedText.
 public record Record(
     Caret? CaretBefore,
     TextUnit RemovedText,
     FormatUnit RemovedFormat,
     TextUnit InsertedText,
-    FormatUnit AppliedFormat
+    FormatUnit AppliedFormat,
+    Caret? CaretAfter = null
 );
 
 

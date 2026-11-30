@@ -70,7 +70,7 @@ public static class UndoRedoHelper
                     document,
                     reverse: false);
 
-            var caretAfter = ComputeRedoTextCaret(record, textRecorder);
+            var caretAfter = record.CaretAfter ?? ComputeRedoTextCaret(record, textRecorder);
             AssertValidCaret(caretAfter, storage.Length);
             return (document, caretAfter);
         }

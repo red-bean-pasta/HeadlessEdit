@@ -6,6 +6,8 @@ namespace HeadlessTextBox.Workbench.Canvas;
 
 public sealed class CanvasRenderer : IDisposable
 {
+    private const float EmptyLineSelectionWidth = 6f;
+
     private readonly SKPaint _backgroundPaint = new()
     {
         Color = new SKColor(30, 30, 30),
@@ -108,20 +110,25 @@ public sealed class CanvasRenderer : IDisposable
 
     private void DrawSelectionAndCaret(SKCanvas canvas, TextBox box, bool isFocused, bool showCaret)
     {
-        foreach (var rect in box.GetSelectionRects())
+        if (box.Caret.Length > 0)
         {
-            if (rect.Width > 0f)
+            foreach (var rect in box.GetSelectionRects())
             {
-                var skRect = new SKRect(rect.X, rect.Y, rect.X + rect.Width, rect.Y + rect.Height);
+                var width = rect.Width > 0f ? rect.Width : EmptyLineSelectionWidth;
+                var skRect = new SKRect(rect.X, rect.Y, rect.X + width, rect.Y + rect.Height);
                 canvas.DrawRect(skRect, _selectionPaint);
             }
-            else if (isFocused && showCaret)
-            {
-                var caretWidth = 2f;
-                var caretHeight = Math.Max(rect.Height, 16f);
-                var skRect = new SKRect(rect.X, rect.Y, rect.X + caretWidth, rect.Y + caretHeight);
-                canvas.DrawRect(skRect, _caretPaint);
-            }
+
+            return;
+        }
+
+        if (isFocused && showCaret)
+        {
+            var caretRect = box.GetCharRect(box.Caret.End);
+            var caretWidth = 2f;
+            var caretHeight = Math.Max(caretRect.Height, 16f);
+            var skRect = new SKRect(caretRect.X, caretRect.Y, caretRect.X + caretWidth, caretRect.Y + caretHeight);
+            canvas.DrawRect(skRect, _caretPaint);
         }
     }
 

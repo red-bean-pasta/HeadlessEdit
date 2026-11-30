@@ -28,6 +28,15 @@ internal sealed unsafe class IcuBreakBindings
     internal delegate int UbrkNextDelegate(IcuBreakIteratorHandle breakIterator);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int UbrkPrecedingDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int UbrkFollowingDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate byte UbrkIsBoundaryDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int UbrkGetRuleStatusDelegate(IcuBreakIteratorHandle breakIterator);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -47,6 +56,9 @@ internal sealed unsafe class IcuBreakBindings
         UbrkSetTextDelegate setText,
         UbrkFirstDelegate first,
         UbrkNextDelegate next,
+        UbrkPrecedingDelegate preceding,
+        UbrkFollowingDelegate following,
+        UbrkIsBoundaryDelegate isBoundary,
         UbrkGetRuleStatusDelegate getRuleStatus,
         UHasBinaryPropertyDelegate hasBinaryProperty,
         delegate* unmanaged[Cdecl]<IntPtr, void> closePtr)
@@ -57,6 +69,9 @@ internal sealed unsafe class IcuBreakBindings
         SetText = setText;
         First = first;
         Next = next;
+        Preceding = preceding;
+        Following = following;
+        IsBoundary = isBoundary;
         GetRuleStatus = getRuleStatus;
         _hasBinaryProperty = hasBinaryProperty;
         ClosePtr = closePtr;
@@ -68,6 +83,9 @@ internal sealed unsafe class IcuBreakBindings
     internal UbrkSetTextDelegate SetText { get; }
     internal UbrkFirstDelegate First { get; }
     internal UbrkNextDelegate Next { get; }
+    internal UbrkPrecedingDelegate Preceding { get; }
+    internal UbrkFollowingDelegate Following { get; }
+    internal UbrkIsBoundaryDelegate IsBoundary { get; }
     internal UbrkGetRuleStatusDelegate GetRuleStatus { get; }
     internal delegate* unmanaged[Cdecl]<IntPtr, void> ClosePtr { get; }
 
@@ -95,6 +113,12 @@ internal sealed unsafe class IcuBreakBindings
                 IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_first"));
             var next = Marshal.GetDelegateForFunctionPointer<UbrkNextDelegate>(
                 IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_next"));
+            var preceding = Marshal.GetDelegateForFunctionPointer<UbrkPrecedingDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_preceding"));
+            var following = Marshal.GetDelegateForFunctionPointer<UbrkFollowingDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_following"));
+            var isBoundary = Marshal.GetDelegateForFunctionPointer<UbrkIsBoundaryDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_isBoundary"));
             var getRuleStatus = Marshal.GetDelegateForFunctionPointer<UbrkGetRuleStatusDelegate>(
                 IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_getRuleStatus"));
             var hasBinaryProperty = Marshal.GetDelegateForFunctionPointer<UHasBinaryPropertyDelegate>(
@@ -109,6 +133,9 @@ internal sealed unsafe class IcuBreakBindings
                 setText,
                 first,
                 next,
+                preceding,
+                following,
+                isBoundary,
                 getRuleStatus,
                 hasBinaryProperty,
                 closePtr);

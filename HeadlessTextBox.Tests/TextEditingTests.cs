@@ -1,3 +1,4 @@
+using HeadlessTextBox.Editing;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Serialization;
 using HeadlessTextBox.Tests.Fixtures;
@@ -350,9 +351,10 @@ public class TextEditingTests
         manager.Redo(); // redo Move("BC") in one step
         Assert.Equal("ADEBCF", TextSerializer.Serialize(manager));
         AssertCharWidths(manager, 10f, 16f, 18f, 12f, 14f, 20f);
+        Assert.Equal(new Caret(3, 2), manager.Caret);
         var afterRedo = Assert.Single(CollectSelectionRects(manager));
-        Assert.Equal(70f, afterRedo.X);
-        Assert.Equal(0f, afterRedo.Width);
+        Assert.Equal(44f, afterRedo.X);
+        Assert.Equal(26f, afterRedo.Width);
 
         // Backward move with RTL selection also undoes/redoes in one step.
         manager.UpdateCaret(5, 2, toLeft: true); // "BC" at [3, 5)
@@ -368,9 +370,10 @@ public class TextEditingTests
         manager.Redo();
         Assert.Equal("BCADEF", TextSerializer.Serialize(manager));
         AssertCharWidths(manager, 12f, 14f, 10f, 16f, 18f, 20f);
+        Assert.Equal(new Caret(2, -2), manager.Caret);
         var afterBackwardRedo = Assert.Single(CollectSelectionRects(manager));
-        Assert.Equal(26f, afterBackwardRedo.X);
-        Assert.Equal(0f, afterBackwardRedo.Width);
+        Assert.Equal(0f, afterBackwardRedo.X);
+        Assert.Equal(26f, afterBackwardRedo.Width);
     }
 
     [Fact]
@@ -1151,7 +1154,7 @@ public class TextEditingTests
         {
             var tree = new FormatTree(new FormatPiece(format, initial.Length));
             var manager = new TextManager(initial, tree, width: 50f);
-            manager.UpdateCaret(caretStart, deleteLength, toLeft: false);
+            manager.UpdateCaret(caretStart, deleteLength, toLeft: false, snapToGrapheme: false);
 
             if (insert.Length == 0)
             {
@@ -1214,5 +1217,36 @@ public class TextEditingTests
 
         manager.Undo();
         Assert.Equal(initial, TextSerializer.Serialize(manager));
+    }
+
+    [Fact]
+    public void CaretProperty_OnTextManagerAndTextBox_TracksEditsSelectionsAndUndoRedo()
+    {
+        var format = new TestMeasurableFormat(charWidth: 10f);
+        var box = new TextBox(0f, 0f, 200f, 100f, "ABCD", new FormatTree(new FormatPiece(format, 4)));
+        var manager = box.Buffer;
+
+        Assert.Equal(new Caret(4, 0), manager.Caret);
+        Assert.Equal(manager.Caret, box.Caret);
+
+        // Pointer selection (right-to-left)
+        box.UpdateCaret(35f, 5f, 12f, 5f);
+        Assert.Equal(new Caret(3, -2), box.Caret);
+
+        // Move + Undo + Redo preserve Caret state
+        manager.Move(0);
+        Assert.Equal(new Caret(2, -2), manager.Caret);
+        Assert.Equal(manager.Caret, box.Caret);
+
+        manager.Undo();
+        Assert.Equal(new Caret(3, -2), box.Caret);
+
+        manager.Redo();
+        Assert.Equal(new Caret(2, -2), box.Caret);
+
+        // Edit collapses Caret at post-insert index
+        manager.Insert("Z".AsSpan(), format);
+        Assert.Equal(new Caret(1, 0), manager.Caret);
+        Assert.Equal("ZAD", TextSerializer.Serialize(manager));
     }
 }

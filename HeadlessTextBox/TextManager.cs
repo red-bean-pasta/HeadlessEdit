@@ -25,6 +25,7 @@ public class TextManager
     public float Width { get; private set; }
     public Locale Locale { get; private set; }
     public float Height => _document.SubTreeHeightY;
+    public Caret Caret => _caret;
     internal SourceBuffer Storage => _storage;
 
 
@@ -77,7 +78,7 @@ public class TextManager
 
 
     // Caret management
-    public int GetIndexAt(float x, float y) => VisualGlyphQuery.GetIndexAt(_document, x, y);
+    public int GetIndexAt(float x, float y) => VisualGlyphQuery.GetIndexAt(_document, _storage, Locale, x, y);
 
     public int GetIndexAt(Vector2 position) => GetIndexAt(position.X, position.Y);
 
@@ -109,13 +110,14 @@ public class TextManager
 
     /// <summary>
     /// Sets the caret anchor at <paramref name="start"/> with a non-negative selection <paramref name="length"/>
-    /// extending left (<paramref name="toLeft"/> is <see langword="true"/>) or right (<see langword="false"/>).
+    /// extending left (<paramref name="toLeft"/> is <see langword="true"/>) or right (<see langword="false"/>),
+    /// snapping to ICU extended grapheme cluster boundaries by default.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">
     /// Thrown when <paramref name="start"/> is outside <c>[0, Length]</c>, <paramref name="length"/> is negative,
     /// or the resulting selection end falls outside <c>[0, Length]</c>.
     /// </exception>
-    public void UpdateCaret(int start, int length, bool toLeft)
+    public void UpdateCaret(int start, int length, bool toLeft, bool snapToGrapheme = true)
     {
         if (start < 0 || start > _storage.Length)
             throw new ArgumentOutOfRangeException(nameof(start));
@@ -124,7 +126,25 @@ public class TextManager
         if (length < 0 || (toLeft ? length > start : length > _storage.Length - start))
             throw new ArgumentOutOfRangeException(nameof(length));
 
-        OnCaretMoved(start, toLeft ? -length : length);
+        if (!snapToGrapheme || _storage.Length == 0)
+        {
+            OnCaretMoved(start, toLeft ? -length : length);
+            return;
+        }
+
+        if (length == 0)
+        {
+            OnCaretMoved(SnapToGrapheme(start, toEnd: false), 0);
+            return;
+        }
+
+        var rawLeft = toLeft ? start - length : start;
+        var rawRight = toLeft ? start : start + length;
+        var snappedLeft = SnapToGrapheme(rawLeft, toEnd: false);
+        var snappedRight = SnapToGrapheme(rawRight, toEnd: true);
+        var snappedLength = snappedRight - snappedLeft;
+        var snappedStart = toLeft ? snappedRight : snappedLeft;
+        OnCaretMoved(snappedStart, toLeft ? -snappedLength : snappedLength);
     }
 
     public void ExtendCaret(float x, float y)
@@ -140,7 +160,8 @@ public class TextManager
         if (_caret.End <= 0)
             return;
 
-        OnCaretMoved(_caret.Start, _caret.Selection - 1);
+        var prevEnd = FindAdjacentGrapheme(_caret.End, forward: false);
+        OnCaretMoved(_caret.Start, prevEnd - _caret.Start);
     }
 
     public void ExtendCaretRight()
@@ -148,7 +169,8 @@ public class TextManager
         if (_caret.End >= _storage.Length)
             return;
 
-        OnCaretMoved(_caret.Start, _caret.Selection + 1);
+        var nextEnd = FindAdjacentGrapheme(_caret.End, forward: true);
+        OnCaretMoved(_caret.Start, nextEnd - _caret.Start);
     }
 
     public void MoveCaretLeft()
@@ -162,7 +184,7 @@ public class TextManager
         if (_caret.Start <= 0)
             return;
 
-        OnCaretMoved(_caret.Start - 1, 0);
+        OnCaretMoved(FindAdjacentGrapheme(_caret.Start, forward: false), 0);
     }
     
     public void MoveCaretRight()
@@ -176,13 +198,56 @@ public class TextManager
         if (_caret.Start >= _storage.Length)
             return;
         
-        OnCaretMoved(_caret.Start + 1, 0);
+        OnCaretMoved(FindAdjacentGrapheme(_caret.Start, forward: true), 0);
     }
     
     private void OnCaretMoved(int start, int selection)
     {
         _caret = new Caret(start, selection);
         EnforceNextUndoNew();
+    }
+
+    private int FindAdjacentGrapheme(int docIndex, bool forward)
+    {
+        var paraRange = _document.FindParagraphRange(forward ? docIndex : docIndex - 1);
+        var rented = ArrayPool<char>.Shared.Rent(paraRange.Length);
+        try
+        {
+            var paraText = rented.AsSpan(0, paraRange.Length);
+            _storage.CopyTextTo(paraRange.Start, paraRange.Length, paraText);
+            var iterator = CharacterBreakerManager.GetOrCreateForCurrentThread(Locale);
+            var localOffset = forward
+                ? iterator.Following(paraText, docIndex - paraRange.Start)
+                : iterator.Preceding(paraText, docIndex - paraRange.Start);
+            return paraRange.Start + localOffset;
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
+    private int SnapToGrapheme(int docIndex, bool toEnd)
+    {
+        if (docIndex == 0 || docIndex == _storage.Length)
+            return docIndex;
+
+        var paraRange = _document.FindParagraphRange(docIndex);
+        if (docIndex == paraRange.Start)
+            return docIndex;
+
+        var rented = ArrayPool<char>.Shared.Rent(paraRange.Length);
+        try
+        {
+            var paraText = rented.AsSpan(0, paraRange.Length);
+            _storage.CopyTextTo(paraRange.Start, paraRange.Length, paraText);
+            var iterator = CharacterBreakerManager.GetOrCreateForCurrentThread(Locale);
+            return paraRange.Start + iterator.SnapToBoundary(paraText, docIndex - paraRange.Start, toEnd);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
     }
     
     
@@ -366,30 +431,10 @@ public class TextManager
             return;
 
         var removePos = _caret.Left;
-        var removeLength = Math.Max(1, _caret.Length);
-        if (removeLength == 1)
-        {
-            RemoveSingleChar(removePos, isBackspace: false);
-            return;
-        }
-
-        var rented = ArrayPool<char>.Shared.Rent(removeLength);
-        try
-        {
-            var removed = rented.AsSpan(0, removeLength);
-            _storage.CopyTextTo(removePos, removeLength, removed);
-            using var deletedFormats = FlattenFormatPieces(
-                _storage.SliceEnumerateFormatPieces(removePos, removeLength));
-
-            _undoRedoManager.Delete(_caret, removed, deletedFormats.AsSpan(), ConsumeForceNewRecord());
-            _storage.Remove(removePos, removeLength);
-            _document = _document.Remove(removePos, removed, _storage);
-            _caret = new Caret(removePos, 0);
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(rented, clearArray: true);
-        }
+        var removeLength = _caret.Length > 0
+            ? _caret.Length
+            : FindAdjacentGrapheme(removePos, forward: true) - removePos;
+        RemoveRange(removePos, removeLength, isBackspace: false);
     }
 
     public void Backspace()
@@ -403,7 +448,41 @@ public class TextManager
         if (_caret.Left <= 0)
             return;
 
-        RemoveSingleChar(_caret.Left - 1, isBackspace: true);
+        var prevBoundary = FindAdjacentGrapheme(_caret.Left, forward: false);
+        RemoveRange(prevBoundary, _caret.Left - prevBoundary, isBackspace: true);
+    }
+
+    private void RemoveRange(int removePos, int removeLength, bool isBackspace)
+    {
+        if (removeLength == 1)
+        {
+            RemoveSingleChar(removePos, isBackspace);
+            return;
+        }
+
+        var rented = ArrayPool<char>.Shared.Rent(removeLength);
+        try
+        {
+            var removed = rented.AsSpan(0, removeLength);
+            _storage.CopyTextTo(removePos, removeLength, removed);
+            using var deletedFormats = FlattenFormatPieces(
+                _storage.SliceEnumerateFormatPieces(removePos, removeLength));
+
+            _storage.Remove(removePos, removeLength);
+            _document = _document.Remove(removePos, removed, _storage);
+
+            var forceNewRecord = ConsumeForceNewRecord();
+            if (isBackspace)
+                _undoRedoManager.Backspace(_caret, removed, deletedFormats.AsSpan(), forceNewRecord);
+            else
+                _undoRedoManager.Delete(_caret, removed, deletedFormats.AsSpan(), forceNewRecord);
+
+            _caret = new Caret(removePos, 0);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
     }
 
     private void RemoveSingleChar(int removePos, bool isBackspace)
@@ -415,14 +494,16 @@ public class TextManager
 
         var formatPiece = new FormatPiece(format!, 1);
         var formatSpan = MemoryMarshal.CreateReadOnlySpan(ref formatPiece, 1);
+
+        _storage.Remove(removePos, 1);
+        _document = _document.Remove(removePos, removed, _storage);
+
         var forceNewRecord = ConsumeForceNewRecord();
         if (isBackspace)
             _undoRedoManager.Backspace(_caret, removed, formatSpan, forceNewRecord);
         else
             _undoRedoManager.Delete(_caret, removed, formatSpan, forceNewRecord);
 
-        _storage.Remove(removePos, 1);
-        _document = _document.Remove(removePos, removed, _storage);
         _caret = new Caret(removePos, 0);
     }
 
@@ -450,8 +531,6 @@ public class TextManager
                 ? dest - movedLength
                 : dest;
 
-            _undoRedoManager.Move(originalCaret, adjustedDest, movedText, movedFormats.AsSpan());
-
             _storage.Remove(originalCaret.Left, movedLength);
             _document = _document.Remove(originalCaret.Left, movedText, _storage);
 
@@ -460,7 +539,10 @@ public class TextManager
 
             // Preserve both moved range and original selection direction.
             var movedStart = adjustedDest + (originalCaret.Start - originalCaret.Left);
-            _caret = new Caret(movedStart, originalCaret.Selection);
+            var movedCaret = new Caret(movedStart, originalCaret.Selection);
+            _undoRedoManager.Move(originalCaret, movedCaret, adjustedDest, movedText, movedFormats.AsSpan());
+
+            _caret = movedCaret;
             EnforceNextUndoNew();
         }
         finally

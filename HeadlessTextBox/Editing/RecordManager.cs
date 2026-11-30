@@ -106,6 +106,9 @@ public class RecordManager: CeiledStack<Record>
         if (CheckIfFormatChangeOnly(last))
             return false;
 
+        if (last.CaretAfter.HasValue)
+            return false;
+
         AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
         if (last.CaretBefore!.Value.Left + last.InsertedText.Length != caretBefore.Left)
             return false;
@@ -154,6 +157,9 @@ public class RecordManager: CeiledStack<Record>
         if (CheckIfFormatChangeOnly(last))
             return false;
 
+        if (last.CaretAfter.HasValue)
+            return false;
+
         AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
         if (last.CaretBefore!.Value.Left != caretBefore.Left)
             return false;
@@ -172,7 +178,8 @@ public class RecordManager: CeiledStack<Record>
             AddNewEmptyRecord(caretBefore);
         
         GetCurrentValue(out var record);
-        var position = caretBefore.Length > 0 ? caretBefore.Left : caretBefore.Start - 1;
+        var position = caretBefore.Length > 0 ? caretBefore.Left : caretBefore.Start - textRemoved.Length;
+        AssertException.ThrowIf(position < 0, "Backspace position cannot be negative.");
         var updatedRecord = record with
         {
             RemovedText = _textRecorder.ExtendBackspace(caretBefore, textRemoved, record.RemovedText),
@@ -190,6 +197,9 @@ public class RecordManager: CeiledStack<Record>
             return false;
 
         if (CheckIfFormatChangeOnly(last))
+            return false;
+
+        if (last.CaretAfter.HasValue)
             return false;
 
         AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
@@ -226,14 +236,21 @@ public class RecordManager: CeiledStack<Record>
 
     public void Move(
         Caret caretBefore,
+        Caret caretAfter,
         int destination,
         ReadOnlySpan<char> movedText,
         ReadOnlySpan<FormatPiece> movedFormats)
     {
+        AssertException.ThrowIf(
+            caretAfter.Length != movedText.Length,
+            "Move CaretAfter selection length must match moved text length.");
+
         // Move is a single undoable operation whose insert happens at a different index than
         // the delete, so bypass CheckInsertMergeable while keeping CaretBefore at the source.
         Delete(caretBefore, movedText, movedFormats, forceNewRecord: true);
         AppendInsertToCurrentRecord(new Caret(destination, 0), movedText, movedFormats);
+        GetCurrentValue(out var record);
+        UpdateCurrentRecord(record with { CaretAfter = caretAfter });
     }
 
 

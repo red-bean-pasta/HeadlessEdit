@@ -14,7 +14,5 @@ internal static unsafe class WordBreakerManager
     }
 
     internal static IcuBreakIterator GetOrCreateForCurrentThread(Locale? locale)
-        => IcuThreadCache<IcuBreakIterator>.GetOrCreate(
-            locale,
-            static loc => new IcuBreakIterator(IcuBreakIteratorType.Word, loc));
+        => IcuThreadCache.GetOrCreateWordBreaker(locale);
 }

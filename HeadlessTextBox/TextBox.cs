@@ -1,4 +1,5 @@
 using System.Numerics;
+using HeadlessTextBox.Editing;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Utils;
@@ -21,6 +22,7 @@ public class TextBox
     
     public float Width => Buffer.Width;
     public Locale Locale => Buffer.Locale;
+    public Caret Caret => Buffer.Caret;
 
 
     private TextBox(
