@@ -1,4 +1,5 @@
 using HeadlessTextBox.Utils;
+using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Positioning;
 
@@ -47,7 +48,12 @@ public static class VisualGlyphQuery
 
     public static TextRect GetCharRect(Document document, int charIndex)
     {
-        var line = document.FindLineWithIndex(charIndex);
+        ArgumentNullException.ThrowIfNull(document);
+        return GetCharRectInLine(document.FindLineWithIndex(charIndex), charIndex);
+    }
+
+    private static TextRect GetCharRectInLine(in VisualLine line, int charIndex)
+    {
         var inLineIndex = charIndex - line.StartIndex;
         var glyphs = line.Glyphs;
 
@@ -135,37 +141,63 @@ public static class VisualGlyphQuery
     /// Thrown when <paramref name="start"/> is outside <c>[0, document.Length]</c> or
     /// <paramref name="length"/> is negative or extends past <c>document.Length</c>.
     /// </exception>
-    public static SelectionRectEnumerator GetSelectionRects(Document document, int start, int length)
+    public static SelectionRectEnumerable GetSelectionRects(Document document, int start, int length)
         => new(document, start, length);
 
+    private static void ValidateSelectionRange(Document document, int start, int length)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (start < 0 || start > document.Length)
+            throw new ArgumentOutOfRangeException(nameof(start));
+        // Subtract from document.Length rather than adding start + length to avoid int overflow;
+        // bounds must be enforced upfront so MoveNext() never stalls on the final line.
+        if (length < 0 || length > document.Length - start)
+            throw new ArgumentOutOfRangeException(nameof(length));
+    }
+
+    public readonly struct SelectionRectEnumerable
+    {
+        private readonly Document _document;
+        private readonly int _start;
+        private readonly int _length;
+
+        public SelectionRectEnumerable(Document document, int start, int length)
+        {
+            ValidateSelectionRange(document, start, length);
+            _document = document;
+            _start = start;
+            _length = length;
+        }
+
+        [MustDisposeResource]
+        public SelectionRectEnumerator GetEnumerator() => new(_document, _start, _length);
+    }
+
+    [MustDisposeResource]
     public ref struct SelectionRectEnumerator
     {
         private readonly Document _document;
         private readonly int _startIndex;
         private readonly int _endIndex;
         private int _nextCharIndex;
+        private Document.VisualLineEnumerator _lineEnumerator;
 
         public TextRect Current { get; private set; }
 
         public SelectionRectEnumerator(Document document, int start, int length)
         {
-            ArgumentNullException.ThrowIfNull(document);
-            if (start < 0 || start > document.Length)
-                throw new ArgumentOutOfRangeException(nameof(start));
-            // Subtract from document.Length rather than adding start + length to avoid int overflow;
-            // bounds must be enforced upfront so MoveNext() never stalls on the final line.
-            if (length < 0 || length > document.Length - start)
-                throw new ArgumentOutOfRangeException(nameof(length));
+            ValidateSelectionRange(document, start, length);
 
             _document = document;
             _startIndex = start;
             _nextCharIndex = start;
             _endIndex = start + length;
+            _lineEnumerator = length > 0 ? document.EnumerateLines(start, length) : default;
             Current = default;
         }
 
-        public SelectionRectEnumerator GetEnumerator() => this;
-
+        // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
+        // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
         public bool MoveNext()
         {
             if (_nextCharIndex == _endIndex)
@@ -181,18 +213,24 @@ public static class VisualGlyphQuery
             if (_nextCharIndex > _endIndex)
                 return false;
 
-            var line = _document.FindLineWithIndex(_nextCharIndex);
+            AssertException.ThrowIf(
+                !_lineEnumerator.MoveNext(),
+                "Selection line enumeration ended before reaching selection end.");
+
+            var line = _lineEnumerator.Current;
             var lineEnd = line.StartIndex + line.CharLength;
             AssertException.ThrowIf(
                 lineEnd <= _nextCharIndex,
                 "Selection enumeration failed to advance past current line.");
 
-            var startX = _nextCharIndex > line.StartIndex ? GetCharRect(_document, _nextCharIndex).X : 0f;
-            var endX = _endIndex < lineEnd ? GetCharRect(_document, _endIndex).X : line.Width;
+            var startX = _nextCharIndex > line.StartIndex ? GetCharRectInLine(line, _nextCharIndex).X : 0f;
+            var endX = _endIndex < lineEnd ? GetCharRectInLine(line, _endIndex).X : line.Width;
 
             Current = new TextRect(startX, line.TopY, endX - startX, line.Height);
             _nextCharIndex = Math.Min(_endIndex, lineEnd);
             return true;
         }
+
+        public void Dispose() => _lineEnumerator.Dispose();
     }
 }

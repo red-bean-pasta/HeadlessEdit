@@ -126,13 +126,11 @@ public sealed class CanvasRenderer : IDisposable
 
     private void DrawGlyphs(SKCanvas canvas, TextBox box, SkiaFontFormat fontFormat)
     {
-        using var enumerator = box.EnumerateInScope();
         var glyphs = new List<ushort>();
         var positions = new List<SKPoint>();
 
-        while (enumerator.MoveNext())
+        foreach (var glyph in box.EnumerateInScope())
         {
-            var glyph = enumerator.Current;
             glyphs.Add((ushort)glyph.Id);
             positions.Add(new SKPoint(glyph.X + glyph.XOffset, glyph.Y + glyph.YOffset));
         }

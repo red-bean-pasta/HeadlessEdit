@@ -17,8 +17,9 @@ public record Record(
 
 // Logic grouping when add buffer fails  compactable  backspacing
 public readonly record struct TextUnit(
-    int Start, // Useful for Buffer compacting
-    int Count
+    int Start, // Start index in TextRefBuffer (useful for buffer compacting)
+    int Count, // Number of TextBufferRef entries in TextRefBuffer
+    int Length // Total character length across those Count entries
 );
 
 public readonly record struct TextBufferRef(

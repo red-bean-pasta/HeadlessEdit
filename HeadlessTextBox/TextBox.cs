@@ -63,8 +63,8 @@ public class TextBox
     { }
     
     
-    public TextBoxGlyphEnumerator EnumerateInScope() 
-        => new(X, Y, Height, Scrolled, Buffer);
+    public TextBoxGlyphEnumerable EnumerateInScope()
+        => new(X, Y, Scrolled, Buffer.EnumerateVisualGlyphs(Scrolled, Height));
 
 
     public void ChangeSize(float newWidth, float newHeight)
@@ -142,11 +142,36 @@ public class TextBox
         };
     }
 
-    public TextBoxSelectionRectEnumerator GetSelectionRects()
+    public TextBoxSelectionRectEnumerable GetSelectionRects()
         => new(X, Y, Scrolled, Buffer.GetSelectionRects());
 
-    public TextBoxSelectionRectEnumerator GetSelectionRects(int start, int length)
+    public TextBoxSelectionRectEnumerable GetSelectionRects(int start, int length)
         => new(X, Y, Scrolled, Buffer.GetSelectionRects(start, length));
+}
+
+
+public readonly struct TextBoxGlyphEnumerable
+{
+    private readonly float _boxX;
+    private readonly float _boxY;
+    private readonly float _scrolledY;
+    private readonly Document.DocumentGlyphEnumerable _glyphs;
+
+    public TextBoxGlyphEnumerable(
+        float boxX,
+        float boxY,
+        float scrolledY,
+        Document.DocumentGlyphEnumerable glyphs)
+    {
+        _boxX = boxX;
+        _boxY = boxY;
+        _scrolledY = scrolledY;
+        _glyphs = glyphs;
+    }
+
+    [MustDisposeResource]
+    public TextBoxGlyphEnumerator GetEnumerator()
+        => new(_boxX, _boxY, _scrolledY, _glyphs.GetEnumerator());
 }
 
 
@@ -164,14 +189,13 @@ public ref struct TextBoxGlyphEnumerator
     public TextBoxGlyphEnumerator(
         float boxX,
         float boxY,
-        float height,
         float scrolledY,
-        TextManager textManager)
+        Document.DocumentGlyphEnumerator glyphEnumerator)
     {
         _boxX = boxX;
         _boxY = boxY;
         _scrolledY = scrolledY;
-        _glyphEnumerator = textManager.EnumerateVisualGlyphs(scrolledY, height);
+        _glyphEnumerator = glyphEnumerator;
     }
 
     // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
@@ -192,6 +216,32 @@ public ref struct TextBoxGlyphEnumerator
 }
 
 
+public readonly struct TextBoxSelectionRectEnumerable
+{
+    private readonly float _boxX;
+    private readonly float _boxY;
+    private readonly float _scrolledY;
+    private readonly VisualGlyphQuery.SelectionRectEnumerable _rects;
+
+    public TextBoxSelectionRectEnumerable(
+        float boxX,
+        float boxY,
+        float scrolledY,
+        VisualGlyphQuery.SelectionRectEnumerable rects)
+    {
+        _boxX = boxX;
+        _boxY = boxY;
+        _scrolledY = scrolledY;
+        _rects = rects;
+    }
+
+    [MustDisposeResource]
+    public TextBoxSelectionRectEnumerator GetEnumerator()
+        => new(_boxX, _boxY, _scrolledY, _rects.GetEnumerator());
+}
+
+
+[MustDisposeResource]
 public ref struct TextBoxSelectionRectEnumerator
 {
     private readonly float _boxX;
@@ -214,8 +264,8 @@ public ref struct TextBoxSelectionRectEnumerator
         _rectEnumerator = rectEnumerator;
     }
 
-    public TextBoxSelectionRectEnumerator GetEnumerator() => this;
-
+    // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
+    // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
     public bool MoveNext() => _rectEnumerator.MoveNext();
 
     private TextRect GetCurrentValue()
@@ -227,4 +277,6 @@ public ref struct TextBoxSelectionRectEnumerator
             Y = raw.Y + _boxY - _scrolledY
         };
     }
+
+    public void Dispose() => _rectEnumerator.Dispose();
 }

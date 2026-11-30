@@ -30,6 +30,7 @@ public class LineManager
 
         var xOffset = 0;
         ref var lastLine = ref LastLine;
+        var previousHeight = lastLine.Height;
         if (extent.GlyphLength > 0 && lastLine.GlyphLength == 0)
         {
             var leftBearing = GetFirstCharLeftBearing(extent);
@@ -37,14 +38,15 @@ public class LineManager
         }
         lastLine.Append(extent, xOffset);
 
-        Height = CalculateHeight();
+        Height += lastLine.Height - previousHeight;
     }
 
     public void Append(int newLineLength, FontExtents fontExtents)
     {
         ref var lastLine = ref LastLine;
+        var previousHeight = lastLine.Height;
         lastLine.Append(newLineLength, fontExtents);
-        Height = CalculateHeight();
+        Height += lastLine.Height - previousHeight;
     }
 
     
@@ -100,11 +102,21 @@ public class LineManager
     
     public void InvalidateAndRemoveLines(int lineIndex, int length = -1)
     {
-        if (length < 0) 
+        if (lineIndex < 0 || lineIndex > _lines.Count)
+            throw new ArgumentOutOfRangeException(nameof(lineIndex));
+
+        if (length < 0)
             length = _lines.Count - lineIndex;
-        
+        else if (length > _lines.Count - lineIndex)
+            throw new ArgumentOutOfRangeException(nameof(length));
+
+        var removedHeight = 0;
+        for (var i = lineIndex; i < lineIndex + length; i++)
+            removedHeight += _lines[i].Height;
+
         _lines.RemoveRange(lineIndex, length);
-        Height = CalculateHeight();
+        Height -= removedHeight;
+        Debug.Assert(Height >= 0);
     }
 
 
@@ -128,15 +140,6 @@ public class LineManager
         }
         
         throw new ArgumentException($"Unknown format type: {metadata.Format.GetType().Name}");
-    }
-    
-    
-    private int CalculateHeight()
-    {
-        var total = 0;
-        for (var i = 0; i < _lines.Count; i++)
-            total += _lines[i].Height;
-        return total;
     }
 }
 

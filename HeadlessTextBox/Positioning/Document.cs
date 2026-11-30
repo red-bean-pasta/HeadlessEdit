@@ -50,26 +50,49 @@ public class Document : Node<Paragraph>
         FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
         ArgumentNullException.ThrowIfNull(doc);
 
-        Document? result = null;
+        var docRef = doc[..];
+        using var paragraphs = new RentedList<Paragraph>(16);
+        foreach (var slice in docRef.GetTextSpan().EnumerateNewLines())
+            paragraphs.Add(Paragraph.Build(width, docRef.Slice(slice), locale));
 
-        foreach (var slice in doc[..].GetTextSpan().EnumerateNewLines())
-        {
-            var paragraph = Paragraph.Build(width, doc.Slice(slice), locale);
+        AssertException.ThrowIf(
+            paragraphs.Count == 0,
+            "Document.Build expected at least one paragraph.");
 
-            if (result is null)
-                result = new Document(paragraph, width, locale);
-            else
-                result = (Document)result.AppendAndBalance(paragraph);
-        }
+        return BuildBalanced(paragraphs.AsSpan(), width, locale);
+    }
 
-        Debug.Assert(result is not null);
-        return result;
+    private static Document BuildBalanced(
+        ReadOnlySpan<Paragraph> paragraphs,
+        float width,
+        Locale? locale)
+    {
+        Debug.Assert(paragraphs.Length > 0);
+        var mid = paragraphs.Length / 2;
+        var left = mid > 0
+            ? BuildBalanced(paragraphs[..mid], width, locale)
+            : null;
+        var right = mid + 1 < paragraphs.Length
+            ? BuildBalanced(paragraphs[(mid + 1)..], width, locale)
+            : null;
+        return new Document(paragraphs[mid], width, locale, left, right);
     }
 
 
-    [MustDisposeResource]
-    public DocumentGlyphEnumerator SliceEnumerateVisualGlyphs(float startHeight, float spanHeight) 
+    public DocumentGlyphEnumerable SliceEnumerateVisualGlyphs(float startHeight, float spanHeight)
         => new(this, startHeight, spanHeight);
+
+    internal VisualLineEnumerator EnumerateLines(int start, int length)
+        => new(this, start, length);
+
+    private static void ValidateVisualGlyphRange(Document document, float startHeight, float spanHeight)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (!(startHeight >= 0f))
+            throw new ArgumentOutOfRangeException(nameof(startHeight));
+        if (!(spanHeight >= 0f))
+            throw new ArgumentOutOfRangeException(nameof(spanHeight));
+    }
 
     public VisualLine FindLineWithHeight(float y)
     {
@@ -122,7 +145,7 @@ public class Document : Node<Paragraph>
         if (length == 0)
             return this;
 
-        if (SplitsCrLf(start, start + length, doc) || HasNewLine(doc.Slice(start, length).GetTextSpan()))
+        if (SplitsCrLf(start, start + length, doc) || HasNewLine(doc, start, length))
             return RebuildParagraphRange(start, removedLength: 0, insertedLength: length, doc);
 
         return InsertInLine(start, length, doc);
@@ -171,39 +194,64 @@ public class Document : Node<Paragraph>
         if (length == 0)
             return this;
 
-        var result = this;
-        var remaining = length;
-        var pos = start;
-        while (remaining > 0)
+        UpdateFormatRange(start, length, nodeDocOffset: 0, doc);
+
+        if (start + length == SubTreeLength)
+            RefreshTrailingEmptyParagraph(doc);
+
+        return this;
+    }
+
+    private void UpdateFormatRange(int start, int length, int nodeDocOffset, SourceBuffer doc)
+    {
+        var (leftSlice, middleSlice, rightSlice) = DivideRange(start, length);
+
+        if (leftSlice.Length > 0)
         {
-            var (paragraph, inParaIndex) = result.Find(pos);
-            var paraStart = pos - inParaIndex;
-            paragraph.Update(_width, doc.Slice(paraStart, paragraph.Length), inParaIndex, _locale);
-            result = (Document)result.ReplaceAndBalance(paragraph, paraStart);
-            var consumed = paragraph.Length - inParaIndex;
+            Debug.Assert(LeftSubNode is not null);
+            ((Document)LeftSubNode).UpdateFormatRange(leftSlice.Start, leftSlice.Length, nodeDocOffset, doc);
+        }
+
+        if (middleSlice.Length > 0)
+        {
+            var paraStart = nodeDocOffset + LeftLength;
+            var inParaIndex = middleSlice.Start - LeftLength;
+            var previousLength = Value.Length;
+            Value.Update(_width, doc.Slice(paraStart, Value.Length), inParaIndex, _locale);
             AssertException.ThrowIf(
-                consumed <= 0,
-                "Document.UpdateFormat failed to advance across paragraphs.");
-            pos += consumed;
-            remaining -= consumed;
+                Value.Length != previousLength,
+                "Document.UpdateFormat must not change paragraph length.");
         }
 
-        if (start + length == result.SubTreeLength)
+        if (rightSlice.Length > 0)
         {
-            // A trailing empty paragraph after a final newline has length 0, so the loop above stops
-            // before visiting it; refresh it because its line height comes from TryGetFormatAt(Length).
-            var (trailingParagraph, trailingIndex) = result.Find(result.SubTreeLength);
-            if (trailingParagraph.Length == 0)
-            {
-                AssertException.ThrowIf(
-                    trailingIndex != 0,
-                    "Trailing empty paragraph must have relative index 0.");
-                trailingParagraph.Update(_width, doc.Slice(result.SubTreeLength, 0), 0, _locale);
-                result = (Document)result.ReplaceAndBalance(trailingParagraph, result.SubTreeLength);
-            }
+            Debug.Assert(RightSubNode is not null);
+            ((Document)RightSubNode).UpdateFormatRange(
+                rightSlice.Start - BeforeRightLength,
+                rightSlice.Length,
+                nodeDocOffset + BeforeRightLength,
+                doc);
         }
 
-        return result;
+        CalculateHeight();
+    }
+
+    private void RefreshTrailingEmptyParagraph(SourceBuffer doc)
+    {
+        // A trailing empty paragraph after a final newline has length 0, so UpdateFormatRange stops
+        // before visiting it; refresh it because its line height comes from TryGetFormatAt(Length).
+        if (RightSubNode is not null)
+        {
+            ((Document)RightSubNode).RefreshTrailingEmptyParagraph(doc);
+            CalculateHeight();
+            return;
+        }
+
+        if (Value.Length == 0)
+        {
+            Value.Update(_width, doc.Slice(doc.Length, 0), 0, _locale);
+            CalculateHeight();
+        }
     }
 
     internal Slice FindParagraphRange(int charIndex)
@@ -297,12 +345,13 @@ public class Document : Node<Paragraph>
         if (rebuiltLength > 0 || isAtEndOfDocument)
         {
             var insertOffset = rangeStart;
-            foreach (var slice in doc.Slice(rangeStart, rebuiltLength).GetTextSpan().EnumerateNewLines())
+            var rebuiltRef = doc.Slice(rangeStart, rebuiltLength);
+            foreach (var slice in rebuiltRef.GetTextSpan().EnumerateNewLines())
             {
                 if (!isAtEndOfDocument && slice.Length == 0)
                     continue;
 
-                var paragraph = Paragraph.Build(_width, doc.Slice(rangeStart + slice.Start, slice.Length), _locale);
+                var paragraph = Paragraph.Build(_width, rebuiltRef.Slice(slice), _locale);
                 document = document is null
                     ? new Document(paragraph, _width, _locale)
                     : (Document)document.InsertAndBalance(insertOffset, paragraph);
@@ -386,6 +435,18 @@ public class Document : Node<Paragraph>
 
     private static bool HasNewLine(ReadOnlySpan<char> text) => text.IndexNewLine() >= 0;
 
+    private static bool HasNewLine(SourceBuffer doc, int start, int length)
+    {
+        using var enumerator = doc.SliceEnumerateText(start, length);
+        while (enumerator.MoveNext())
+        {
+            if (enumerator.Current.IndexNewLine() >= 0)
+                return true;
+        }
+
+        return false;
+    }
+
 
     private (int Start, int ParaTopScaledY, Paragraph Paragraph) FindParagraphWithHeight(int scaledY)
     {
@@ -428,6 +489,24 @@ public class Document : Node<Paragraph>
     }
 
 
+    public readonly struct DocumentGlyphEnumerable
+    {
+        private readonly Document _document;
+        private readonly float _startHeight;
+        private readonly float _spanHeight;
+
+        public DocumentGlyphEnumerable(Document document, float startHeight, float spanHeight)
+        {
+            ValidateVisualGlyphRange(document, startHeight, spanHeight);
+            _document = document;
+            _startHeight = startHeight;
+            _spanHeight = spanHeight;
+        }
+
+        [MustDisposeResource]
+        public DocumentGlyphEnumerator GetEnumerator() => new(_document, _startHeight, _spanHeight);
+    }
+
     [MustDisposeResource]
     public ref struct DocumentGlyphEnumerator
     {
@@ -440,10 +519,7 @@ public class Document : Node<Paragraph>
         
         public DocumentGlyphEnumerator(Document document, float startHeight, float spanHeight)
         {
-            if (!(startHeight >= 0f))
-                throw new ArgumentOutOfRangeException(nameof(startHeight));
-            if (!(spanHeight >= 0f))
-                throw new ArgumentOutOfRangeException(nameof(spanHeight));
+            ValidateVisualGlyphRange(document, startHeight, spanHeight);
 
             if (startHeight > document.SubTreeHeightY)
             {
@@ -492,5 +568,114 @@ public class Document : Node<Paragraph>
         }
         
         public void Dispose() => _paragraphEnumerator.Dispose();
+    }
+
+    [MustDisposeResource]
+    internal ref struct VisualLineEnumerator
+    {
+        private Paragraph? _currentParagraph;
+        private int _lineIndex;
+        private int _lineStartIndex;
+        private int _lineTopScaledY;
+        private readonly int _endIndex;
+        private bool _started;
+        private NodeEnumerator _paragraphEnumerator;
+
+        public VisualLine Current
+        {
+            get
+            {
+                if (!_started || _currentParagraph is null)
+                    throw new InvalidOperationException("Enumerator is not positioned on a valid element.");
+
+                return new VisualLine(
+                    _currentParagraph.Lines.Slice(_lineIndex, 1),
+                    _lineStartIndex,
+                    _lineTopScaledY,
+                    LayoutScale.Factor);
+            }
+        }
+
+        public VisualLineEnumerator(Document document, int start, int length)
+        {
+            ArgumentNullException.ThrowIfNull(document);
+            WeightedTreeBounds.ValidateRange(start, length, document.SubTreeLength, nameof(start), nameof(length));
+
+            if (length == 0)
+            {
+                _currentParagraph = null;
+                _lineIndex = 0;
+                _lineStartIndex = 0;
+                _lineTopScaledY = 0;
+                _endIndex = 0;
+                _started = false;
+                _paragraphEnumerator = default;
+                return;
+            }
+
+            var (startPara, inParaIndex, paraTopScaledY) = document.FindParagraphWithIndex(start);
+            var paraStart = start - inParaIndex;
+            var (startLineIndex, inLineIndex, lineTopInParaScaledY) = startPara.FindLineLocationWithIndex(inParaIndex);
+
+            _currentParagraph = startPara;
+            _lineIndex = startLineIndex;
+            _lineStartIndex = start - inLineIndex;
+            _lineTopScaledY = paraTopScaledY + lineTopInParaScaledY;
+            _endIndex = start + length;
+            _started = false;
+
+            // Start the tree enumerator at the next paragraph boundary through the end of the document
+            // so NodeEnumerator never sees a partial paragraph and never invokes Paragraph.Split.
+            var nextParaStart = paraStart + startPara.Length;
+            _paragraphEnumerator = nextParaStart < _endIndex
+                ? document.GetEnumerator(nextParaStart, document.SubTreeLength - nextParaStart)
+                : default;
+        }
+
+        // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
+        // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
+        public bool MoveNext()
+        {
+            if (_currentParagraph is null)
+                return false;
+
+            if (!_started)
+            {
+                _started = true;
+                return true;
+            }
+
+            var currentLine = _currentParagraph.Lines[_lineIndex];
+            AssertException.ThrowIf(
+                currentLine.CharLength <= 0,
+                "Document line enumeration encountered a zero-length line mid-range.");
+
+            _lineStartIndex += currentLine.CharLength;
+            _lineTopScaledY += currentLine.Height;
+
+            if (_lineStartIndex >= _endIndex)
+            {
+                _currentParagraph = null;
+                return false;
+            }
+
+            _lineIndex++;
+            if (_lineIndex < _currentParagraph.Lines.Length)
+                return true;
+
+            var moved = _paragraphEnumerator.MoveNext();
+            AssertException.ThrowIf(!moved, "Document line enumeration ended before reaching range end.");
+            var nextPara = _paragraphEnumerator.Current;
+            AssertException.ThrowIf(nextPara.Lines.Length == 0, "Document paragraph contains no visual lines.");
+            _currentParagraph = nextPara;
+            _lineIndex = 0;
+            return true;
+        }
+
+        public void Dispose()
+        {
+            _currentParagraph = null;
+            _paragraphEnumerator.Dispose();
+        }
     }
 }

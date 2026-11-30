@@ -73,6 +73,11 @@ public class Paragraph: IBranch<Paragraph>
     }
     
     
+    internal ReadOnlySpan<Line> Lines => _lineManager.LinesAsSpan;
+
+    internal (int LineIndex, int InLineIndex, int TopScaledY) FindLineLocationWithIndex(int charIndex)
+        => _lineManager.FindLineWithIndex(charIndex);
+
     public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.LinesAsSpan);
 
     internal VisualGlyphEnumerator GetEnumerator(int baseScaledY) => new(_lineManager.LinesAsSpan, baseScaledY);

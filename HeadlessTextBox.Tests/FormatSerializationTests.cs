@@ -347,8 +347,7 @@ public class FormatSerializationTests
             Assert.Equal(12f, restoredManager.GetCharRect(2).Width);
 
             var glyphCount = 0;
-            using var glyphs = restoredManager.EnumerateVisualGlyphs(0f, restoredManager.Height);
-            while (glyphs.MoveNext())
+            foreach (var _ in restoredManager.EnumerateVisualGlyphs(0f, restoredManager.Height))
                 glyphCount++;
             Assert.Equal(text.Length, glyphCount);
         }

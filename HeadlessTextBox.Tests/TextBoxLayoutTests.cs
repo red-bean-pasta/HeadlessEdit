@@ -29,19 +29,13 @@ public class TextBoxLayoutTests
     {
         var box = CreateTextBox("Hello World", width: 300f, height: 100f, x: 0f, y: 0f);
 
-        using (var initialEnum = box.EnumerateInScope())
-        {
-            Assert.True(initialEnum.MoveNext());
-            Assert.Equal(0f, initialEnum.Current.X);
-        }
+        Assert.True(TryGetFirstGlyph(box, out var initialGlyph));
+        Assert.Equal(0f, initialGlyph.X);
 
         box.ChangePosition(50f, 100f);
 
-        using (var shiftedEnum = box.EnumerateInScope())
-        {
-            Assert.True(shiftedEnum.MoveNext());
-            Assert.Equal(50f, shiftedEnum.Current.X);
-        }
+        Assert.True(TryGetFirstGlyph(box, out var shiftedGlyph));
+        Assert.Equal(50f, shiftedGlyph.X);
     }
 
     [Fact]
@@ -66,34 +60,22 @@ public class TextBoxLayoutTests
         var text = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6";
         var box = CreateTextBox(text, width: 200f, height: 40f, x: 0f, y: 0f);
 
-        float initialY;
-        using (var initialEnum = box.EnumerateInScope())
-        {
-            Assert.True(initialEnum.MoveNext());
-            initialY = initialEnum.Current.Y;
-        }
+        Assert.True(TryGetFirstGlyph(box, out var initialGlyph));
+        var initialY = initialGlyph.Y;
 
         // Scroll half a line down: Line 1's first glyph shifts upward by 10px.
         box.Scroll(10f);
 
-        float halfScrolledY;
-        using (var halfScrolledEnum = box.EnumerateInScope())
-        {
-            Assert.True(halfScrolledEnum.MoveNext());
-            halfScrolledY = halfScrolledEnum.Current.Y;
-        }
+        Assert.True(TryGetFirstGlyph(box, out var halfScrolledGlyph));
+        var halfScrolledY = halfScrolledGlyph.Y;
 
         Assert.Equal(initialY - 10f, halfScrolledY);
 
         // Scroll another 10px (20px total = 1 line height): Line 2 moves to the top of the viewport.
         box.Scroll(10f);
 
-        float lineScrolledY;
-        using (var scrolledEnum = box.EnumerateInScope())
-        {
-            Assert.True(scrolledEnum.MoveNext());
-            lineScrolledY = scrolledEnum.Current.Y;
-        }
+        Assert.True(TryGetFirstGlyph(box, out var scrolledGlyph));
+        var lineScrolledY = scrolledGlyph.Y;
 
         Assert.Equal(initialY, lineScrolledY);
         Assert.Equal(-20f, box.GetCharRect(0).Y);
@@ -199,11 +181,8 @@ public class TextBoxLayoutTests
         Assert.Equal(60f, box.Buffer.Height);
 
         var glyphCount = 0;
-        using (var enumerator = box.EnumerateInScope())
-        {
-            while (enumerator.MoveNext())
-                glyphCount++;
-        }
+        foreach (var _ in box.EnumerateInScope())
+            glyphCount++;
 
         Assert.Equal(10, glyphCount);
 
@@ -276,11 +255,8 @@ public class TextBoxLayoutTests
 
         Assert.Equal(60f, multiBox.Buffer.Height);
         var glyphCount = 0;
-        using (var enumerator = multiBox.EnumerateInScope())
-        {
-            while (enumerator.MoveNext())
-                glyphCount++;
-        }
+        foreach (var _ in multiBox.EnumerateInScope())
+            glyphCount++;
 
         Assert.Equal(12, glyphCount);
         var multiEndRect = multiBox.GetCharRect(multiNewLine.Length);
@@ -295,10 +271,7 @@ public class TextBoxLayoutTests
     {
         var emptyBox = CreateTextBox(string.Empty, width: 200f, height: 100f, x: 0f, y: 0f);
         Assert.Equal(0f, emptyBox.Buffer.Height);
-        using (var emptyEnum = emptyBox.EnumerateInScope())
-        {
-            Assert.False(emptyEnum.MoveNext());
-        }
+        Assert.False(TryGetFirstGlyph(emptyBox, out _));
 
         var emptyRect = emptyBox.GetCharRect(0);
         Assert.Equal(0f, emptyRect.X);
@@ -318,11 +291,8 @@ public class TextBoxLayoutTests
 
         var spaceBox = CreateTextBox("   ", width: 200f, height: 100f, x: 0f, y: 0f);
         var spaceGlyphCount = 0;
-        using (var spaceEnum = spaceBox.EnumerateInScope())
-        {
-            while (spaceEnum.MoveNext())
-                spaceGlyphCount++;
-        }
+        foreach (var _ in spaceBox.EnumerateInScope())
+            spaceGlyphCount++;
         Assert.Equal(3, spaceGlyphCount);
         Assert.True(spaceBox.GetCharRect(0).Width > 0f);
 
@@ -354,19 +324,15 @@ public class TextBoxLayoutTests
         var box = CreateTextBox("A\n\nB", width: 200f, height: 100f, x: 0f, y: 0f);
 
         var ys = new List<float>();
-        using (var enumerator = box.EnumerateInScope())
-        {
-            while (enumerator.MoveNext())
-                ys.Add(enumerator.Current.Y);
-        }
+        foreach (var glyph in box.EnumerateInScope())
+            ys.Add(glyph.Y);
 
         Assert.Equal(2, ys.Count);
         Assert.Equal(40f, ys[1] - ys[0]);
 
         // Starting enumeration mid-document preserves the starting paragraph's document Y offset.
-        using var sliceEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: 40f, spanHeight: 20f);
-        Assert.True(sliceEnum.MoveNext());
-        Assert.Equal(ys[1], sliceEnum.Current.Y);
+        Assert.True(TryGetFirstGlyph(box.Buffer, startHeight: 40f, spanHeight: 20f, out var sliceGlyph));
+        Assert.Equal(ys[1], sliceGlyph.Y);
     }
 
     [Fact]
@@ -475,42 +441,32 @@ public class TextBoxLayoutTests
     {
         var box = CreateTextBox("A\n\nB", width: 200f, height: 100f, x: 0f, y: 0f);
 
-        float exactY;
-        using (var exactEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: 40f, spanHeight: 20f))
-        {
-            Assert.True(exactEnum.MoveNext());
-            exactY = exactEnum.Current.Y;
-        }
+        Assert.True(TryGetFirstGlyph(box.Buffer, startHeight: 40f, spanHeight: 20f, out var exactGlyph));
+        var exactY = exactGlyph.Y;
 
-        using (var fractionalEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: 40.3f, spanHeight: 20f))
-        {
-            Assert.True(fractionalEnum.MoveNext());
-            Assert.Equal(exactY, fractionalEnum.Current.Y);
-        }
+        Assert.True(TryGetFirstGlyph(box.Buffer, startHeight: 40.3f, spanHeight: 20f, out var fractionalGlyph));
+        Assert.Equal(exactY, fractionalGlyph.Y);
 
-        using (var pastEndEnum = box.Buffer.EnumerateVisualGlyphs(startHeight: box.Buffer.Height + 10f, spanHeight: 20f))
-        {
-            Assert.False(pastEndEnum.MoveNext());
-        }
+        Assert.False(TryGetFirstGlyph(box.Buffer, startHeight: box.Buffer.Height + 10f, spanHeight: 20f, out _));
 
         Assert.Equal(2, CountVisualGlyphs(box.Buffer, 0f, float.MaxValue));
         Assert.Equal(2, CountVisualGlyphs(box.Buffer, 0f, float.PositiveInfinity));
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            using var _ = box.Buffer.EnumerateVisualGlyphs(startHeight: -1f, spanHeight: 10f);
+            _ = box.Buffer.EnumerateVisualGlyphs(startHeight: -1f, spanHeight: 10f);
         });
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            using var _ = box.Buffer.EnumerateVisualGlyphs(startHeight: 0f, spanHeight: -1f);
+            _ = box.Buffer.EnumerateVisualGlyphs(startHeight: 0f, spanHeight: -1f);
         });
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            using var _ = box.Buffer.EnumerateVisualGlyphs(startHeight: float.NaN, spanHeight: 10f);
+            _ = box.Buffer.EnumerateVisualGlyphs(startHeight: float.NaN, spanHeight: 10f);
         });
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            using var _ = box.Buffer.EnumerateVisualGlyphs(startHeight: 0f, spanHeight: float.NaN);
+            _ = box.Buffer.EnumerateVisualGlyphs(startHeight: 0f, spanHeight: float.NaN);
         });
     }
 
@@ -661,10 +617,33 @@ public class TextBoxLayoutTests
     private static int CountVisualGlyphs(TextManager manager, float startHeight, float spanHeight)
     {
         var count = 0;
-        using var enumerator = manager.EnumerateVisualGlyphs(startHeight, spanHeight);
-        while (enumerator.MoveNext())
+        foreach (var _ in manager.EnumerateVisualGlyphs(startHeight, spanHeight))
             count++;
         return count;
+    }
+
+    private static bool TryGetFirstGlyph(TextBox box, out VisualGlyph firstGlyph)
+    {
+        foreach (var glyph in box.EnumerateInScope())
+        {
+            firstGlyph = glyph;
+            return true;
+        }
+
+        firstGlyph = default;
+        return false;
+    }
+
+    private static bool TryGetFirstGlyph(TextManager manager, float startHeight, float spanHeight, out VisualGlyph firstGlyph)
+    {
+        foreach (var glyph in manager.EnumerateVisualGlyphs(startHeight, spanHeight))
+        {
+            firstGlyph = glyph;
+            return true;
+        }
+
+        firstGlyph = default;
+        return false;
     }
 
     private static int CountSelectionRects(TextBox box, int start, int length)
@@ -822,5 +801,246 @@ public class TextBoxLayoutTests
             width: float.MaxValue);
         Assert.Equal(20f, wideManager.Height);
         Assert.Equal(100f, wideManager.GetCharRect(10).X);
+    }
+
+    [Fact]
+    public void LineManager_IncrementalHeight_TracksAppendAndInvalidateAndValidatesBounds()
+    {
+        var small = new TestMeasurableFormat(charWidth: 10f, ascender: 8f, descender: 2f, lineGap: 0f);
+        var tall = new TestMeasurableFormat(charWidth: 10f, ascender: 14f, descender: 6f, lineGap: 0f);
+        var huge = new TestMeasurableFormat(charWidth: 10f, ascender: 20f, descender: 10f, lineGap: 0f);
+
+        var manager = new LineManager();
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("ab".AsSpan(), small, LayoutScale.Factor));
+        Assert.Equal(SumHeights(manager), manager.Height);
+
+        // Appending a taller extent on the same line increases Height by the delta only.
+        manager.Append(MeasurableFormatHelper.Calculate("cd".AsSpan(), tall, LayoutScale.Factor));
+        Assert.Equal(SumHeights(manager), manager.Height);
+
+        manager.Append(1, MeasurableFormatHelper.CalculateFontExtents(huge, LayoutScale.Factor));
+        Assert.Equal(SumHeights(manager), manager.Height);
+
+        // Add lines 1, 2, 3 with distinct heights.
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("ef".AsSpan(), small, LayoutScale.Factor));
+        manager.Append(1, MeasurableFormatHelper.CalculateFontExtents(small, LayoutScale.Factor));
+
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("gh".AsSpan(), huge, LayoutScale.Factor));
+        manager.Append(1, MeasurableFormatHelper.CalculateFontExtents(huge, LayoutScale.Factor));
+
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("ij".AsSpan(), tall, LayoutScale.Factor));
+        Assert.Equal(SumHeights(manager), manager.Height);
+
+        // Middle removal
+        manager.InvalidateAndRemoveLines(1, 2);
+        Assert.Equal(2, manager.Lines.Count);
+        Assert.Equal(SumHeights(manager), manager.Height);
+
+        // Out-of-bounds validation does not mutate Height
+        var heightBeforeInvalid = manager.Height;
+        Assert.Throws<ArgumentOutOfRangeException>("lineIndex", () => manager.InvalidateAndRemoveLines(-1, 1));
+        Assert.Throws<ArgumentOutOfRangeException>("lineIndex", () => manager.InvalidateAndRemoveLines(3, 1));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => manager.InvalidateAndRemoveLines(1, 2));
+        Assert.Equal(heightBeforeInvalid, manager.Height);
+
+        // Tail and full removal
+        manager.InvalidateAndRemoveLines(1);
+        Assert.Single(manager.Lines);
+        Assert.Equal(SumHeights(manager), manager.Height);
+
+        manager.InvalidateAndRemoveLines(0);
+        Assert.Empty(manager.Lines);
+        Assert.Equal(0, manager.Height);
+
+        static int SumHeights(LineManager lm)
+        {
+            var sum = 0;
+            for (var i = 0; i < lm.Lines.Count; i++)
+                sum += lm.Lines[i].Height;
+            return sum;
+        }
+    }
+
+    [Fact]
+    public void Document_BuildInsertAndUpdateFormat_PreserveStructureAndTrailingEmptyParagraph()
+    {
+        var small = new TestMeasurableFormat(charWidth: 10f, ascender: 8f, descender: 2f, lineGap: 0f);
+        var tall = new TestMeasurableFormat(charWidth: 10f, ascender: 24f, descender: 6f, lineGap: 0f);
+
+        foreach (var paragraphCount in new[] { 1, 2, 3, 4, 15, 256 })
+        {
+            var paragraphs = new string[paragraphCount];
+            for (var i = 0; i < paragraphCount; i++)
+                paragraphs[i] = $"P{i}";
+            var text = string.Join('\n', paragraphs);
+            var buffer = new SourceBuffer(text, new FormatTree(new FormatPiece(small, text.Length)));
+            var doc = Document.Build(400f, buffer);
+
+            Assert.Equal(text.Length, doc.Length);
+            Assert.Equal(paragraphCount * 10f, doc.SubTreeHeightY);
+
+            var offset = 0;
+            for (var i = 0; i < paragraphCount; i++)
+            {
+                var line = doc.FindLineWithIndex(offset);
+                Assert.Equal(offset, line.StartIndex);
+                Assert.Equal(i * 10f, line.TopY);
+                var byHeight = doc.FindLineWithHeight(i * 10f);
+                Assert.Equal(offset, byHeight.StartIndex);
+                offset += paragraphs[i].Length + 1;
+            }
+
+            var glyphCount = 0;
+            foreach (var _ in doc.SliceEnumerateVisualGlyphs(0f, doc.SubTreeHeightY))
+                glyphCount++;
+            Assert.Equal(text.Replace("\n", string.Empty).Length, glyphCount);
+        }
+
+        // Document.Insert across multi-chunk TextAddBuffer (70,000 chars) without and with newline.
+        var chunkBuffer = new SourceBuffer("AB", new FormatTree(new FormatPiece(small, 2)));
+        var chunkDoc = Document.Build(float.MaxValue, chunkBuffer);
+
+        var largeNoNewline = new string('x', 70_000);
+        chunkBuffer.Insert(1, largeNoNewline.AsSpan(), small);
+        chunkDoc = chunkDoc.Insert(1, largeNoNewline.Length, chunkBuffer);
+        Assert.Equal(70_002, chunkDoc.Length);
+        Assert.Equal(10f, chunkDoc.SubTreeHeightY);
+
+        var largeWithNewline = new string('y', 35_000) + "\n" + new string('z', 35_000);
+        chunkBuffer.Insert(35_001, largeWithNewline.AsSpan(), small);
+        chunkDoc = chunkDoc.Insert(35_001, largeWithNewline.Length, chunkBuffer);
+        Assert.Equal(70_002 + largeWithNewline.Length, chunkDoc.Length);
+        Assert.Equal(20f, chunkDoc.SubTreeHeightY);
+        Assert.Equal(10f, chunkDoc.FindLineWithIndex(70_003).TopY);
+
+        // Document.UpdateFormat across multiple paragraphs ending at Document.Length with a trailing '\n' empty paragraph.
+        var trailingText = "AA\nBB\nCC\n";
+        var trailingBuffer = new SourceBuffer(trailingText, new FormatTree(new FormatPiece(small, trailingText.Length)));
+        var trailingDoc = Document.Build(300f, trailingBuffer);
+        Assert.Equal(40f, trailingDoc.SubTreeHeightY);
+        Assert.Equal(10f, VisualGlyphQuery.GetCharRect(trailingDoc, trailingText.Length).Height);
+
+        trailingBuffer.ChangeFormat(3, trailingText.Length - 3, tall);
+        trailingDoc = trailingDoc.UpdateFormat(3, trailingText.Length - 3, trailingBuffer);
+        Assert.Equal(10f + 30f + 30f + 30f, trailingDoc.SubTreeHeightY);
+        var trailingCaretRect = VisualGlyphQuery.GetCharRect(trailingDoc, trailingText.Length);
+        Assert.Equal(70f, trailingCaretRect.Y);
+        Assert.Equal(30f, trailingCaretRect.Height);
+    }
+
+    [Fact]
+    public void SelectionRectAndGlyphEnumerables_SupportReiterationEarlyBreakAndMatchGetCharRect()
+    {
+        var format = new TestMeasurableFormat(charWidth: 10f);
+        var cases = new[]
+        {
+            ("SingleLine", 200f, 0, 10),
+            ("WrappedParagraphAcrossThreeLines", 50f, 3, 25),
+            ("Line 1\n\nLine 2\r\nLine 3\n", 45f, 2, 18),
+            ("CollapsedAtMiddle", 200f, 4, 0),
+            (string.Empty, 200f, 0, 0)
+        };
+
+        foreach (var (text, width, start, length) in cases)
+        {
+            var box = CreateTextBox(text, width: width, height: 100f, x: 5f, y: 15f);
+            var doc = Document.Build(width, new SourceBuffer(text, new FormatTree(new FormatPiece(format, text.Length))));
+
+            var docRectsEnumerable = VisualGlyphQuery.GetSelectionRects(doc, start, length);
+            var firstPass = new List<TextRect>();
+            foreach (var rect in docRectsEnumerable)
+                firstPass.Add(rect);
+
+            // Re-iterating the same enumerable produces identical rects.
+            var secondPass = new List<TextRect>();
+            foreach (var rect in docRectsEnumerable)
+                secondPass.Add(rect);
+            Assert.Equal(firstPass, secondPass);
+
+            // Early exit exercises pattern-based Dispose().
+            foreach (var _ in docRectsEnumerable)
+                break;
+
+            // Compare each emitted rect against GetCharRect bounds on that line.
+            if (length == 0)
+            {
+                var single = Assert.Single(firstPass);
+                var expected = VisualGlyphQuery.GetCharRect(doc, start) with { Width = 0f };
+                Assert.Equal(expected, single);
+            }
+            else
+            {
+                var pos = start;
+                var end = start + length;
+                foreach (var rect in firstPass)
+                {
+                    var line = doc.FindLineWithIndex(pos);
+                    var lineEnd = line.StartIndex + line.CharLength;
+                    var expectedStartX = pos > line.StartIndex ? VisualGlyphQuery.GetCharRect(doc, pos).X : 0f;
+                    var expectedEndX = end < lineEnd ? VisualGlyphQuery.GetCharRect(doc, end).X : line.Width;
+                    Assert.Equal(new TextRect(expectedStartX, line.TopY, expectedEndX - expectedStartX, line.Height), rect);
+                    pos = Math.Min(end, lineEnd);
+                }
+
+                Assert.Equal(end, pos);
+            }
+
+            // TextBoxSelectionRectEnumerable re-iteration and Box offset parity.
+            var boxRectsEnumerable = box.GetSelectionRects(start, length);
+            var boxPass1 = new List<TextRect>();
+            foreach (var rect in boxRectsEnumerable)
+                boxPass1.Add(rect);
+            var boxPass2 = new List<TextRect>();
+            foreach (var rect in boxRectsEnumerable)
+                boxPass2.Add(rect);
+            Assert.Equal(boxPass1, boxPass2);
+            Assert.Equal(firstPass.Count, boxPass1.Count);
+            for (var i = 0; i < firstPass.Count; i++)
+                Assert.Equal(firstPass[i] with { X = firstPass[i].X + 5f, Y = firstPass[i].Y + 15f }, boxPass1[i]);
+
+            // TextBoxGlyphEnumerable and DocumentGlyphEnumerable re-iteration, early exit, and uniterated discard.
+            var boxGlyphsEnumerable = box.EnumerateInScope();
+            var glyphs1 = new List<VisualGlyph>();
+            foreach (var glyph in boxGlyphsEnumerable)
+                glyphs1.Add(glyph);
+            var glyphs2 = new List<VisualGlyph>();
+            foreach (var glyph in boxGlyphsEnumerable)
+                glyphs2.Add(glyph);
+            Assert.Equal(glyphs1, glyphs2);
+            foreach (var _ in boxGlyphsEnumerable)
+                break;
+
+            var docGlyphsEnumerable = doc.SliceEnumerateVisualGlyphs(0f, doc.SubTreeHeightY);
+            var docGlyphCount1 = 0;
+            foreach (var _ in docGlyphsEnumerable)
+                docGlyphCount1++;
+            var docGlyphCount2 = 0;
+            foreach (var _ in docGlyphsEnumerable)
+                docGlyphCount2++;
+            Assert.Equal(docGlyphCount1, docGlyphCount2);
+            foreach (var _ in docGlyphsEnumerable)
+                break;
+
+            // Creating enumerables without iterating must not throw or leak.
+            _ = box.GetSelectionRects(start, length);
+            _ = box.EnumerateInScope();
+            _ = doc.SliceEnumerateVisualGlyphs(0f, doc.SubTreeHeightY);
+        }
+
+        // Eager validation on DocumentGlyphEnumerable and direct DocumentGlyphEnumerator.
+        var sampleDoc = Document.Build(200f, new SourceBuffer("AB", new FormatTree(new FormatPiece(format, 2))));
+        Assert.Throws<ArgumentNullException>("document", () => new Document.DocumentGlyphEnumerable(null!, 0f, 10f));
+        Assert.Throws<ArgumentOutOfRangeException>("startHeight", () => sampleDoc.SliceEnumerateVisualGlyphs(-1f, 10f));
+        Assert.Throws<ArgumentOutOfRangeException>("spanHeight", () => sampleDoc.SliceEnumerateVisualGlyphs(0f, -1f));
+        Assert.Throws<ArgumentOutOfRangeException>("startHeight", () => sampleDoc.SliceEnumerateVisualGlyphs(float.NaN, 10f));
+        Assert.Throws<ArgumentOutOfRangeException>("spanHeight", () => sampleDoc.SliceEnumerateVisualGlyphs(0f, float.NaN));
+        Assert.Throws<ArgumentNullException>("document", () =>
+        {
+            using var _ = new Document.DocumentGlyphEnumerator(null!, 0f, 10f);
+        });
     }
 }

@@ -107,7 +107,7 @@ public class RecordManager: CeiledStack<Record>
             return false;
 
         AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
-        if (last.CaretBefore!.Value.Left + _textRecorder.CalculateUnitLength(last.InsertedText) != caretBefore.Left)
+        if (last.CaretBefore!.Value.Left + last.InsertedText.Length != caretBefore.Left)
             return false;
         
         return true;
@@ -131,7 +131,7 @@ public class RecordManager: CeiledStack<Record>
             AddNewEmptyRecord(caretBefore);
         
         GetCurrentValue(out var record);
-        var removedLengthBefore = _textRecorder.CalculateUnitLength(record.RemovedText);
+        var removedLengthBefore = record.RemovedText.Length;
         var updatedRecord = record with
         {
             RemovedText = _textRecorder.ExtendDelete(caretBefore, textDeleted, record.RemovedText),
@@ -193,7 +193,7 @@ public class RecordManager: CeiledStack<Record>
             return false;
 
         AssertException.ThrowIf(!last.CaretBefore.HasValue, "Text edit record is missing CaretBefore.");
-        if (caretBefore.Left + _textRecorder.CalculateUnitLength(last.RemovedText) != last.CaretBefore!.Value.Right)
+        if (caretBefore.Left + last.RemovedText.Length != last.CaretBefore!.Value.Right)
             return false;
 
         return true;

@@ -578,9 +578,9 @@ public class TextFormattingTests
 
         var missingCaretTextRecord = new UndoRecord(
             null,
-            new TextUnit(0, 0),
+            new TextUnit(0, 0, 0),
             new FormatUnit(0, 0),
-            new TextUnit(0, 1),
+            new TextUnit(0, 1, 1),
             new FormatUnit(0, 1));
         Assert.Throws<AssertException.AssertFailedException>(() =>
             UndoRedoHelper.Undo(missingCaretTextRecord, textRecorder, formatRecorder, buffer, doc));

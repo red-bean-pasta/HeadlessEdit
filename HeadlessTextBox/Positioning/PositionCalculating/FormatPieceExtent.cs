@@ -125,6 +125,43 @@ public ref struct FormatPieceExtent
     }
 
     /// <summary>
+    /// Advances a cluster-aligned <paramref name="startGlyphIndex"/> forward to the cluster-aligned
+    /// glyph index matching <paramref name="charOffset"/> without binary-searching the full extent.
+    /// </summary>
+    internal int AdvanceGlyphIndexForChar(int startGlyphIndex, int charOffset)
+    {
+        if (startGlyphIndex < 0 || startGlyphIndex > GlyphInfos.Length)
+            throw new ArgumentOutOfRangeException(nameof(startGlyphIndex));
+        if (charOffset < 0 || charOffset > CharLength)
+            throw new ArgumentOutOfRangeException(nameof(charOffset));
+
+        if (charOffset == 0 || GlyphInfos.Length == 0)
+            return 0;
+
+        if (charOffset == CharLength)
+            return GlyphInfos.Length;
+
+        if (startGlyphIndex == GlyphInfos.Length)
+            throw new ArgumentOutOfRangeException(nameof(startGlyphIndex));
+
+        Debug.Assert(startGlyphIndex == 0 || GlyphInfos[startGlyphIndex].Cluster != GlyphInfos[startGlyphIndex - 1].Cluster);
+
+        var baseCluster = (int)GlyphInfos[0].Cluster;
+        if ((int)GlyphInfos[startGlyphIndex].Cluster - baseCluster > charOffset)
+            throw new ArgumentOutOfRangeException(nameof(startGlyphIndex));
+
+        var cursor = startGlyphIndex;
+        while (true)
+        {
+            var nextClusterGlyph = GetClusterEndGlyph(cursor);
+            if (nextClusterGlyph >= GlyphInfos.Length || (int)GlyphInfos[nextClusterGlyph].Cluster - baseCluster > charOffset)
+                return cursor;
+
+            cursor = nextClusterGlyph;
+        }
+    }
+
+    /// <summary>
     /// Returns the exclusive glyph index marking the end of the cluster starting at <paramref name="glyphIndex"/>.
     /// </summary>
     public int GetClusterEndGlyph(int glyphIndex)

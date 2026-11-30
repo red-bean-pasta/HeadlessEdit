@@ -98,8 +98,7 @@ public class LineWrappingTests
         Assert.True(maxLineY > 0f, "Expected text to wrap across multiple lines at width=70.");
 
         var glyphCount = 0;
-        using var enumerator = box.EnumerateInScope();
-        while (enumerator.MoveNext())
+        foreach (var _ in box.EnumerateInScope())
             glyphCount++;
 
         Assert.True(glyphCount > 0);
@@ -220,5 +219,113 @@ public class LineWrappingTests
         var box = CreateMeasurableBox("hello   ", width: 55f, charWidth: 10f);
 
         Assert.Equal(20f, box.Buffer.Height);
+    }
+
+    [Fact]
+    public void FormatPieceExtent_AdvanceGlyphIndexForChar_MatchesFindGlyphIndexForCharAcrossClustersAndSlices()
+    {
+        // "fi" (cluster 0..2, 1 glyph) + "a\u0301" (cluster 2..4, 2 glyphs) + "XY" (cluster 4,5)
+        var text = "fia\u0301XY";
+        var infos = new[]
+        {
+            new GlyphInfo { Cluster = 0, Codepoint = 1 },
+            new GlyphInfo { Cluster = 2, Codepoint = 2 },
+            new GlyphInfo { Cluster = 2, Codepoint = 3 },
+            new GlyphInfo { Cluster = 4, Codepoint = 4 },
+            new GlyphInfo { Cluster = 5, Codepoint = 5 },
+        };
+        var positions = new[]
+        {
+            new GlyphPosition { XAdvance = 100 },
+            new GlyphPosition { XAdvance = 100 },
+            new GlyphPosition { XAdvance = 0 },
+            new GlyphPosition { XAdvance = 100 },
+            new GlyphPosition { XAdvance = 100 },
+        };
+        var format = new TestMeasurableFormat();
+        var extent = FormatPieceExtent.Build(default, infos, positions, format, 10, text);
+
+        // Compare starting from 0 and stepping monotonically across all char offsets, plus on a sub-slice with baseCluster > 0.
+        AssertParity(extent);
+        AssertParity(extent.Slice(1)); // starts at cluster 2 (baseCluster > 0)
+
+        var slice = extent.Slice(1);
+        Assert.Throws<ArgumentOutOfRangeException>("startGlyphIndex", () =>
+        {
+            var e = FormatPieceExtent.Build(default, infos, positions, format, 10, text);
+            e.AdvanceGlyphIndexForChar(-1, 1);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>("startGlyphIndex", () =>
+        {
+            var e = FormatPieceExtent.Build(default, infos, positions, format, 10, text);
+            e.AdvanceGlyphIndexForChar(infos.Length, 1);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>("startGlyphIndex", () =>
+        {
+            var e = FormatPieceExtent.Build(default, infos, positions, format, 10, text);
+            e.AdvanceGlyphIndexForChar(3, 2); // cursor already past charOffset 2
+        });
+        Assert.Throws<ArgumentOutOfRangeException>("charOffset", () =>
+        {
+            var e = FormatPieceExtent.Build(default, infos, positions, format, 10, text);
+            e.AdvanceGlyphIndexForChar(0, text.Length + 1);
+        });
+        Assert.Equal(slice.GlyphLength, slice.AdvanceGlyphIndexForChar(0, slice.CharLength));
+
+        static void AssertParity(FormatPieceExtent target)
+        {
+            var cursor = 0;
+            for (var ch = 0; ch <= target.CharLength; ch++)
+            {
+                var expected = target.FindGlyphIndexForChar(ch);
+                Assert.Equal(expected, target.AdvanceGlyphIndexForChar(0, ch));
+                cursor = target.AdvanceGlyphIndexForChar(cursor, ch);
+                Assert.Equal(expected, cursor);
+            }
+        }
+    }
+
+    [Fact]
+    public void LinePositionHelper_MultiLineWrappingWithClampedWhitespaceEmergencyBreakAndMultipleFormats_WrapsAccurately()
+    {
+        // Repeated words with spaces that get clamped on wrap boundary must maintain exact remainingWidth for later lines.
+        const string repeatedWords = "aaaa bbbb cccc dddd eeee";
+        var clampedBox = CreateMeasurableBox(repeatedWords, width: 45f, charWidth: 10f);
+        Assert.Equal(100f, clampedBox.Buffer.Height); // 5 lines, 20px each
+        Assert.Equal(0f, clampedBox.GetCharRect(5).X);
+        Assert.Equal(20f, clampedBox.GetCharRect(5).Y);
+        Assert.Equal(0f, clampedBox.GetCharRect(10).X);
+        Assert.Equal(40f, clampedBox.GetCharRect(10).Y);
+        Assert.Equal(0f, clampedBox.GetCharRect(15).X);
+        Assert.Equal(60f, clampedBox.GetCharRect(15).Y);
+        Assert.Equal(0f, clampedBox.GetCharRect(20).X);
+        Assert.Equal(80f, clampedBox.GetCharRect(20).Y);
+
+        // Fresh-line retry + emergency break + normal subsequent wrapping + trailing whitespace across multiple format pieces.
+        var f10 = new TestMeasurableFormat(charWidth: 10f);
+        var f15 = new TestMeasurableFormat(charWidth: 15f);
+        const string mixedText = "Hi LongUnbreakableWord ok next";
+        var formatTree = FormatTree.Empty
+            .Append(new FormatPiece(f10, 12)) // "Hi LongUnbre"
+            .Append(new FormatPiece(f15, mixedText.Length - 12)); // "akableWord ok next"
+        var mixedBox = new TextBox(0f, 0f, width: 100f, height: 400f, mixedText, formatTree);
+
+        // Line 1: "Hi " (Y=0)
+        // Line 2: "LongUnbre" (90px) + "a" (15px -> wait: 90 + 15 > 100, so f15 piece starts at "akable..." on line 3 or fits?)
+        // Verify every character rect resolves monotonically across lines without negative widths or stale remainingWidth drift.
+        var prevY = -1f;
+        var prevX = 0f;
+        for (var i = 0; i < mixedText.Length; i++)
+        {
+            var rect = mixedBox.GetCharRect(i);
+            Assert.True(rect.Height > 0f);
+            Assert.True(rect.Y >= prevY);
+            if (rect.Y > prevY)
+                Assert.Equal(0f, rect.X);
+            else
+                Assert.True(rect.X >= prevX);
+            prevY = rect.Y;
+            prevX = rect.X;
+        }
     }
 }

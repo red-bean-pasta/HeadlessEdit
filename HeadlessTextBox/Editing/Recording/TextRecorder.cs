@@ -20,7 +20,7 @@ public class TextRecorder
     public (TextUnit Removed, TextUnit Inserted) GetNewUnits()
     {
         TextUnit removed; TextUnit inserted;
-        removed = inserted = new TextUnit(_refBuffer.Length, 0);
+        removed = inserted = new TextUnit(_refBuffer.Length, 0, 0);
         return (removed, inserted);
     }
     
@@ -61,9 +61,16 @@ public class TextRecorder
         var (refStart, refCount) = _refBuffer.Append(new TextBufferRef(position, addStart, addLength));
 
         if (backspaceUnit.Count <= 0)
-            return backspaceUnit with { Start = refStart, Count = refCount };
+        {
+            Debug.Assert(backspaceUnit.Length == 0);
+            return new TextUnit(refStart, refCount, addLength);
+        }
         
-        return backspaceUnit with { Count = backspaceUnit.Count + refCount };
+        return backspaceUnit with
+        {
+            Count = backspaceUnit.Count + refCount,
+            Length = backspaceUnit.Length + addLength
+        };
     }
     
     
@@ -97,16 +104,23 @@ public class TextRecorder
         if (unit.Count > 0 && CheckIfExtendable(caretBefore, addStart, addLength))
         {
             _refBuffer.ExtendLastRef(text.Length);
-            return unit;
+            return unit with { Length = unit.Length + addLength };
         }
     
         var position = caretBefore.Left;
         var (refStart, refCount) = _refBuffer.Append(new TextBufferRef(position, addStart, addLength));
 
         if (unit.Count <= 0)
-            return unit with { Start = refStart, Count =  refCount };
+        {
+            Debug.Assert(unit.Length == 0);
+            return new TextUnit(refStart, refCount, addLength);
+        }
         
-        return unit with { Count = unit.Count + refCount };
+        return unit with
+        {
+            Count = unit.Count + refCount,
+            Length = unit.Length + addLength
+        };
     }
 
     private bool CheckIfExtendable(Caret caret, int addStart, int addLength)
@@ -119,20 +133,5 @@ public class TextRecorder
         if (!_textBuffer.IsContiguous(last.Start, last.Length + addLength))
             return false;
         return true;
-    }
-
-
-    public int CalculateUnitLength(TextUnit unit)
-    {
-        if (unit.Count <= 0)
-            return 0;
-
-        var sum = 0;
-        foreach (var chunk in _refBuffer.EnumerateChunks(unit.Start, unit.Count))
-        {
-            foreach (var r in chunk)
-                sum += r.Length;
-        }
-        return sum;
     }
 }

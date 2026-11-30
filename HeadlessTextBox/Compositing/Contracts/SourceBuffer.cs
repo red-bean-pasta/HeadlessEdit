@@ -179,6 +179,10 @@ public class SourceBuffer
         => _text.CopyTo(start, length, destination);
 
     [MustDisposeResource]
+    public TextStorage.TextPieceEnumerator SliceEnumerateText(int start, int length)
+        => _text.SlicedEnumerate(start, length);
+
+    [MustDisposeResource]
     public FormatTree.NodeEnumerator SliceEnumerateFormatPieces(int start, int length)
         => _format.SliceEnumeratePieces(start, length);
 

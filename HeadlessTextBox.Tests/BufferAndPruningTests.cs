@@ -624,4 +624,89 @@ public class BufferAndPruningTests
             return formats;
         }
     }
+
+    [Fact]
+    public void TextUnitLength_LargeConsecutiveInsertDeleteAndBackspace_UndoRedoRestoresExactState()
+    {
+        var f1 = new TestMeasurableFormat(10f);
+        var f2 = new TestMeasurableFormat(15f);
+
+        // 1. Consecutive coalesced inserts + 2,000 non-coalesced backspaces via TextManager.
+        var manager = new TextManager(width: 400f);
+        const int totalCount = 2_000;
+        var expectedChars = new char[totalCount];
+        for (var i = 0; i < totalCount; i++)
+        {
+            var ch = (char)('a' + (i % 26));
+            expectedChars[i] = ch;
+            manager.Insert(new[] { ch }.AsSpan(), i % 2 == 0 ? f1 : f2);
+        }
+
+        var fullText = new string(expectedChars);
+        Assert.Equal(fullText, TextSerializer.Serialize(manager));
+
+        // 2,000 consecutive single-char backspaces create 2,000 separate TextBufferRefs in one TextUnit.
+        for (var i = 0; i < totalCount; i++)
+            manager.Backspace();
+
+        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        Assert.Equal(0f, manager.GetCharRect(0).X);
+
+        manager.Undo();
+        Assert.Equal(fullText, TextSerializer.Serialize(manager));
+        Assert.Equal(10f, manager.GetCharRect(0).Width);
+        Assert.Equal(15f, manager.GetCharRect(1).Width);
+
+        manager.Redo();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+
+        manager.Undo();
+        Assert.Equal(fullText, TextSerializer.Serialize(manager));
+
+        // 2. Consecutive deletes from middle.
+        manager.UpdateCaret(500, 0, toLeft: false);
+        const int deleteCount = 1_200;
+        for (var i = 0; i < deleteCount; i++)
+            manager.Delete();
+
+        var afterDelete = fullText.Remove(500, deleteCount);
+        Assert.Equal(afterDelete, TextSerializer.Serialize(manager));
+
+        manager.Undo();
+        Assert.Equal(fullText, TextSerializer.Serialize(manager));
+
+        manager.Redo();
+        Assert.Equal(afterDelete, TextSerializer.Serialize(manager));
+
+        // 3. RecordManager cross-chunk Delete + merged ExtendUnit path.
+        var rmStorage = new SourceBuffer();
+        var recordManager = new RecordManager(capacity: 8);
+        for (var i = 0; i < 8_191; i++)
+        {
+            var span = "a".AsSpan();
+            rmStorage.Insert(i, span, f1);
+            recordManager.Insert(new Caret(i, 0), span, f1, forceNewRecord: true);
+        }
+
+        var beforeDelete = TextSerializer.Serialize(rmStorage);
+        for (var d = 0; d < 4; d++)
+        {
+            var removed = beforeDelete.Substring(d, 1).AsSpan();
+            recordManager.Delete(
+                new Caret(0, 0),
+                removed,
+                new FormatPiece[] { new(f1, 1) },
+                forceNewRecord: d == 0);
+            rmStorage.Remove(0, 1);
+        }
+
+        var rmDoc = Document.Build(400f, rmStorage);
+        Assert.Equal(beforeDelete[4..], TextSerializer.Serialize(rmStorage));
+        Assert.True(recordManager.TryUndo(rmStorage, rmDoc, out rmDoc, out var rmUndoCaret));
+        Assert.Equal(new Caret(0, 0), rmUndoCaret);
+        Assert.Equal(beforeDelete, TextSerializer.Serialize(rmStorage));
+        Assert.True(recordManager.TryRedo(rmStorage, rmDoc, out _, out var rmRedoCaret));
+        Assert.Equal(new Caret(0, 0), rmRedoCaret);
+        Assert.Equal(beforeDelete[4..], TextSerializer.Serialize(rmStorage));
+    }
 }
