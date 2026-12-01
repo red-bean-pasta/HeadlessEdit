@@ -5,6 +5,12 @@ using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Storage.WeightedTree;
 
+public delegate bool TryMergeValue<TValue>(
+    TValue existing,
+    TValue incoming,
+    int relativeIndex,
+    out TValue merged);
+
 public class Node<T> where T : IBranch<T>
 {
     protected T Value;
@@ -15,6 +21,7 @@ public class Node<T> where T : IBranch<T>
     protected int SubTreeLength;
     protected int SubTreeHeight;
 
+    public int TotalLength => SubTreeLength;
     
     protected int LeftLength => LeftSubNode?.SubTreeLength ?? 0;
     protected int BeforeRightLength => LeftLength + Value.Length;
@@ -22,10 +29,10 @@ public class Node<T> where T : IBranch<T>
     protected int RightHeight => RightSubNode?.SubTreeHeight ?? 0;
     
     
-    protected Node(
+    public Node(
         T value, 
-        Node<T>? leftSubNode, 
-        Node<T>? rightSubNode)
+        Node<T>? leftSubNode = null, 
+        Node<T>? rightSubNode = null)
     {
         if (value is null)
             throw new ArgumentNullException(nameof(value));
@@ -40,16 +47,16 @@ public class Node<T> where T : IBranch<T>
     }
     
     [MustDisposeResource]
-    protected NodeEnumerator GetEnumerator(int start = 0, int length = -1) => new(this, start, length);
+    public NodeEnumerator GetEnumerator(int start = 0, int length = -1) => new(this, start, length);
     
     
-    protected (T Value, int RelativeIndex) Find(Index absoluteIndex)
+    public (T Value, int RelativeIndex) Find(Index absoluteIndex)
     {
         var normalized = absoluteIndex.GetOffset(SubTreeLength);
         return Find(normalized);
     }
     
-    protected (T Value, int RelativeIndex) Find(int absoluteIndex)
+    public (T Value, int RelativeIndex) Find(int absoluteIndex)
     {
         WeightedTreeBounds.ValidateIndex(absoluteIndex, SubTreeLength, nameof(absoluteIndex));
 
@@ -81,6 +88,56 @@ public class Node<T> where T : IBranch<T>
         return Balance();
     }
 
+    public Node<T> InsertAndBalance(int index, T value, TryMergeValue<T> tryMerge)
+    {
+        ArgumentNullException.ThrowIfNull(tryMerge);
+        ValidateInsertArguments(index, value);
+        InsertWithMerge(value, index, tryMerge);
+        return Balance();
+    }
+
+    public Node<T>? Remove(int start, int length) => RemoveAndBalance(start, length);
+
+    public Node<T>? Pop(int index) => PopAndBalance(index);
+
+    public TResult UpdateValueAt<TState, TResult>(
+        int index,
+        TState state,
+        Func<T, TState, (T Updated, TResult Result)> updater,
+        bool preferLeftAtBoundary = false)
+    {
+        WeightedTreeBounds.ValidateIndex(index, SubTreeLength, nameof(index));
+        ArgumentNullException.ThrowIfNull(updater);
+        return UpdateValueAtCore(index, state, updater, preferLeftAtBoundary);
+    }
+
+    private TResult UpdateValueAtCore<TState, TResult>(
+        int index,
+        TState state,
+        Func<T, TState, (T Updated, TResult Result)> updater,
+        bool preferLeftAtBoundary)
+    {
+        TResult result;
+
+        if (index < LeftLength || (preferLeftAtBoundary && index == LeftLength && LeftSubNode is not null))
+        {
+            Debug.Assert(LeftSubNode is not null);
+            result = LeftSubNode.UpdateValueAtCore(index, state, updater, preferLeftAtBoundary);
+        }
+        else if (index > BeforeRightLength || (!preferLeftAtBoundary && index == BeforeRightLength && RightSubNode is not null))
+        {
+            Debug.Assert(RightSubNode is not null);
+            result = RightSubNode.UpdateValueAtCore(index - BeforeRightLength, state, updater, preferLeftAtBoundary);
+        }
+        else
+        {
+            (Value, result) = updater(Value, state);
+        }
+
+        Recalculate();
+        return result;
+    }
+
     protected void ValidateInsertArguments(int index, T value)
     {
         WeightedTreeBounds.ValidateIndex(index, SubTreeLength, nameof(index));
@@ -90,16 +147,31 @@ public class Node<T> where T : IBranch<T>
             throw new ArgumentOutOfRangeException(nameof(value), "Node value length cannot be negative.");
     }
     
-    protected void Insert(T value, int insertIndex)
+    protected void Insert(T value, int insertIndex) => InsertCore(value, insertIndex, tryMerge: null);
+
+    private void InsertWithMerge(T value, int insertIndex, TryMergeValue<T> tryMerge)
+        => InsertCore(value, insertIndex, tryMerge);
+
+    private void InsertCore(T value, int insertIndex, TryMergeValue<T>? tryMerge)
     {
+        if (tryMerge is not null
+            && insertIndex >= LeftLength
+            && insertIndex <= BeforeRightLength
+            && tryMerge(Value, value, insertIndex - LeftLength, out var merged))
+        {
+            Value = merged;
+            Recalculate();
+            return;
+        }
+
         if (insertIndex <= LeftLength)
         {
-            LeftSubNode = InsertToSubNode(LeftSubNode, value, insertIndex);
+            LeftSubNode = InsertToSubNode(LeftSubNode, value, insertIndex, tryMerge);
         }
         else if (insertIndex >= BeforeRightLength)
         {
             var rightIndex = insertIndex - BeforeRightLength;
-            RightSubNode = InsertToSubNode(RightSubNode, value, rightIndex);
+            RightSubNode = InsertToSubNode(RightSubNode, value, rightIndex, tryMerge);
         }
         else
         {
@@ -118,10 +190,20 @@ public class Node<T> where T : IBranch<T>
     }
 
     protected Node<T> InsertToSubNode(Node<T>? subNode, T value, int insertIndex)
+        => InsertToSubNode(subNode, value, insertIndex, tryMerge: null);
+
+    private Node<T> InsertToSubNode(
+        Node<T>? subNode,
+        T value,
+        int insertIndex,
+        TryMergeValue<T>? tryMerge)
     {
-        return subNode is null 
-            ? BuildChildNode(value, null, null) 
-            : subNode.InsertAndBalance(insertIndex, value);
+        if (subNode is null)
+            return BuildChildNode(value, null, null);
+
+        return tryMerge is null
+            ? subNode.InsertAndBalance(insertIndex, value)
+            : subNode.InsertAndBalance(insertIndex, value, tryMerge);
     }
 
     
