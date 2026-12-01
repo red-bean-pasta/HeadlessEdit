@@ -5,7 +5,7 @@ using Buffer = HarfBuzzSharp.Buffer;
 
 namespace HeadlessTextBox.Positioning.PositionCalculating;
 
-public static class FontFormatHelper
+internal static class FontFormatHelper
 {
     private static readonly ThreadLocal<Buffer> BufferPool = new(
         () => new Buffer(),

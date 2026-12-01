@@ -1,5 +1,7 @@
 using HarfBuzzSharp;
+using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Positioning.LineManaging;
 using HeadlessTextBox.Positioning.PositionCalculating;
 using HeadlessTextBox.Tests.Fixtures;
 using Xunit;
@@ -21,6 +23,71 @@ public class LineWrappingTests
         var format = new TestFontFormat(fontSize: fontSize);
         var formatTree = new FormatTree(new FormatPiece(format, text.Length));
         return new TextBox(0f, 0f, width, height, text, formatTree);
+    }
+
+    private static IReadOnlyList<Line> WrapLines(string text, FormatTree formats, float width, int scale = 1)
+    {
+        var source = new SourceBuffer(text, formats);
+        var lines = new LineManager();
+        LinePositionHelper.ShapeSourceAndAppendToLine(width, source[..], lines, locale: null, scale: scale);
+        return lines.Lines;
+    }
+
+    [Theory]
+    [InlineData("AB", 20, 1, 13)]
+    [InlineData("AB", 10, 1, 13)]
+    [InlineData("aa b", 30, 3, 30)]
+    [InlineData("  A", 20, 2, 20)]
+    public void StartOfLineLeftBearing_CountsTowardWrapWidth(
+        string text, int width, int firstLineLength, int firstLineWidth)
+    {
+        var format = new TestMeasurableFormat(charWidth: 10f, leftBearing: -3f);
+        var formats = new FormatTree(new FormatPiece(format, text.Length));
+
+        var lines = WrapLines(text, formats, width);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(firstLineLength, lines[0].CharLength);
+        Assert.Equal(firstLineWidth, lines[0].Width);
+        Assert.Equal(3, lines[0].Glyphs[0].X);
+        Assert.Equal(1, lines[1].CharLength);
+        Assert.Equal(13, lines[1].Width);
+        Assert.Equal(3, lines[1].Glyphs[0].X);
+    }
+
+    [Fact]
+    public void LeftBearingAfterExistingGlyph_UsesOnlyTheAdvance()
+    {
+        var formats = FormatTree.Empty
+            .Append(new FormatPiece(new TestMeasurableFormat(), 1))
+            .Append(new FormatPiece(new TestMeasurableFormat(leftBearing: -3f), 1));
+
+        var line = Assert.Single(WrapLines("AB", formats, width: 20));
+
+        Assert.Equal(20, line.Width);
+        Assert.Equal(10, line.Glyphs[1].X);
+    }
+
+    [Fact]
+    public void HarfBuzzLeftBearing_UsesTheSameScaleAsGlyphAdvances()
+    {
+        const string text = "jj";
+        const int scale = 64;
+        using var format = new TestFontFormat();
+        var shaped = FontFormatHelper.Calculate(text.AsSpan(), format, scale);
+        Assert.True(format.Font.TryGetGlyphExtents(shaped.GlyphInfos[0].Codepoint, out var glyphExtents));
+        Assert.True(glyphExtents.XBearing < 0);
+
+        var formats = new FormatTree(new FormatPiece(format, text.Length));
+        var lines = WrapLines(text, formats, (float)shaped.Width / scale, scale);
+
+        Assert.Equal(2, lines.Count);
+        Assert.All(lines, line =>
+        {
+            var glyph = Assert.Single(line.Glyphs);
+            Assert.Equal(-glyphExtents.XBearing, glyph.X);
+        });
+        Assert.Equal(shaped.GlyphPositions[0].XAdvance - glyphExtents.XBearing, lines[0].Width);
     }
 
     [Fact]

@@ -98,17 +98,18 @@ public static class LinePositionHelper
         // without triggering wrapping or FormatPieceExtent.Slice (which drops chars when GlyphLength == 0).
         if (extent.GlyphLength == 0)
         {
-            lines.Append(extent);
+            lines.Append(extent, xOffset: 0);
             return;
         }
 
         var remainingWidth = extent.Width;
         while (extent.CharLength > 0)
         {
-            var room = width - lines.LastLineWidth;
+            var xOffset = LinePlacementHelper.GetStartOffset(extent, lines.LastLineGlyphCount);
+            var room = width - lines.LastLineWidth - xOffset;
             if (room >= remainingWidth)
             {
-                lines.Append(extent);
+                lines.Append(extent, xOffset);
                 return;
             }
 
@@ -129,6 +130,7 @@ public static class LinePositionHelper
                 extent,
                 breakGlyphIndex,
                 leftWidth,
+                xOffset,
                 lines,
                 out var right,
                 out var consumedOriginalWidth);
@@ -143,12 +145,13 @@ public static class LinePositionHelper
                 }
 
                 // Fresh line still cannot fit the first unbreakable word: break mid-word at overflow.
-                var emergencyBreakGlyph = FindEmergencyBreakGlyphIndex(width, right, out var emergencyLeftWidth);
+                var emergencyBreakGlyph = FindEmergencyBreakGlyphIndex(room, right, out var emergencyLeftWidth);
                 AppendSplitWithTrailingWhitespace(
                     width,
                     right,
                     emergencyBreakGlyph,
                     emergencyLeftWidth,
+                    xOffset,
                     lines,
                     out right,
                     out consumedOriginalWidth);
@@ -174,16 +177,20 @@ public static class LinePositionHelper
         FormatPieceExtent extent,
         int glyphBreakIndex,
         int leftOriginalWidth,
+        int xOffset,
         LineManager lines,
         out FormatPieceExtent right,
         out int consumedOriginalWidth)
     {
         SplitExtent(extent, glyphBreakIndex, out var left, out right);
-        lines.Append(left);
+        lines.Append(left, xOffset);
 
         SplitByWhitespace(right, out var whitespace, out right);
-        var whitespaceOriginalWidth = ClampWhitespaceExtent(Math.Max(0, width - lines.LastLineWidth), whitespace);
-        lines.Append(whitespace);
+        // If the left side was empty, the whitespace starts at the same glyph as the original extent.
+        var whitespaceOffset = left.GlyphLength == 0 ? xOffset : 0;
+        var whitespaceRoom = Math.Max(0, width - lines.LastLineWidth - whitespaceOffset);
+        var whitespaceOriginalWidth = ClampWhitespaceExtent(whitespaceRoom, whitespace);
+        lines.Append(whitespace, whitespaceOffset);
 
         consumedOriginalWidth = leftOriginalWidth + whitespaceOriginalWidth;
         return left.GlyphLength > 0 || whitespace.GlyphLength > 0;

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using HarfBuzzSharp;
-using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning.PositionCalculating;
 
 namespace HeadlessTextBox.Positioning.LineManaging;
@@ -14,6 +13,7 @@ public class LineManager
 
     private ref Line LastLine => ref CollectionsMarshal.AsSpan(_lines)[^1];
     public int LastLineWidth => LastLine.Width;
+    internal int LastLineGlyphCount => LastLine.GlyphLength;
     public IReadOnlyList<Line> Lines => _lines;
     public ReadOnlySpan<Line> LinesAsSpan => CollectionsMarshal.AsSpan(_lines);
 
@@ -25,17 +25,17 @@ public class LineManager
     
     public void Append(FormatPieceExtent extent)
     {
+        if (extent.CharLength > 0)
+            Append(extent, LinePlacementHelper.GetStartOffset(extent, LastLineGlyphCount));
+    }
+
+    internal void Append(FormatPieceExtent extent, int xOffset)
+    {
         if (extent.CharLength <= 0)
             return;
 
-        var xOffset = 0;
         ref var lastLine = ref LastLine;
         var previousHeight = lastLine.Height;
-        if (extent.GlyphLength > 0 && lastLine.GlyphLength == 0)
-        {
-            var leftBearing = GetFirstCharLeftBearing(extent);
-            if (leftBearing < 0) xOffset = -leftBearing;
-        }
         lastLine.Append(extent, xOffset);
 
         Height += lastLine.Height - previousHeight;
@@ -117,29 +117,6 @@ public class LineManager
         _lines.RemoveRange(lineIndex, length);
         Height -= removedHeight;
         Debug.Assert(Height >= 0);
-    }
-
-
-    private static int GetFirstCharLeftBearing(FormatPieceExtent extent)
-    {
-        var metadata = extent.Metadata;
-        
-        if (metadata.Format is IMeasurableFormat measurableFormat)
-        {
-            var character = metadata.SourceChars[0];
-            var metrics = measurableFormat.GetGlyphMetrics(character);
-            return (int)(metrics.LeftBearing * metadata.Scale);
-        }
-
-        if (metadata.Format is IFontFormat fontFormat)
-        {
-            var id = extent.GlyphInfos[0].Codepoint;
-            if (!fontFormat.Font.TryGetGlyphExtents(id, out var extents))
-                return 0;
-            return extents.XBearing * metadata.Scale;
-        }
-        
-        throw new ArgumentException($"Unknown format type: {metadata.Format.GetType().Name}");
     }
 }
 
