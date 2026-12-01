@@ -6,7 +6,7 @@ namespace HeadlessTextBox.Workbench.Adapters;
 
 public sealed class SkiaFontFormat : IFontFormat, IDisposable
 {
-    public Font Font { get; }
+    public Face Face { get; }
     public int FontSize { get; }
     public SKTypeface Typeface { get; }
     public SKFont SkFont { get; }
@@ -29,8 +29,7 @@ public sealed class SkiaFontFormat : IFontFormat, IDisposable
         SkFont = new SKFont(Typeface, fontSize);
 
         using var blob = Blob.FromFile(fontPath);
-        using var face = new Face(blob, 0);
-        Font = new Font(face);
+        Face = new Face(blob, 0);
     }
 
     public SkiaFontFormat(Stream fontStream, int fontSize)
@@ -42,7 +41,7 @@ public sealed class SkiaFontFormat : IFontFormat, IDisposable
             throw new ArgumentOutOfRangeException(nameof(fontSize), fontSize, "Font size must be greater than zero.");
 
         FontSize = fontSize;
-        var memoryStream = new MemoryStream();
+        using var memoryStream = new MemoryStream();
         fontStream.CopyTo(memoryStream);
         memoryStream.Position = 0;
         var bytes = memoryStream.ToArray();
@@ -54,8 +53,7 @@ public sealed class SkiaFontFormat : IFontFormat, IDisposable
 
         memoryStream.Position = 0;
         using var blob = Blob.FromStream(memoryStream);
-        using var face = new Face(blob, 0);
-        Font = new Font(face);
+        Face = new Face(blob, 0);
     }
 
     public bool Equals(IFontFormat? other)
@@ -77,6 +75,6 @@ public sealed class SkiaFontFormat : IFontFormat, IDisposable
     {
         SkFont.Dispose();
         Typeface.Dispose();
-        Font.Dispose();
+        Face.Dispose();
     }
 }

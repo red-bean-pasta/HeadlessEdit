@@ -12,8 +12,6 @@ namespace HeadlessTextBox.Positioning.LineManaging;
 
 public static class LinePositionHelper
 {
-    private static PieceExtentEnumerator EnumeratePieceExtents(in SourceRef sourceRef, int scale) => new(sourceRef, scale);
-
     /// <summary>
     /// 
     /// </summary>
@@ -34,48 +32,80 @@ public static class LinePositionHelper
             throw new ArgumentOutOfRangeException(nameof(scale), "Scale must be positive.");
 
         lines.AddNewLine();
-
-        var newLineLength = source.GetTextSpan().TrailingNewLineLength();
-        var visibleSource = source[..^newLineLength];
-        Debug.Assert(visibleSource.GetTextSpan().IndexNewLine() < 0);
-
-        if (visibleSource.Length > 0)
+        var fontCache = new ScopedFontCache();
+        try
         {
-            using var breakPoints = GetBreakPoints(locale, visibleSource);
-            var scaledWidth = LayoutScale.ToScaledClamped(width, scale, int.MaxValue);
+            var newLineLength = source.GetTextSpan().TrailingNewLineLength();
+            var visibleSource = source[..^newLineLength];
+            Debug.Assert(visibleSource.GetTextSpan().IndexNewLine() < 0);
 
-            var addedCharCount = 0;
-            var breakPointIndex = 0;
-            using var extentEnumerator = EnumeratePieceExtents(visibleSource, scale);
-            while (extentEnumerator.MoveNext())
+            if (visibleSource.Length > 0)
+                ShapeVisibleSource(width, visibleSource, lines, locale, scale, ref fontCache);
+
+            if (newLineLength > 0 || visibleSource.Length == 0)
             {
-                var extent = extentEnumerator.Current;
-                ShapeExtentToLine(
-                    scaledWidth,
-                    extent,
-                    lines,
-                    breakPoints.AsSpan(),
-                    ref breakPointIndex,
-                    addedCharCount
-                );
-                addedCharCount += extent.CharLength;
+                var trailingSource = source[^newLineLength..];
+                var extents = trailingSource.TryGetFormat(out var format)
+                    ? CalculateFontExtents(format, scale, ref fontCache)
+                    : default;
+                lines.Append(newLineLength, extents);
             }
         }
-
-        if (newLineLength > 0 || visibleSource.Length == 0)
+        finally
         {
-            var trailingSource = source[^newLineLength..];
-            var extents = trailingSource.TryGetFormat(out var format)
-                ? CalculateFontExtents(format, scale)
-                : default;
-            lines.Append(newLineLength, extents);
+            fontCache.Dispose();
         }
     }
 
-    private static FontExtents CalculateFontExtents(IFormat format, int scale)
+    private static void ShapeVisibleSource(
+        float width,
+        in SourceRef visibleSource,
+        LineManager lines,
+        Locale? locale,
+        int scale,
+        ref ScopedFontCache fontCache)
+    {
+        using var breakPoints = GetBreakPoints(locale, visibleSource);
+        var scaledWidth = LayoutScale.ToScaledClamped(width, scale, int.MaxValue);
+        var visibleText = visibleSource.GetTextSpan();
+        var context = new LineWrapContext(scaledWidth, lines, breakPoints.AsSpan());
+
+        var addedCharCount = 0;
+        using var pieceEnumerator = visibleSource.EnumerateFormatPieces();
+        while (pieceEnumerator.MoveNext())
+        {
+            var (format, length) = pieceEnumerator.Current;
+            var text = visibleText.Slice(addedCharCount, length);
+
+            // Finish wrapping and reading glyph bearings for this piece before the next piece
+            // can rescale the same cached working font.
+            if (format is IFontFormat fontFormat)
+            {
+                var fonted = fontCache.Resolve(fontFormat);
+                var extent = FontFormatHelper.Calculate(text, fonted, scale);
+                ShapeExtentToLine(ref context, extent, addedCharCount, fonted);
+            }
+            else if (format is IMeasurableFormat measurableFormat)
+            {
+                var extent = MeasurableFormatHelper.Calculate(text, measurableFormat, scale);
+                ShapeExtentToLine(ref context, extent, addedCharCount);
+            }
+            else
+            {
+                throw new ArgumentException($"Unknown format type: {format.GetType().Name}");
+            }
+
+            addedCharCount += length;
+        }
+    }
+
+    private static FontExtents CalculateFontExtents(
+        IFormat format,
+        int scale,
+        ref ScopedFontCache fontCache)
     {
         if (format is IFontFormat fontFormat)
-            return FontFormatHelper.CalculateFontExtents(fontFormat, scale);
+            return FontFormatHelper.CalculateFontExtents(fontCache.Resolve(fontFormat), scale);
 
         if (format is IMeasurableFormat measurableFormat)
             return MeasurableFormatHelper.CalculateFontExtents(measurableFormat, scale);
@@ -84,91 +114,146 @@ public static class LinePositionHelper
     }
 
     private static void ShapeExtentToLine(
-        int width,
+        ref LineWrapContext context,
         FormatPieceExtent extent,
-        LineManager lines,
-        ReadOnlySpan<int> breakPoints,
-        ref int breakPointIndex,
+        int startCharIndex,
+        FontedFormat format)
+    {
+        if (TryHandleTrivialExtent(context.Lines, extent))
+            return;
+
+        var remainingWidth = extent.Width;
+        while (extent.CharLength > 0)
+        {
+            var xOffset = LinePlacementHelper.GetStartOffset(extent, context.Lines.LastLineGlyphCount, format);
+            if (TryAppendOrWrapStep(ref context, ref extent, ref startCharIndex, ref remainingWidth, xOffset))
+                return;
+        }
+    }
+
+    private static void ShapeExtentToLine(
+        ref LineWrapContext context,
+        FormatPieceExtent extent,
         int startCharIndex)
     {
-        if (extent.CharLength == 0)
+        if (TryHandleTrivialExtent(context.Lines, extent))
             return;
+
+        var remainingWidth = extent.Width;
+        while (extent.CharLength > 0)
+        {
+            var xOffset = LinePlacementHelper.GetStartOffset(extent, context.Lines.LastLineGlyphCount);
+            if (TryAppendOrWrapStep(ref context, ref extent, ref startCharIndex, ref remainingWidth, xOffset))
+                return;
+        }
+    }
+
+    private static bool TryHandleTrivialExtent(LineManager lines, FormatPieceExtent extent)
+    {
+        if (extent.CharLength == 0)
+            return true;
 
         // A zero-glyph extent has zero visual width, so append it directly to preserve Line.CharLength
         // without triggering wrapping or FormatPieceExtent.Slice (which drops chars when GlyphLength == 0).
         if (extent.GlyphLength == 0)
         {
             lines.Append(extent, xOffset: 0);
-            return;
+            return true;
         }
 
-        var remainingWidth = extent.Width;
-        while (extent.CharLength > 0)
+        return false;
+    }
+
+    private static bool TryAppendOrWrapStep(
+        ref LineWrapContext context,
+        ref FormatPieceExtent extent,
+        ref int startCharIndex,
+        ref int remainingWidth,
+        int xOffset)
+    {
+        var lines = context.Lines;
+        var room = context.Width - lines.LastLineWidth - xOffset;
+        if (room >= remainingWidth)
         {
-            var xOffset = LinePlacementHelper.GetStartOffset(extent, lines.LastLineGlyphCount);
-            var room = width - lines.LastLineWidth - xOffset;
-            if (room >= remainingWidth)
+            lines.Append(extent, xOffset);
+            return true;
+        }
+
+        // Advance the breakpoint cursor solely against actually consumed characters so
+        // fresh-line retries and emergency mid-word breaks never skip unconsumed breakpoints.
+        while (context.BreakPointIndex < context.BreakPoints.Length &&
+               context.BreakPoints[context.BreakPointIndex] <= startCharIndex)
+        {
+            context.BreakPointIndex++;
+        }
+
+        var breakGlyphIndex = FindBreakPointGlyphIndex(
+            room,
+            startCharIndex,
+            context.BreakPoints,
+            context.BreakPointIndex,
+            extent,
+            out var leftWidth);
+        var consumedAny = AppendSplitWithTrailingWhitespace(
+            context.Width,
+            extent,
+            breakGlyphIndex,
+            leftWidth,
+            xOffset,
+            lines,
+            out var right,
+            out var consumedOriginalWidth);
+
+        if (!consumedAny)
+        {
+            if (lines.LastLineWidth > 0)
             {
-                lines.Append(extent, xOffset);
-                return;
+                lines.AddNewLine();
+                extent = right;
+                return false;
             }
 
-            // Advance the breakpoint cursor solely against actually consumed characters so
-            // fresh-line retries and emergency mid-word breaks never skip unconsumed breakpoints.
-            while (breakPointIndex < breakPoints.Length && breakPoints[breakPointIndex] <= startCharIndex)
-                breakPointIndex++;
-
-            var breakGlyphIndex = FindBreakPointGlyphIndex(
-                room,
-                startCharIndex,
-                breakPoints,
-                breakPointIndex,
-                extent,
-                out var leftWidth);
-            var consumedAny = AppendSplitWithTrailingWhitespace(
-                width,
-                extent,
-                breakGlyphIndex,
-                leftWidth,
+            // Fresh line still cannot fit the first unbreakable word: break mid-word at overflow.
+            var emergencyBreakGlyph = FindEmergencyBreakGlyphIndex(room, right, out var emergencyLeftWidth);
+            AppendSplitWithTrailingWhitespace(
+                context.Width,
+                right,
+                emergencyBreakGlyph,
+                emergencyLeftWidth,
                 xOffset,
                 lines,
-                out var right,
-                out var consumedOriginalWidth);
+                out right,
+                out consumedOriginalWidth);
+        }
 
-            if (!consumedAny)
-            {
-                if (lines.LastLineWidth > 0)
-                {
-                    lines.AddNewLine();
-                    extent = right;
-                    continue;
-                }
+        if (right.CharLength == 0)
+            return true;
 
-                // Fresh line still cannot fit the first unbreakable word: break mid-word at overflow.
-                var emergencyBreakGlyph = FindEmergencyBreakGlyphIndex(room, right, out var emergencyLeftWidth);
-                AppendSplitWithTrailingWhitespace(
-                    width,
-                    right,
-                    emergencyBreakGlyph,
-                    emergencyLeftWidth,
-                    xOffset,
-                    lines,
-                    out right,
-                    out consumedOriginalWidth);
-            }
+        var consumedChars = extent.CharLength - right.CharLength;
+        AssertException.ThrowIf(
+            consumedChars <= 0,
+            "Line wrapping failed to advance past current extent.");
 
-            if (right.CharLength == 0)
-                return;
+        startCharIndex += consumedChars;
+        remainingWidth -= consumedOriginalWidth;
+        extent = right;
+        lines.AddNewLine();
+        return false;
+    }
 
-            var consumedChars = extent.CharLength - right.CharLength;
-            AssertException.ThrowIf(
-                consumedChars <= 0,
-                "Line wrapping failed to advance past current extent.");
+    private ref struct LineWrapContext
+    {
+        public int Width { get; }
+        public LineManager Lines { get; }
+        public ReadOnlySpan<int> BreakPoints { get; }
+        public int BreakPointIndex;
 
-            startCharIndex += consumedChars;
-            remainingWidth -= consumedOriginalWidth;
-            extent = right;
-            lines.AddNewLine();
+        public LineWrapContext(int width, LineManager lines, ReadOnlySpan<int> breakPoints)
+        {
+            Width = width;
+            Lines = lines;
+            BreakPoints = breakPoints;
+            BreakPointIndex = 0;
         }
     }
 
@@ -326,59 +411,5 @@ public static class LinePositionHelper
         }
 
         return originalWidth;
-    }
-    
-    
-    private ref struct PieceExtentEnumerator
-    {
-        private int _offset = 0;
-        private readonly ReadOnlySpan<char> _text;
-        private FormatTree.NodeEnumerator _pieceEnumerator;
-
-        private readonly int _scale;
-        
-        public FormatPieceExtent Current => GetCurrentValue();
-        
-        public PieceExtentEnumerator(in SourceRef source, int scale)
-        {
-            _text = source.GetTextSpan();
-            _pieceEnumerator = source.EnumerateFormatPieces();
-            _scale = scale;
-        }
-        
-        // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
-        // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
-        public bool MoveNext()
-        {
-            return _pieceEnumerator.MoveNext();
-        }
-
-        private FormatPieceExtent GetCurrentValue()
-        {
-            var (format, length) = _pieceEnumerator.Current;
-
-            var text = _text.Slice(_offset, length);
-            var extent = CalculatePieceExtent(text, format, _scale);
-            
-            _offset += text.Length;
-            
-            return extent;
-        }
-        
-        public void Dispose() => _pieceEnumerator.Dispose();
-        
-        private static FormatPieceExtent CalculatePieceExtent(
-            ReadOnlySpan<char> text,
-            IFormat format,
-            int scale)
-        {
-            if (format is IFontFormat fontFormat)
-                return FontFormatHelper.Calculate(text, fontFormat, scale);
-        
-            if (format is IMeasurableFormat measurableFormat)
-                return MeasurableFormatHelper.Calculate(text, measurableFormat, scale);
-        
-            throw new ArgumentException($"Unknown format type: {format.GetType().Name}");
-        }
     }
 }

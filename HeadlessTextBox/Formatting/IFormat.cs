@@ -19,7 +19,7 @@ public interface IMeasurableFormat : IFormat, IEquatable<IMeasurableFormat>
 
 public interface IFontFormat : IFormat, IEquatable<IFontFormat>
 {
-    Font Font { get; }
+    Face Face { get; }
     
     int FontSize { get; }
 }

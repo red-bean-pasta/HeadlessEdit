@@ -661,7 +661,8 @@ public class TextBoxLayoutTests
         var measurableExtents = MeasurableFormatHelper.CalculateFontExtents(measurable, LayoutScale.Factor);
 
         using var fontFormat = new TestFontFormat(fontSize: 16);
-        var fontExtents = FontFormatHelper.CalculateFontExtents(fontFormat, LayoutScale.Factor);
+        using var workingFont = new Font(fontFormat.Face);
+        var fontExtents = FontFormatHelper.CalculateFontExtents(new FontedFormat(fontFormat, workingFont), LayoutScale.Factor);
 
         // Case 1: Empty line receives a 0-glyph non-empty extent (IFontFormat),
         // followed by a glyph-bearing extent.

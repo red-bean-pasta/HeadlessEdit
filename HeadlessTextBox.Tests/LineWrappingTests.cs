@@ -74,8 +74,9 @@ public class LineWrappingTests
         const string text = "jj";
         const int scale = 64;
         using var format = new TestFontFormat();
-        var shaped = FontFormatHelper.Calculate(text.AsSpan(), format, scale);
-        Assert.True(format.Font.TryGetGlyphExtents(shaped.GlyphInfos[0].Codepoint, out var glyphExtents));
+        using var workingFont = new Font(format.Face);
+        var shaped = FontFormatHelper.Calculate(text.AsSpan(), new FontedFormat(format, workingFont), scale);
+        Assert.True(workingFont.TryGetGlyphExtents(shaped.GlyphInfos[0].Codepoint, out var glyphExtents));
         Assert.True(glyphExtents.XBearing < 0);
 
         var formats = new FormatTree(new FormatPiece(format, text.Length));
@@ -175,9 +176,10 @@ public class LineWrappingTests
     public void HarfBuzzFont_PreservesMultiCharClusterBoundaries_WhenWrapping()
     {
         using var format = new TestFontFormat(fontSize: 20);
+        using var workingFont = new Font(format.Face);
         // Combining marks ('a' + '\u0301' -> single precomposed glyph in HarfBuzz) yield fewer glyphs than UTF-16 chars.
         const string text = "a\u0301e\u0301 a\u0301e\u0301";
-        var shaped = FontFormatHelper.Calculate(text.AsSpan(), format, scale: 100);
+        var shaped = FontFormatHelper.Calculate(text.AsSpan(), new FontedFormat(format, workingFont), scale: 100);
 
         Assert.True(shaped.GlyphLength < text.Length,
             $"Expected HarfBuzz cluster composition to yield fewer glyphs ({shaped.GlyphLength}) than chars ({text.Length}).");

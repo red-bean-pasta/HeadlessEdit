@@ -7,11 +7,14 @@ public sealed class TestFontFormat : IFontFormat, IDisposable
 {
     private readonly string _fontPath;
 
-    public Font Font { get; }
+    public Face Face { get; }
     public int FontSize { get; }
 
     public TestFontFormat(string? fontPath = null, int fontSize = 16)
     {
+        if (fontSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(fontSize), fontSize, "Font size must be greater than zero.");
+
         _fontPath = fontPath ?? Path.Combine(AppContext.BaseDirectory, "Assets", "LiberationSans-Regular.ttf");
         if (!File.Exists(_fontPath))
             throw new FileNotFoundException($"Font file not found at '{_fontPath}'.", _fontPath);
@@ -19,8 +22,7 @@ public sealed class TestFontFormat : IFontFormat, IDisposable
         FontSize = fontSize;
 
         using var blob = Blob.FromFile(_fontPath);
-        using var face = new Face(blob, 0);
-        Font = new Font(face);
+        Face = new Face(blob, 0);
     }
 
     public bool Equals(IFontFormat? other)
@@ -34,6 +36,6 @@ public sealed class TestFontFormat : IFontFormat, IDisposable
 
     public void Dispose()
     {
-        Font.Dispose();
+        Face.Dispose();
     }
 }
