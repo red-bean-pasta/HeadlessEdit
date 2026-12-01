@@ -155,6 +155,9 @@ public sealed class TextBoxCanvas : Control, IDisposable
 
         switch (e.Key)
         {
+            case Key.Return:
+                Telemetry.Measure("NewLine", () => Box.Buffer.InsertInherit('\n', FontFormat));
+                break;
             case Key.Back:
                 Telemetry.Measure("Backspace", () => Box.Buffer.Backspace());
                 break;
