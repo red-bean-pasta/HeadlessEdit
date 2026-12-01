@@ -2,14 +2,14 @@ namespace HeadlessTextBox.Storage;
 
 public class CeiledStack<T>
 {
-    protected int Count;
-    protected int Next;
+    private int _count;
+    private int _next;
     
-    protected readonly T[] Items;
+    private readonly T[] _items;
     
     
-    protected int Capacity => Items.Length;
-    protected int CurrentIndex => Wrap(Next - 1, Capacity);
+    public int Capacity => _items.Length;
+    private int CurrentIndex => Wrap(_next - 1, Capacity);
     
     
     public CeiledStack(int size)
@@ -17,15 +17,15 @@ public class CeiledStack<T>
         if (size <= 0)
             throw new ArgumentOutOfRangeException(nameof(size), "Stack capacity must be positive.");
 
-        Items = new T[size];
-        Count = 0;
-        Next = 0;
+        _items = new T[size];
+        _count = 0;
+        _next = 0;
     }
 
 
     public void Add(in T item)
     {
-        Items[Next] = item;
+        _items[_next] = item;
         MoveToNextSlot();
     }
 
@@ -41,55 +41,63 @@ public class CeiledStack<T>
 
     public bool GetCurrentValue(out T value)
     {
-        if (Count <= 0)
+        if (_count <= 0)
         {
             value = default!;
             return false;
         }
 
-        value = Items[CurrentIndex];
+        value = _items[CurrentIndex];
         return true;
+    }
+
+    public void ReplaceCurrentValue(in T item)
+    {
+        if (_count <= 0)
+            throw new InvalidOperationException("Cannot replace the current value of an empty stack.");
+
+        _items[CurrentIndex] = item;
     }
 
     public bool GetFirstValue(out T value)
     {
-        if (Count <= 0)
+        if (_count <= 0)
         {
             value = default!;
             return false;
         }
 
-        value = Items[Wrap(Next - Count, Capacity)];
+        value = _items[Wrap(_next - _count, Capacity)];
         return true;
     }
     
     
     public void Clear()
     {
-        Count = 0;
-        Next = 0;
+        _count = 0;
+        _next = 0;
     }
     
     
-    protected void MoveToPreviousSlot()
+    private void MoveToPreviousSlot()
     {
-        if (Count <= 0) return;
+        if (_count <= 0) return;
         
-        Count--;
-        Next--;
-        Next = Wrap(Next, Capacity);
+        _count--;
+        _next--;
+        _next = Wrap(_next, Capacity);
     }
     
-    protected void MoveToNextSlot()
+    private void MoveToNextSlot()
     {
-        if (Count < Capacity)
-            Count++;
+        if (_count < Capacity)
+            _count++;
         
-        Next++;
-        Next %= Capacity;
+        _next++;
+        _next %= Capacity;
     }
     
-    protected static int Wrap(int i, int n)
+    private static int Wrap(int i, int n)
     {
         return (i % n + n) % n;
     }

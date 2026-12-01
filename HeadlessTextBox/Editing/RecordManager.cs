@@ -8,18 +8,20 @@ using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Editing;
 
-public class RecordManager: CeiledStack<Record>
+public class RecordManager
 {
     private readonly TextRecorder _textRecorder = new();
     private readonly FormatRecorder _formatRecorder = new();
     
+    private readonly CeiledStack<Record> _undoStack;
     private readonly CeiledStack<Record> _redoStack;
 
     private int _pruneCounter = 0;
 
 
-    public RecordManager(int capacity) : base(capacity)
+    public RecordManager(int capacity)
     {
+        _undoStack = new CeiledStack<Record>(capacity);
         _redoStack = new CeiledStack<Record>(capacity);
     }
 
@@ -30,7 +32,7 @@ public class RecordManager: CeiledStack<Record>
         out Document updatedDocument,
         out Caret? updatedCaret)
     {
-        if (!Pop(out var record))
+        if (!_undoStack.Pop(out var record))
         {
             updatedDocument = document;
             updatedCaret = null;
@@ -56,7 +58,7 @@ public class RecordManager: CeiledStack<Record>
         }
 
         (updatedDocument, updatedCaret) = UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage, document);
-        Add(record);
+        _undoStack.Add(record);
         return true;
     }
     
@@ -92,7 +94,7 @@ public class RecordManager: CeiledStack<Record>
         ReadOnlySpan<char> text,
         ReadOnlySpan<FormatPiece> format)
     {
-        GetCurrentValue(out var record);
+        _undoStack.GetCurrentValue(out var record);
         var updatedRecord = record with
         {
             InsertedText = _textRecorder.ExtendInsert(caretBefore, text, record.InsertedText),
@@ -129,7 +131,7 @@ public class RecordManager: CeiledStack<Record>
         if (forceNewRecord || !CheckDeleteMergeable(caretBefore)) 
             AddNewEmptyRecord(caretBefore, caretAfter);
         
-        GetCurrentValue(out var record);
+        _undoStack.GetCurrentValue(out var record);
         var removedLengthBefore = record.RemovedText.Length;
         var updatedRecord = record with
         {
@@ -162,7 +164,7 @@ public class RecordManager: CeiledStack<Record>
         if (forceNewRecord || !CheckBackspaceMergeable(caretBefore)) 
             AddNewEmptyRecord(caretBefore, caretAfter);
         
-        GetCurrentValue(out var record);
+        _undoStack.GetCurrentValue(out var record);
         var position = caretBefore.Length > 0 ? caretBefore.Left : caretBefore.Start - textRemoved.Length;
         AssertException.ThrowIf(position < 0, "Backspace position cannot be negative.");
         var updatedRecord = record with
@@ -184,7 +186,7 @@ public class RecordManager: CeiledStack<Record>
 
     private bool TryGetMergeableTextRecord(out Record last, bool requireNoInsertedText = false)
     {
-        if (!GetCurrentValue(out last))
+        if (!_undoStack.GetCurrentValue(out last))
             return false;
 
         if (requireNoInsertedText && last.InsertedText.Count > 0)
@@ -268,7 +270,7 @@ public class RecordManager: CeiledStack<Record>
 
         AddNewEmptyRecord(caretBefore, caretAfter);
 
-        GetCurrentValue(out var record);
+        _undoStack.GetCurrentValue(out var record);
         var appliedPiece = new FormatPiece(formatApplied, length);
         var appliedSpan = MemoryMarshal.CreateReadOnlySpan(ref appliedPiece, 1);
         var updatedRecord = record with
@@ -285,14 +287,14 @@ public class RecordManager: CeiledStack<Record>
         var (removedTextUnit, insertedTextUnit) = _textRecorder.GetNewUnits();
         var (removedFormatUnit, appliedFormatUnit) = _formatRecorder.GetNewUnits();
         var newRecord = new Record(caretBefore, removedTextUnit, removedFormatUnit, insertedTextUnit, appliedFormatUnit, caretAfter);
-        Add(newRecord);
+        _undoStack.Add(newRecord);
         
         CountAndPrune();
     }
     
     private void UpdateCurrentRecord(Record newRecord)
     {
-        Items[CurrentIndex] = newRecord;
+        _undoStack.ReplaceCurrentValue(newRecord);
         
         _redoStack.Clear();
     }
@@ -301,7 +303,7 @@ public class RecordManager: CeiledStack<Record>
     private void CountAndPrune()
     {
         _pruneCounter++;
-        var pruneThreshold = (long)Capacity + Math.Max(1, Capacity / 10);
+        var pruneThreshold = (long)_undoStack.Capacity + Math.Max(1, _undoStack.Capacity / 10);
         if (_pruneCounter < pruneThreshold)
             return;
 
@@ -311,7 +313,7 @@ public class RecordManager: CeiledStack<Record>
     
     private void Prune()
     {
-        if (!GetFirstValue(out var first))
+        if (!_undoStack.GetFirstValue(out var first))
             throw new InvalidOperationException("Cannot prune undo buffers when no records are present.");
 
         _textRecorder.Prune(first.RemovedText);
