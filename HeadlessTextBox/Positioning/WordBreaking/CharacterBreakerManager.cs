@@ -5,7 +5,7 @@ namespace HeadlessTextBox.Positioning.WordBreaking;
 /// <summary>
 /// Provides physical-thread-local ICU UAX #29 extended grapheme cluster boundary queries.
 /// </summary>
-internal static unsafe class CharacterBreakerManager
+public static unsafe class CharacterBreakerManager
 {
     public static BreakEnumerator Enumerate(Locale? locale, char* pinnedText, int textLength)
     {
@@ -13,6 +13,7 @@ internal static unsafe class CharacterBreakerManager
         return GetOrCreateForCurrentThread(locale).Enumerate(pinnedText, textLength);
     }
 
-    public static IcuBreakIterator GetOrCreateForCurrentThread(Locale? locale)
+    // Internal access to the thread-local mutable IcuBreakIterator for direct boundary queries in TextManager.
+    internal static IcuBreakIterator GetOrCreateForCurrentThread(Locale? locale)
         => IcuThreadCache.GetOrCreateCharacterBreaker(locale);
 }

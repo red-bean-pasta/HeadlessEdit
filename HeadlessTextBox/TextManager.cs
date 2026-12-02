@@ -56,7 +56,7 @@ public class TextManager
     }
 
     
-    public Document.DocumentGlyphEnumerable EnumerateVisualGlyphs(float startHeight, float spanHeight)
+    public DocumentGlyphEnumerable EnumerateVisualGlyphs(float startHeight, float spanHeight)
         => _document.SliceEnumerateVisualGlyphs(startHeight, spanHeight);
     
 

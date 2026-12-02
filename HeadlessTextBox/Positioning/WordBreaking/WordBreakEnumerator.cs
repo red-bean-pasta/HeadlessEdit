@@ -2,7 +2,7 @@ using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Positioning.WordBreaking;
 
-internal readonly record struct WordBreakSegment(Slice Slice, int RuleStatus)
+public readonly record struct WordBreakSegment(Slice Slice, int RuleStatus)
 {
     // ICU ubrk.h: UBRK_WORD_NONE = 0 .. UBRK_WORD_NONE_LIMIT = 100 (whitespace, punctuation, symbols).
     // Statuses >= 100 represent numeric (>=100), letter (>=200), kana (>=300), and ideographic (>=400) words.
@@ -11,7 +11,7 @@ internal readonly record struct WordBreakSegment(Slice Slice, int RuleStatus)
     public bool IsWord => RuleStatus >= WordNoneLimit;
 }
 
-internal ref struct WordBreakEnumerator
+public ref struct WordBreakEnumerator
 {
     private BreakEnumerator _slices;
     private readonly IcuBreakBindings.UbrkGetRuleStatusDelegate _getRuleStatus;
@@ -19,7 +19,7 @@ internal ref struct WordBreakEnumerator
 
     public WordBreakSegment Current => new(_slices.Current, _currentRuleStatus);
 
-    public WordBreakEnumerator(
+    internal WordBreakEnumerator(
         IcuBreakIteratorHandle handle,
         IcuBreakBindings.UbrkFirstDelegate first,
         IcuBreakBindings.UbrkNextDelegate next,

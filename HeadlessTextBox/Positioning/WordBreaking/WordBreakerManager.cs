@@ -5,7 +5,7 @@ namespace HeadlessTextBox.Positioning.WordBreaking;
 /// <summary>
 /// Provides physical-thread-local ICU word-break enumeration for word and clause range resolution.
 /// </summary>
-internal static unsafe class WordBreakerManager
+public static unsafe class WordBreakerManager
 {
     public static WordBreakEnumerator Enumerate(Locale? locale, char* pinnedText, int textLength)
     {

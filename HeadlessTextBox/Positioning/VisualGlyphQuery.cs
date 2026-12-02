@@ -326,7 +326,7 @@ public static class VisualGlyphQuery
         private readonly int _startIndex;
         private readonly int _endIndex;
         private int _nextCharIndex;
-        private Document.VisualLineEnumerator _lineEnumerator;
+        private VisualLineEnumerator _lineEnumerator;
 
         public TextRect Current { get; private set; }
 

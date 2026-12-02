@@ -6,7 +6,7 @@ namespace HeadlessTextBox.Serialization;
 /// <summary>
 /// Bidirectional mapping between stable string format identifiers and concrete <see cref="IFormat"/> CLR types.
 /// </summary>
-public sealed class FormatRegistry
+public class FormatRegistry
 {
     private readonly Dictionary<string, Type> _idToType = new(StringComparer.Ordinal);
     private readonly Dictionary<Type, string> _typeToId = new();

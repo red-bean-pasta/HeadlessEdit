@@ -8,13 +8,13 @@ public readonly struct TextBoxGlyphEnumerable
     private readonly float _boxX;
     private readonly float _boxY;
     private readonly float _scrolledY;
-    private readonly Document.DocumentGlyphEnumerable _glyphs;
+    private readonly DocumentGlyphEnumerable _glyphs;
 
     public TextBoxGlyphEnumerable(
         float boxX,
         float boxY,
         float scrolledY,
-        Document.DocumentGlyphEnumerable glyphs)
+        DocumentGlyphEnumerable glyphs)
     {
         _boxX = boxX;
         _boxY = boxY;
@@ -35,7 +35,7 @@ public ref struct TextBoxGlyphEnumerator
     private readonly float _boxY;
     private readonly float _scrolledY;
 
-    private Document.DocumentGlyphEnumerator _glyphEnumerator;
+    private DocumentGlyphEnumerator _glyphEnumerator;
 
     public VisualGlyph Current => GetCurrentValue();
 
@@ -43,7 +43,7 @@ public ref struct TextBoxGlyphEnumerator
         float boxX,
         float boxY,
         float scrolledY,
-        Document.DocumentGlyphEnumerator glyphEnumerator)
+        DocumentGlyphEnumerator glyphEnumerator)
     {
         _boxX = boxX;
         _boxY = boxY;

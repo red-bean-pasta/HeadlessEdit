@@ -1032,16 +1032,67 @@ public class TextBoxLayoutTests
             _ = doc.SliceEnumerateVisualGlyphs(0f, doc.SubTreeHeightY);
         }
 
-        // Eager validation on DocumentGlyphEnumerable and direct DocumentGlyphEnumerator.
+        // Eager validation and parity on DocumentGlyphEnumerable, CreateVisualGlyphEnumerator, and EnumerateLines.
         var sampleDoc = Document.Build(200f, new SourceBuffer("AB", new FormatTree(new FormatPiece(format, 2))));
-        Assert.Throws<ArgumentNullException>("document", () => new Document.DocumentGlyphEnumerable(null!, 0f, 10f));
+        Assert.Throws<ArgumentNullException>("document", () => new DocumentGlyphEnumerable(null!, 0f, 10f));
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var _ = default(DocumentGlyphEnumerable).GetEnumerator();
+        });
         Assert.Throws<ArgumentOutOfRangeException>("startHeight", () => sampleDoc.SliceEnumerateVisualGlyphs(-1f, 10f));
         Assert.Throws<ArgumentOutOfRangeException>("spanHeight", () => sampleDoc.SliceEnumerateVisualGlyphs(0f, -1f));
         Assert.Throws<ArgumentOutOfRangeException>("startHeight", () => sampleDoc.SliceEnumerateVisualGlyphs(float.NaN, 10f));
         Assert.Throws<ArgumentOutOfRangeException>("spanHeight", () => sampleDoc.SliceEnumerateVisualGlyphs(0f, float.NaN));
-        Assert.Throws<ArgumentNullException>("document", () =>
+        Assert.Throws<ArgumentOutOfRangeException>("startHeight", () =>
         {
-            using var _ = new Document.DocumentGlyphEnumerator(null!, 0f, 10f);
+            using var _ = sampleDoc.CreateVisualGlyphEnumerator(-1f, 10f);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>("spanHeight", () =>
+        {
+            using var _ = sampleDoc.CreateVisualGlyphEnumerator(0f, -1f);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>("startHeight", () =>
+        {
+            using var _ = sampleDoc.CreateVisualGlyphEnumerator(float.NaN, 10f);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>("spanHeight", () =>
+        {
+            using var _ = sampleDoc.CreateVisualGlyphEnumerator(0f, float.NaN);
+        });
+
+        var expectedSampleGlyphs = new List<VisualGlyph>();
+        foreach (var glyph in sampleDoc.SliceEnumerateVisualGlyphs(0f, sampleDoc.SubTreeHeightY))
+            expectedSampleGlyphs.Add(glyph);
+
+        var directSampleGlyphs = new List<VisualGlyph>();
+        using (var directEnumerator = sampleDoc.CreateVisualGlyphEnumerator(0f, sampleDoc.SubTreeHeightY))
+        {
+            while (directEnumerator.MoveNext())
+                directSampleGlyphs.Add(directEnumerator.Current);
+        }
+        Assert.Equal(expectedSampleGlyphs, directSampleGlyphs);
+
+        var infiniteSpanGlyphs = new List<VisualGlyph>();
+        using (var infiniteEnumerator = sampleDoc.CreateVisualGlyphEnumerator(0f, float.PositiveInfinity))
+        {
+            while (infiniteEnumerator.MoveNext())
+                infiniteSpanGlyphs.Add(infiniteEnumerator.Current);
+        }
+        Assert.Equal(expectedSampleGlyphs, infiniteSpanGlyphs);
+
+        using (var pastEndEnumerator = sampleDoc.CreateVisualGlyphEnumerator(sampleDoc.SubTreeHeightY + 1f, 10f))
+            Assert.False(pastEndEnumerator.MoveNext());
+
+        using (var emptyLines = sampleDoc.EnumerateLines(0, 0))
+            Assert.False(emptyLines.MoveNext());
+
+        Assert.Throws<ArgumentOutOfRangeException>("start", () =>
+        {
+            using var _ = sampleDoc.EnumerateLines(-1, 0);
+        });
+        Assert.Throws<ArgumentOutOfRangeException>("length", () =>
+        {
+            using var _ = sampleDoc.EnumerateLines(0, sampleDoc.Length + 1);
         });
     }
 

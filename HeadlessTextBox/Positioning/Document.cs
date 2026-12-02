@@ -13,7 +13,7 @@ internal readonly record struct ParagraphSummary(int Length, int ScaledHeight) :
 
 // Changing locale and width is effectively the same as calculating a new Document,
 // therefore not implemented
-public partial class Document
+public class Document
 {
     private static readonly SummarizeNode<Paragraph, ParagraphSummary> SummarizeParagraph =
         static (paragraph, left, right) => new ParagraphSummary(
@@ -69,12 +69,63 @@ public partial class Document
         => new(this, startHeight, spanHeight);
 
     [MustDisposeResource]
-    public VisualLineEnumerator EnumerateLines(int start, int length)
-        => new(this, start, length);
-
-    private static void ValidateVisualGlyphRange(Document document, float startHeight, float spanHeight)
+    public DocumentGlyphEnumerator CreateVisualGlyphEnumerator(float startHeight, float spanHeight)
     {
-        ArgumentNullException.ThrowIfNull(document);
+        ValidateVisualGlyphRange(startHeight, spanHeight);
+
+        if (startHeight > SubTreeHeightY)
+            return default;
+
+        var scaledStart = LayoutScale.ToScaledClamped(startHeight, TotalScaledHeight);
+        var scaledEnd = LayoutScale.ToScaledClamped((double)startHeight + spanHeight, TotalScaledHeight);
+        var (startIndex, startParaTopScaledY, _) = FindParagraphWithHeight(_root, scaledStart);
+        var (endIndex, _, endParagraph) = FindParagraphWithHeight(_root, scaledEnd);
+        var length = endIndex + endParagraph.Length - startIndex;
+
+        if (length <= 0)
+            return default;
+
+        var cursor = WeightedAvl.SeekCursor(_root, startIndex, out var startOffset);
+        AssertException.ThrowIf(startOffset != 0, "DocumentGlyphEnumerator must start on a paragraph boundary.");
+        return new DocumentGlyphEnumerator(cursor, startParaTopScaledY, length);
+    }
+
+    [MustDisposeResource]
+    public VisualLineEnumerator EnumerateLines(int start, int length)
+    {
+        WeightedTreeBounds.ValidateRange(start, length, Length, nameof(start), nameof(length));
+
+        if (length == 0)
+            return default;
+
+        var (startPara, inParaIndex, paraTopScaledY) = FindParagraphWithIndex(_root, start);
+        var paraStart = start - inParaIndex;
+        var (startLineIndex, inLineIndex, lineTopInParaScaledY) = startPara.FindLineLocationWithIndex(inParaIndex);
+        var endIndex = start + length;
+
+        var nextParaStart = paraStart + startPara.Length;
+        AvlCursor<Paragraph, ParagraphSummary> cursor;
+        if (nextParaStart < endIndex)
+        {
+            cursor = WeightedAvl.SeekCursor(_root, nextParaStart, out var startOffset);
+            AssertException.ThrowIf(startOffset != 0, "VisualLineEnumerator must seek to a paragraph boundary.");
+        }
+        else
+        {
+            cursor = default;
+        }
+
+        return new VisualLineEnumerator(
+            startPara,
+            startLineIndex,
+            start - inLineIndex,
+            paraTopScaledY + lineTopInParaScaledY,
+            endIndex,
+            cursor);
+    }
+
+    private static void ValidateVisualGlyphRange(float startHeight, float spanHeight)
+    {
         if (!(startHeight >= 0f))
             throw new ArgumentOutOfRangeException(nameof(startHeight));
         if (!(spanHeight >= 0f))
