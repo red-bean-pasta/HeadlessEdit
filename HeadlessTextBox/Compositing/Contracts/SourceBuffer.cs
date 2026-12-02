@@ -178,6 +178,9 @@ public class SourceBuffer
     public void CopyTextTo(int start, int length, Span<char> destination)
         => _text.CopyTo(start, length, destination);
 
+    public bool TryGetContiguousText(int start, int length, out ReadOnlySpan<char> span)
+        => _text.TryGetContiguousSpan(start, length, out span);
+
     [MustDisposeResource]
     public TextStorage.TextPieceEnumerator SliceEnumerateText(int start, int length)
         => _text.SlicedEnumerate(start, length);

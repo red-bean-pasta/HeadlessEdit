@@ -90,4 +90,42 @@ public class SourceBufferTests
         Assert.Equal(2, buffer.Length);
         Assert.Equal("AB", TextSerializer.Serialize(buffer));
     }
+
+    [Fact]
+    public void TryGetContiguousText_AndCopyTextTo_HandleSinglePieceFragmentedChunksAndBounds()
+    {
+        var f = new TestMeasurableFormat(10f);
+        var buffer = new SourceBuffer("HelloWorld", new FormatTree(new FormatPiece(f, 10)));
+
+        // Single Original piece is contiguous.
+        Assert.True(buffer.TryGetContiguousText(0, 0, out var empty));
+        Assert.True(empty.IsEmpty);
+        Assert.True(buffer.TryGetContiguousText(2, 5, out var originalSlice));
+        Assert.Equal("lloWo", originalSlice.ToString());
+
+        // Inserting into the middle splits Original into Original + Add + Original.
+        buffer.Insert(5, "___".AsSpan(), f);
+        Assert.True(buffer.TryGetContiguousText(0, 5, out var leftOriginal));
+        Assert.Equal("Hello", leftOriginal.ToString());
+        Assert.True(buffer.TryGetContiguousText(5, 3, out var addSlice));
+        Assert.Equal("___", addSlice.ToString());
+        Assert.False(buffer.TryGetContiguousText(4, 3, out _));
+
+        // CopyTextTo preserves exact output for both contiguous and fragmented slices, and validates destination length first.
+        Span<char> dest = stackalloc char[6];
+        buffer.CopyTextTo(3, 6, dest);
+        Assert.Equal("lo___W", dest.ToString());
+        Assert.Throws<ArgumentException>("destination", () => buffer.CopyTextTo(0, 2, new char[1]));
+
+        // Crossing a 65,536-char TextAddBuffer chunk boundary returns false for TryGetContiguousText.
+        buffer.Insert(buffer.Length, new string('a', 65_530).AsSpan(), f);
+        var boundaryOffset = buffer.Length;
+        buffer.Insert(boundaryOffset, "TAIL_CHUNK".AsSpan(), f);
+        Assert.False(buffer.TryGetContiguousText(boundaryOffset - 2, 4, out _));
+        Assert.True(buffer.TryGetContiguousText(boundaryOffset, 10, out var tailChunk));
+        Assert.Equal("TAIL_CHUNK", tailChunk.ToString());
+
+        Assert.Throws<ArgumentOutOfRangeException>("start", () => buffer.TryGetContiguousText(-1, 1, out _));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.TryGetContiguousText(0, buffer.Length + 1, out _));
+    }
 }

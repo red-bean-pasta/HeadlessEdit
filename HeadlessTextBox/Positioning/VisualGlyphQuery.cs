@@ -1,5 +1,7 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using HeadlessTextBox.Compositing.Contracts;
+using HeadlessTextBox.Positioning.LineManaging;
 using HeadlessTextBox.Positioning.WordBreaking;
 using HeadlessTextBox.Utils;
 using Icu;
@@ -9,8 +11,137 @@ namespace HeadlessTextBox.Positioning;
 
 public static class VisualGlyphQuery
 {
-    // White-box test seam with strict partition invariants shared with MatchGraphemeIndex.
-    internal readonly record struct ClusterSpan(int Start, int End, float StartX, float EndX);
+    private const int AsciiCheckStackLimit = 64;
+
+    private readonly record struct ClusterSpan(int Start, int End, float StartX, float EndX);
+
+    private interface IClusterPredicate
+    {
+        bool Matches(int clusterEnd, float clusterEndX);
+    }
+
+    private readonly struct XMatchPredicate : IClusterPredicate
+    {
+        private readonly float _x;
+
+        public XMatchPredicate(float x) => _x = x;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Matches(int clusterEnd, float clusterEndX) => _x <= clusterEndX;
+    }
+
+    private readonly struct CharIndexMatchPredicate : IClusterPredicate
+    {
+        private readonly int _target;
+        private readonly bool _inclusiveEnd;
+
+        public CharIndexMatchPredicate(int target, bool inclusiveEnd)
+        {
+            _target = target;
+            _inclusiveEnd = inclusiveEnd;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Matches(int clusterEnd, float clusterEndX)
+            => _inclusiveEnd ? _target <= clusterEnd : _target < clusterEnd;
+    }
+
+    private readonly ref struct LineClusters
+    {
+        private readonly ReadOnlySpan<LineGlyph> _glyphs;
+        private readonly float _lineWidth;
+        private readonly float _scale;
+
+        public int VisibleCharLength { get; }
+        public bool IsEmpty => _glyphs.IsEmpty || VisibleCharLength == 0;
+
+        public LineClusters(in VisualLine line)
+            : this(line.GlyphsAsSpan, line.VisibleCharLength, line.Width, line.Scale)
+        {
+        }
+
+        public LineClusters(
+            ReadOnlySpan<LineGlyph> glyphs,
+            int visibleCharLength,
+            float lineWidth,
+            float scale)
+        {
+            _glyphs = glyphs;
+            VisibleCharLength = visibleCharLength;
+            _lineWidth = lineWidth;
+            _scale = scale;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryFindAtX(float x, out ClusterSpan cluster)
+            => TryFindFirst(new XMatchPredicate(x), out cluster);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryFindForCharIndex(int charIndex, bool inclusiveEnd, out ClusterSpan cluster)
+            => TryFindFirst(new CharIndexMatchPredicate(charIndex, inclusiveEnd), out cluster);
+
+        private bool TryFindFirst<TPredicate>(TPredicate predicate, out ClusterSpan matched)
+            where TPredicate : struct, IClusterPredicate
+        {
+            var glyphs = _glyphs;
+            var visibleCharLength = VisibleCharLength;
+            if (glyphs.IsEmpty || visibleCharLength == 0)
+            {
+                matched = default;
+                return false;
+            }
+
+            var scale = _scale;
+            var firstCluster = (int)glyphs[0].Cluster;
+            AssertException.ThrowIf(
+                firstCluster < 0 || firstCluster > visibleCharLength,
+                "First glyph cluster is outside visible line bounds.");
+
+            var firstClusterX = glyphs[0].X / scale;
+            if (firstCluster > 0)
+            {
+                var leadingEnd = Math.Min(firstCluster, visibleCharLength);
+                if (predicate.Matches(leadingEnd, firstClusterX))
+                {
+                    matched = new ClusterSpan(0, leadingEnd, firstClusterX, firstClusterX);
+                    return true;
+                }
+            }
+
+            var clusterStart = firstCluster;
+            var clusterStartX = firstClusterX;
+
+            for (var i = 1; i < glyphs.Length; i++)
+            {
+                var nextCluster = (int)glyphs[i].Cluster;
+                if (nextCluster > clusterStart)
+                {
+                    AssertException.ThrowIf(
+                        nextCluster > visibleCharLength,
+                        "Glyph cluster exceeds visible line length.");
+                    var nextX = glyphs[i].X / scale;
+                    if (predicate.Matches(nextCluster, nextX))
+                    {
+                        matched = new ClusterSpan(clusterStart, nextCluster, clusterStartX, nextX);
+                        return true;
+                    }
+
+                    clusterStart = nextCluster;
+                    clusterStartX = nextX;
+                }
+            }
+
+            var lineWidth = _lineWidth;
+            if (visibleCharLength > clusterStart && predicate.Matches(visibleCharLength, lineWidth))
+            {
+                matched = new ClusterSpan(clusterStart, visibleCharLength, clusterStartX, lineWidth);
+                return true;
+            }
+
+            matched = default;
+            return false;
+        }
+    }
 
     public static int GetIndexAt(
         Document document,
@@ -23,15 +154,13 @@ public static class VisualGlyphQuery
         ArgumentNullException.ThrowIfNull(storage);
 
         var line = FindLineForHitTest(document, x, y);
-        if (line.Glyphs.Count == 0 || line.VisibleCharLength == 0)
+        ValidateLineStorageBounds(storage, line.StartIndex, line.VisibleCharLength);
+
+        var clusters = new LineClusters(in line);
+        if (clusters.IsEmpty)
             return line.StartIndex;
 
-        using var clusters = CollectClusters(in line);
-        if (clusters.Count == 0)
-            return line.StartIndex;
-
-        using var graphemes = CollectGraphemes(in line, storage, locale);
-        return line.StartIndex + MatchGraphemeIndex(x, line.VisibleCharLength, graphemes.AsSpan(), clusters.AsSpan());
+        return line.StartIndex + GetIndexInLine(clusters, line.StartIndex, storage, locale, x);
     }
 
     private static VisualLine FindLineForHitTest(Document document, float x, float y)
@@ -47,149 +176,247 @@ public static class VisualGlyphQuery
         return document.FindLineWithHeight(clampedY);
     }
 
-    [MustDisposeResource]
-    private static unsafe RentedList<Slice> CollectGraphemes(in VisualLine line, SourceBuffer storage, Locale? locale)
+    private static void ValidateLineStorageBounds(SourceBuffer storage, int lineStartIndex, int visibleCharLength)
     {
-        var graphemes = new RentedList<Slice>(Math.Min(line.VisibleCharLength, 64));
-        var rented = ArrayPool<char>.Shared.Rent(line.VisibleCharLength);
+        if (visibleCharLength < 0
+            || lineStartIndex < 0
+            || lineStartIndex > storage.Length
+            || visibleCharLength > storage.Length - lineStartIndex)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(storage),
+                "SourceBuffer does not cover the hit-tested line range.");
+        }
+    }
+
+    // White-box test seam for grapheme-aligned hit-testing within a single visual line.
+    internal static int GetIndexInLine(
+        ReadOnlySpan<LineGlyph> glyphs,
+        int visibleCharLength,
+        float lineWidth,
+        float scale,
+        int lineStartIndex,
+        SourceBuffer storage,
+        Locale? locale,
+        float x)
+    {
+        ArgumentNullException.ThrowIfNull(storage);
+        if (!(scale > 0f) || float.IsInfinity(scale))
+            throw new ArgumentOutOfRangeException(nameof(scale));
+        ValidateLineStorageBounds(storage, lineStartIndex, visibleCharLength);
+
+        var clusters = new LineClusters(glyphs, visibleCharLength, lineWidth, scale);
+        if (clusters.IsEmpty)
+            return 0;
+
+        return GetIndexInLine(clusters, lineStartIndex, storage, locale, x);
+    }
+
+    private static int GetIndexInLine(
+        LineClusters clusters,
+        int lineStartIndex,
+        SourceBuffer storage,
+        Locale? locale,
+        float x)
+    {
+        if (!clusters.TryFindAtX(x, out var hitCluster))
+            return clusters.VisibleCharLength;
+
+        if (IsPureAsciiIsolated(storage, lineStartIndex, clusters.VisibleCharLength, hitCluster.Start, hitCluster.End))
+        {
+            return TryMatchInCluster(
+                x,
+                hitCluster.StartX,
+                hitCluster.EndX,
+                hitCluster.End - hitCluster.Start,
+                hitCluster.Start,
+                out var matched)
+                ? matched
+                : hitCluster.End;
+        }
+
+        return ResolveNonAsciiHitIndex(clusters, lineStartIndex, storage, locale, x, hitCluster);
+    }
+
+    private static bool IsPureAsciiIsolated(
+        SourceBuffer storage,
+        int lineStartIndex,
+        int visibleCharLength,
+        int clusterStart,
+        int clusterEnd)
+    {
+        // UAX #29 guarantees every index in [clusterStart, clusterEnd] is a grapheme boundary
+        // when the cluster and its 1-char neighbors are all < 0x80 and contain no "\r\n" pair.
+        var checkStart = Math.Max(0, clusterStart - 1);
+        var checkEnd = Math.Min(visibleCharLength, clusterEnd + 1);
+        var checkLength = checkEnd - checkStart;
+
+        if (storage.TryGetContiguousText(lineStartIndex + checkStart, checkLength, out var contiguous))
+            return IsAsciiWithoutCrLf(contiguous);
+
+        if (checkLength > AsciiCheckStackLimit)
+            return false;
+
+        Span<char> local = stackalloc char[checkLength];
+        storage.CopyTextTo(lineStartIndex + checkStart, checkLength, local);
+        return IsAsciiWithoutCrLf(local);
+    }
+
+    private static bool IsAsciiWithoutCrLf(ReadOnlySpan<char> text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch >= 0x80)
+                return false;
+            if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+                return false;
+        }
+
+        return true;
+    }
+
+    private static int ResolveNonAsciiHitIndex(
+        LineClusters clusters,
+        int lineStartIndex,
+        SourceBuffer storage,
+        Locale? locale,
+        float x,
+        ClusterSpan hitCluster)
+    {
+        // Pin the full visible line rather than a local window so UAX #29 Regional Indicator parity
+        // and arbitrarily long grapheme clusters remain exact.
+        if (storage.TryGetContiguousText(lineStartIndex, clusters.VisibleCharLength, out var contiguousLine))
+            return MatchInPinnedLineText(contiguousLine, clusters, locale, x, hitCluster);
+
+        var rented = ArrayPool<char>.Shared.Rent(clusters.VisibleCharLength);
         try
         {
-            var lineText = rented.AsSpan(0, line.VisibleCharLength);
-            storage.CopyTextTo(line.StartIndex, line.VisibleCharLength, lineText);
-            fixed (char* ptr = lineText)
-            {
-                foreach (var slice in CharacterBreakerManager.Enumerate(locale, ptr, lineText.Length))
-                    graphemes.Add(slice);
-            }
-            return graphemes;
+            var rentedLine = rented.AsSpan(0, clusters.VisibleCharLength);
+            storage.CopyTextTo(lineStartIndex, clusters.VisibleCharLength, rentedLine);
+            return MatchInPinnedLineText(rentedLine, clusters, locale, x, hitCluster);
         }
         finally
         {
+            // Preserve clearArray: true so user text does not linger in shared ArrayPool buffers.
             ArrayPool<char>.Shared.Return(rented, clearArray: true);
         }
     }
 
-    [MustDisposeResource]
-    private static RentedList<ClusterSpan> CollectClusters(in VisualLine line)
+    private static unsafe int MatchInPinnedLineText(
+        ReadOnlySpan<char> lineText,
+        LineClusters clusters,
+        Locale? locale,
+        float x,
+        ClusterSpan hitCluster)
     {
-        var glyphs = line.Glyphs;
-        var clusters = new RentedList<ClusterSpan>(Math.Min(glyphs.Count + 1, 64));
-        var scale = (float)line.Scale;
-        var firstCluster = (int)glyphs[0].Cluster;
-        var firstClusterX = glyphs[0].X / scale;
-
-        if (firstCluster > 0)
-            clusters.Add(new ClusterSpan(0, Math.Min(firstCluster, line.VisibleCharLength), firstClusterX, firstClusterX));
-
-        var clusterStart = firstCluster;
-        var clusterStartX = firstClusterX;
-
-        for (var i = 1; i < glyphs.Count; i++)
+        fixed (char* ptr = lineText)
         {
-            var nextCluster = (int)glyphs[i].Cluster;
-            if (nextCluster > clusterStart)
-            {
-                var nextX = glyphs[i].X / scale;
-                clusters.Add(new ClusterSpan(clusterStart, nextCluster, clusterStartX, nextX));
-                clusterStart = nextCluster;
-                clusterStartX = nextX;
-            }
+            var query = CharacterBreakerManager.GetOrCreateForCurrentThread(locale).BeginQuery(ptr, lineText.Length);
+            var aligned = AlignToGraphemeBoundaries(clusters, hitCluster, query);
+            return MatchInAlignedGroup(aligned, query, x);
         }
-
-        if (line.VisibleCharLength > clusterStart)
-            clusters.Add(new ClusterSpan(clusterStart, line.VisibleCharLength, clusterStartX, line.Width));
-
-        return clusters;
     }
 
-    // White-box test seam; assumes graphemes and clusters both strictly partition [0, visibleCharLength).
-    internal static int MatchGraphemeIndex(
-        float x,
-        int visibleCharLength,
-        ReadOnlySpan<Slice> graphemes,
-        ReadOnlySpan<ClusterSpan> clusters)
+    private static ClusterSpan AlignToGraphemeBoundaries(
+        LineClusters clusters,
+        ClusterSpan hitCluster,
+        IcuBreakIterator.BreakQuery query)
     {
-        AssertException.ThrowIf(graphemes.IsEmpty || clusters.IsEmpty, "Visible line missing graphemes or glyph clusters.");
-        AssertException.ThrowIf(graphemes[0].Start != 0 || graphemes[^1].End != visibleCharLength, "Graphemes must partition visible line length.");
-        AssertException.ThrowIf(clusters[0].Start != 0 || clusters[^1].End != visibleCharLength, "Glyph clusters must partition visible line length.");
+        var groupStart = hitCluster.Start;
+        var groupStartX = hitCluster.StartX;
+        var groupEnd = hitCluster.End;
+        var groupEndX = hitCluster.EndX;
 
-        var gIdx = 0;
-        var cIdx = 0;
-        while (gIdx < graphemes.Length && cIdx < clusters.Length)
+        while (groupStart > 0 && !query.IsBoundary(groupStart))
         {
-            var groupStart = graphemes[gIdx].Start;
-            AssertException.ThrowIf(groupStart != clusters[cIdx].Start, "Grapheme and glyph cluster partitions diverged.");
-
-            var groupStartX = clusters[cIdx].StartX;
-            var gEnd = graphemes[gIdx].End;
-            var cEnd = clusters[cIdx].End;
-            var groupEndX = clusters[cIdx].EndX;
-            var groupFirstG = gIdx;
-
-            while (gEnd != cEnd)
-            {
-                if (gEnd < cEnd)
-                {
-                    gIdx++;
-                    AssertException.ThrowIf(gIdx >= graphemes.Length, "Grapheme sequence ended before glyph cluster end.");
-                    gEnd = graphemes[gIdx].End;
-                }
-                else
-                {
-                    cIdx++;
-                    AssertException.ThrowIf(cIdx >= clusters.Length, "Glyph cluster sequence ended before grapheme end.");
-                    cEnd = clusters[cIdx].End;
-                    groupEndX = clusters[cIdx].EndX;
-                }
-            }
-
-            var graphemeCount = gIdx - groupFirstG + 1;
-            var subWidth = (groupEndX - groupStartX) / graphemeCount;
-            for (var j = 0; j < graphemeCount; j++)
-            {
-                var midX = groupStartX + (j + 0.5f) * subWidth;
-                if (x <= midX)
-                    return graphemes[groupFirstG + j].Start;
-            }
-
-            gIdx++;
-            cIdx++;
+            var target = query.Preceding(groupStart);
+            var covering = FindClusterCovering(clusters, target, inclusiveEnd: false);
+            AssertException.ThrowIf(covering.Start >= groupStart, "Cluster expansion failed to advance left.");
+            groupStart = covering.Start;
+            groupStartX = covering.StartX;
         }
 
-        return visibleCharLength;
+        while (groupEnd < clusters.VisibleCharLength && !query.IsBoundary(groupEnd))
+        {
+            var target = query.Following(groupEnd);
+            var covering = FindClusterCovering(clusters, target, inclusiveEnd: true);
+            AssertException.ThrowIf(covering.End <= groupEnd, "Cluster expansion failed to advance right.");
+            groupEnd = covering.End;
+            groupEndX = covering.EndX;
+        }
+
+        return new ClusterSpan(groupStart, groupEnd, groupStartX, groupEndX);
+    }
+
+    private static int MatchInAlignedGroup(
+        ClusterSpan group,
+        IcuBreakIterator.BreakQuery query,
+        float x)
+    {
+        var graphemeCount = 0;
+        var pos = group.Start;
+        while (pos < group.End)
+        {
+            pos = query.Following(pos);
+            graphemeCount++;
+        }
+        AssertException.ThrowIf(
+            pos != group.End || graphemeCount <= 0,
+            "Aligned cluster group did not end on an ICU grapheme boundary.");
+
+        if (graphemeCount == 1)
+        {
+            var midX = group.StartX + 0.5f * (group.EndX - group.StartX);
+            return x <= midX ? group.Start : group.End;
+        }
+
+        var subWidth = (group.EndX - group.StartX) / graphemeCount;
+        pos = group.Start;
+        for (var j = 0; j < graphemeCount; j++)
+        {
+            var midX = group.StartX + (j + 0.5f) * subWidth;
+            if (x <= midX)
+                return pos;
+
+            if (j + 1 < graphemeCount)
+                pos = query.Following(pos);
+        }
+
+        return group.End;
+    }
+
+    private static ClusterSpan FindClusterCovering(
+        LineClusters clusters,
+        int targetCharIndex,
+        bool inclusiveEnd)
+    {
+        if (clusters.TryFindForCharIndex(targetCharIndex, inclusiveEnd, out var cluster))
+            return cluster;
+
+        throw new AssertException.AssertFailedException(
+            "Target character index did not fall inside any visible glyph cluster.");
     }
 
     public static int GetIndexAt(Document document, float x, float y)
     {
         var line = FindLineForHitTest(document, x, y);
-        var glyphs = line.Glyphs;
-        if (glyphs.Count == 0)
+        var clusters = new LineClusters(in line);
+        if (clusters.IsEmpty)
             return line.StartIndex;
 
-        var scale = (float)line.Scale;
-        var clusterStart = (int)glyphs[0].Cluster;
-        var clusterStartX = glyphs[0].X / scale;
+        if (!clusters.TryFindAtX(x, out var hitCluster))
+            return line.StartIndex + line.VisibleCharLength;
 
-        for (var i = 1; i < glyphs.Count; i++)
-        {
-            var nextCluster = (int)glyphs[i].Cluster;
-            if (nextCluster > clusterStart)
-            {
-                var nextX = glyphs[i].X / scale;
-                var charCount = nextCluster - clusterStart;
-                if (TryMatchInCluster(x, clusterStartX, nextX, charCount, line.StartIndex + clusterStart, out var matched))
-                    return matched;
-
-                clusterStart = nextCluster;
-                clusterStartX = nextX;
-            }
-        }
-
-        var lastCharCount = line.VisibleCharLength - clusterStart;
-        if (lastCharCount > 0 && TryMatchInCluster(x, clusterStartX, line.Width, lastCharCount, line.StartIndex + clusterStart, out var lastMatched))
-            return lastMatched;
-
-        return line.StartIndex + line.VisibleCharLength;
+        return TryMatchInCluster(
+            x,
+            hitCluster.StartX,
+            hitCluster.EndX,
+            hitCluster.End - hitCluster.Start,
+            line.StartIndex + hitCluster.Start,
+            out var matched)
+            ? matched
+            : line.StartIndex + hitCluster.End;
     }
 
     public static TextRect GetCharRect(Document document, int charIndex)
@@ -201,41 +428,19 @@ public static class VisualGlyphQuery
     private static TextRect GetCharRectInLine(in VisualLine line, int charIndex)
     {
         var inLineIndex = charIndex - line.StartIndex;
-        var glyphs = line.Glyphs;
+        if (inLineIndex < 0)
+            throw new ArgumentOutOfRangeException(nameof(charIndex));
 
-        if (glyphs.Count == 0)
+        if (line.GlyphsAsSpan.IsEmpty)
         {
-            if (inLineIndex >= 0 && inLineIndex <= line.CharLength)
+            if (inLineIndex <= line.CharLength)
                 return new TextRect(0f, line.TopY, 0f, line.Height);
             throw new ArgumentOutOfRangeException(nameof(charIndex));
         }
 
-        var scale = (float)line.Scale;
-        var clusterStart = (int)glyphs[0].Cluster;
-        var clusterStartX = glyphs[0].X / scale;
-
-        // Characters belonging to a leading zero-glyph extent precede the first glyph cluster;
-        // clamp to zero width at the first glyph's X instead of extrapolating a negative offset.
-        if (inLineIndex < clusterStart)
-            return new TextRect(clusterStartX, line.TopY, 0f, line.Height);
-
-        for (var i = 1; i < glyphs.Count; i++)
-        {
-            var nextCluster = (int)glyphs[i].Cluster;
-            if (nextCluster > clusterStart)
-            {
-                var nextX = glyphs[i].X / scale;
-                if (inLineIndex < nextCluster)
-                    return SliceClusterRect(clusterStartX, nextX, line.TopY, line.Height, nextCluster - clusterStart, inLineIndex - clusterStart);
-
-                clusterStart = nextCluster;
-                clusterStartX = nextX;
-            }
-        }
-
-        var lastCharCount = line.VisibleCharLength - clusterStart;
-        if (lastCharCount > 0 && inLineIndex < line.VisibleCharLength)
-            return SliceClusterRect(clusterStartX, line.Width, line.TopY, line.Height, lastCharCount, inLineIndex - clusterStart);
+        var clusters = new LineClusters(in line);
+        if (clusters.TryFindForCharIndex(inLineIndex, inclusiveEnd: false, out var cluster))
+            return SliceClusterRect(cluster.StartX, cluster.EndX, line.TopY, line.Height, cluster.End - cluster.Start, inLineIndex - cluster.Start);
 
         if (inLineIndex >= line.VisibleCharLength && inLineIndex <= line.CharLength)
             return new TextRect(line.Width, line.TopY, 0f, line.Height);

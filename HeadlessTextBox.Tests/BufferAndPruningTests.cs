@@ -856,4 +856,27 @@ public class BufferAndPruningTests
         Assert.True(rm.TryUndo(buffer, doc, out _, out _));
         Assert.Equal("ABCDE", TextSerializer.Serialize(buffer));
     }
+
+    [Fact]
+    public void AddBuffer_TryGetSpan_ReturnsTrueWithinChunk_FalseAcrossChunks_AndThrowsOutOfRange()
+    {
+        var buffer = new AddBuffer<char>(4);
+        buffer.Append("ABCD".AsSpan()); // chunk 0: [0, 4)
+        buffer.Append("EF".AsSpan());   // chunk 1: [4, 6)
+
+        Assert.True(buffer.TryGetSpan(0, 0, out var emptySpan));
+        Assert.True(emptySpan.IsEmpty);
+        Assert.True(buffer.TryGetSpan(1, 3, out var chunk0Span));
+        Assert.Equal("BCD", chunk0Span.ToString());
+        Assert.True(buffer.TryGetSpan(4, 2, out var chunk1Span));
+        Assert.Equal("EF", chunk1Span.ToString());
+
+        Assert.False(buffer.TryGetSpan(3, 2, out var crossSpan));
+        Assert.True(crossSpan.IsEmpty);
+
+        Assert.Throws<ArgumentOutOfRangeException>("start", () => buffer.TryGetSpan(-1, 1, out _));
+        Assert.Throws<ArgumentOutOfRangeException>("start", () => buffer.TryGetSpan(7, 0, out _));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.TryGetSpan(0, -1, out _));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.TryGetSpan(5, 2, out _));
+    }
 }

@@ -73,6 +73,16 @@ internal sealed unsafe class IcuBreakIterator
         return new WordBreakEnumerator(_handle, _bindings.First, _bindings.Next, _bindings.GetRuleStatus);
     }
 
+    /// <summary>
+    /// Pins <paramref name="pinnedText"/> into the underlying ICU break iterator once and returns
+    /// a stack-scoped <see cref="BreakQuery"/> for multiple boundary checks without repeated <c>ubrk_setText</c> calls.
+    /// </summary>
+    public BreakQuery BeginQuery(char* pinnedText, int textLength)
+    {
+        SetText(pinnedText, textLength);
+        return new BreakQuery(_handle, _bindings, textLength);
+    }
+
     public int Preceding(ReadOnlySpan<char> text, int offset)
     {
         if (offset <= 0 || offset > text.Length)
@@ -80,11 +90,7 @@ internal sealed unsafe class IcuBreakIterator
 
         fixed (char* ptr = text)
         {
-            SetText(ptr, text.Length);
-            var boundary = offset < text.Length && _bindings.IsBoundary(_handle, offset) == 0
-                ? FollowingCore(offset, text.Length)
-                : offset;
-            return PrecedingCore(boundary, offset);
+            return BeginQuery(ptr, text.Length).Preceding(offset);
         }
     }
 
@@ -95,8 +101,7 @@ internal sealed unsafe class IcuBreakIterator
 
         fixed (char* ptr = text)
         {
-            SetText(ptr, text.Length);
-            return FollowingCore(offset, text.Length);
+            return BeginQuery(ptr, text.Length).Following(offset);
         }
     }
 
@@ -109,29 +114,79 @@ internal sealed unsafe class IcuBreakIterator
 
         fixed (char* ptr = text)
         {
-            SetText(ptr, text.Length);
-            if (_bindings.IsBoundary(_handle, offset) != 0)
-                return offset;
-
-            // Advance to the end of the enclosing cluster first so trail-surrogate offsets
-            // don't cause ICU ubrk_preceding to normalize backward onto the lead surrogate.
-            var next = FollowingCore(offset, text.Length);
-            return toEnd ? next : PrecedingCore(next, offset);
+            return BeginQuery(ptr, text.Length).SnapToBoundary(offset, toEnd);
         }
     }
 
-    private int FollowingCore(int offset, int textLength)
+    internal readonly ref struct BreakQuery
     {
-        var next = _bindings.Following(_handle, offset);
-        AssertException.ThrowIf(next <= offset || next > textLength, "ICU following boundary returned an invalid offset.");
-        return next;
-    }
+        private readonly IcuBreakIteratorHandle _handle;
+        private readonly IcuBreakBindings _bindings;
+        private readonly int _textLength;
 
-    private int PrecedingCore(int boundaryOffset, int upperBound)
-    {
-        var prev = _bindings.Preceding(_handle, boundaryOffset);
-        AssertException.ThrowIf(prev < 0 || prev >= upperBound, "ICU preceding boundary returned an invalid offset.");
-        return prev;
+        internal BreakQuery(IcuBreakIteratorHandle handle, IcuBreakBindings bindings, int textLength)
+        {
+            _handle = handle;
+            _bindings = bindings;
+            _textLength = textLength;
+        }
+
+        public bool IsBoundary(int offset)
+        {
+            if (offset < 0 || offset > _textLength)
+                throw new ArgumentOutOfRangeException(nameof(offset));
+
+            return _bindings.IsBoundary(_handle, offset) != 0;
+        }
+
+        public int Following(int offset)
+        {
+            if (offset < 0 || offset >= _textLength)
+                throw new ArgumentOutOfRangeException(nameof(offset));
+
+            return FollowingCore(offset);
+        }
+
+        public int Preceding(int offset)
+        {
+            if (offset <= 0 || offset > _textLength)
+                throw new ArgumentOutOfRangeException(nameof(offset));
+
+            // Advance to the end of the enclosing cluster first so trail-surrogate offsets
+            // don't cause ICU ubrk_preceding to normalize backward onto the lead surrogate.
+            var boundary = offset < _textLength && _bindings.IsBoundary(_handle, offset) == 0
+                ? FollowingCore(offset)
+                : offset;
+            return PrecedingCore(boundary, offset);
+        }
+
+        public int SnapToBoundary(int offset, bool toEnd)
+        {
+            if (offset < 0 || offset > _textLength)
+                throw new ArgumentOutOfRangeException(nameof(offset));
+            if (offset == 0 || offset == _textLength)
+                return offset;
+
+            if (_bindings.IsBoundary(_handle, offset) != 0)
+                return offset;
+
+            var next = FollowingCore(offset);
+            return toEnd ? next : PrecedingCore(next, offset);
+        }
+
+        private int FollowingCore(int offset)
+        {
+            var next = _bindings.Following(_handle, offset);
+            AssertException.ThrowIf(next <= offset || next > _textLength, "ICU following boundary returned an invalid offset.");
+            return next;
+        }
+
+        private int PrecedingCore(int boundaryOffset, int upperBound)
+        {
+            var prev = _bindings.Preceding(_handle, boundaryOffset);
+            AssertException.ThrowIf(prev < 0 || prev >= upperBound, "ICU preceding boundary returned an invalid offset.");
+            return prev;
+        }
     }
 
     public static void ValidateTextInput(char* pinnedText, int textLength)

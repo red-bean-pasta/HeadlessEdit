@@ -19,6 +19,7 @@ public readonly ref struct VisualLine
     public float Width => (float)_line[0].Width / Scale;
     public float Height => (float)_line[0].Height / Scale;
     public IReadOnlyList<LineGlyph> Glyphs => _line[0].Glyphs;
+    public ReadOnlySpan<LineGlyph> GlyphsAsSpan => _line[0].GlyphsAsSpan;
 
     public VisualLine(
         ReadOnlySpan<Line> line,

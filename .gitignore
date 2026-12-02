@@ -9,3 +9,5 @@ obj/
 .local_share/
 
 .agentspace/
+
+BenchmarkDotNet.Artifacts/

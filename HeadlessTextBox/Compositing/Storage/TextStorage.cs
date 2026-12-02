@@ -35,15 +35,18 @@ public class TextStorage
 
     public void CopyTo(int start, int length, Span<char> destination)
     {
-        if (start < 0 || start > Length)
-            throw new ArgumentOutOfRangeException(nameof(start));
-        if (length < 0 || length > Length - start)
-            throw new ArgumentOutOfRangeException(nameof(length));
+        ValidateSliceBounds(start, length);
         if (destination.Length < length)
             throw new ArgumentException("Destination span is shorter than requested slice length.", nameof(destination));
 
         if (length == 0)
             return;
+
+        if (TryGetContiguousSpan(start, length, out var contiguous))
+        {
+            contiguous.CopyTo(destination);
+            return;
+        }
 
         var written = 0;
         // Iterate via using + MoveNext() rather than foreach, which copies the value-type
@@ -57,6 +60,50 @@ public class TextStorage
         }
 
         AssertException.ThrowIf(written != length);
+    }
+
+    /// <summary>
+    /// Attempts to return a zero-copy span covering [<paramref name="start"/>, <paramref name="start"/> + <paramref name="length"/>)
+    /// when the range lies inside a single piece and, for added text, a single <see cref="TextAddBuffer"/> chunk.
+    /// </summary>
+    public bool TryGetContiguousSpan(int start, int length, out ReadOnlySpan<char> span)
+    {
+        ValidateSliceBounds(start, length);
+        if (length == 0)
+        {
+            span = ReadOnlySpan<char>.Empty;
+            return true;
+        }
+
+        var (piece, relativeIndex) = _textTree.Locate(start);
+        AssertException.ThrowIf(
+            relativeIndex < 0 || relativeIndex >= piece.Length,
+            "TextTree.Locate returned out-of-bounds relative index.");
+
+        if (length > piece.Length - relativeIndex)
+        {
+            span = default;
+            return false;
+        }
+
+        switch (piece.Source)
+        {
+            case TextPiece.SourceType.Original:
+                span = _original.AsSpan(piece.Start + relativeIndex, length);
+                return true;
+            case TextPiece.SourceType.Add:
+                return _added.TryGetSpan(piece.Start + relativeIndex, length, out span);
+            default:
+                throw new InvalidOperationException($"Unsupported TextPiece source type '{piece.Source}'.");
+        }
+    }
+
+    private void ValidateSliceBounds(int start, int length)
+    {
+        if (start < 0 || start > Length)
+            throw new ArgumentOutOfRangeException(nameof(start));
+        if (length < 0 || length > Length - start)
+            throw new ArgumentOutOfRangeException(nameof(length));
     }
     
     

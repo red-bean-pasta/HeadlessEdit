@@ -62,6 +62,33 @@ public class AddBuffer<T>
     }
 
     /// <summary>
+    /// Attempts to obtain a zero-copy span covering [<paramref name="start"/>, <paramref name="start"/> + <paramref name="length"/>)
+    /// when the range resides within a single backing chunk.
+    /// </summary>
+    public bool TryGetSpan(int start, int length, out ReadOnlySpan<T> span)
+    {
+        ValidateRange(start, length);
+        if (length == 0)
+        {
+            span = ReadOnlySpan<T>.Empty;
+            return true;
+        }
+
+        var chunkIndex = FindChunk(start);
+        AssertException.ThrowIf(chunkIndex < 0, "AddBuffer failed to locate chunk for valid offset.");
+
+        if (length > ChunkSums[chunkIndex] - start)
+        {
+            span = default;
+            return false;
+        }
+
+        var relativeStart = start - GetChunkStart(chunkIndex);
+        span = Chunks[chunkIndex].AsSpan(relativeStart, length);
+        return true;
+    }
+
+    /// <summary>
     /// Enumerates contiguous backing chunk spans covering [<paramref name="start"/>, <paramref name="start"/> + <paramref name="length"/>)
     /// without heap allocations (in ascending chunk order when <paramref name="reverse"/> is <see langword="false"/>,
     /// or from last chunk to first when <see langword="true"/>; elements within each yielded span remain in ascending order).

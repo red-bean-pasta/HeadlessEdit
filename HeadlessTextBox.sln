@@ -7,6 +7,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeadlessTextBox.Workbench",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeadlessTextBox.Tests", "HeadlessTextBox.Tests\HeadlessTextBox.Tests.csproj", "{42BD7A4B-876F-4862-9518-56904DAFC79E}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeadlessTextBox.Benchmarks", "HeadlessTextBox.Benchmarks\HeadlessTextBox.Benchmarks.csproj", "{3C89F98B-462F-4463-939E-4D92D36927D1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -25,5 +27,9 @@ Global
 		{42BD7A4B-876F-4862-9518-56904DAFC79E}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{42BD7A4B-876F-4862-9518-56904DAFC79E}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{42BD7A4B-876F-4862-9518-56904DAFC79E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3C89F98B-462F-4463-939E-4D92D36927D1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3C89F98B-462F-4463-939E-4D92D36927D1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3C89F98B-462F-4463-939E-4D92D36927D1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3C89F98B-462F-4463-939E-4D92D36927D1}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

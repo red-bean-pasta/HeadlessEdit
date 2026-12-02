@@ -139,6 +139,7 @@ public struct Line
     public bool IsEmpty => CharLength == 0;
     public int GlyphLength => _glyphs.Count;
     public IReadOnlyList<LineGlyph> Glyphs => _glyphs;
+    public ReadOnlySpan<LineGlyph> GlyphsAsSpan => CollectionsMarshal.AsSpan(_glyphs);
     
     
     public Line()
