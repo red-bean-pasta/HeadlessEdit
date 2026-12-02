@@ -4,15 +4,27 @@ using HeadlessTextBox.Utils;
 namespace HeadlessTextBox.Formatting;
 
 public readonly record struct FormatPiece(
-    IFormat Format, 
+    IFormat Format,
     int Length
-): IBranch<FormatPiece>
+) : IMergeable<FormatPiece>
 {
     public (FormatPiece, FormatPiece) Split(int index)
     {
         var left = new FormatPiece(Format, index);
         var right = new FormatPiece(Format, Length - index);
         return (left, right);
+    }
+
+    public bool TryMerge(FormatPiece right, out FormatPiece merged)
+    {
+        if (!Format.Equals(right.Format))
+        {
+            merged = default;
+            return false;
+        }
+
+        merged = this with { Length = Length + right.Length };
+        return true;
     }
 
     internal static void ValidateSpan(ReadOnlySpan<FormatPiece> pieces, int expectedLength, string paramName)

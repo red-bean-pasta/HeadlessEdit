@@ -1,7 +1,9 @@
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Compositing.Storage;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Serialization;
+using HeadlessTextBox.Storage.Avl;
 using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Tests.Fixtures;
 using HeadlessTextBox.TextStoring;
@@ -242,7 +244,8 @@ public class WeightedTreeTests
         Assert.Equal(new[] { new FormatPiece(f1, 8) }, CollectPieces(BuildTwoPieces().Change(4, 4, f1)));
 
         // Remove bridging two equal-format pieces coalesces them into one piece.
-        var removedBridge = split.Remove(2, 4);
+        var bridge = new FormatTree(new FormatPiece(f1, 10)).Change(2, 4, f2);
+        var removedBridge = bridge.Remove(2, 4);
         Assert.Equal(new[] { new FormatPiece(f1, 6) }, CollectPieces(removedBridge));
     }
 
@@ -381,44 +384,224 @@ public class WeightedTreeTests
     }
 
     [Fact]
-    public void NodeBase_ContractsAndZeroLengthNodeRemoval_BehaveCorrectly()
+    public void TextPiece_TryMergeAndTextTreeRemove_CoalesceStrictlyInDocumentOrder()
+    {
+        var origLeft = new TextPiece(0, 3, TextPiece.SourceType.Original);
+        var origRight = new TextPiece(3, 4, TextPiece.SourceType.Original);
+        var addPiece = new TextPiece(0, 2, TextPiece.SourceType.Add);
+        var nonContiguous = new TextPiece(4, 2, TextPiece.SourceType.Original);
+
+        Assert.True(origLeft.TryMerge(origRight, out var merged));
+        Assert.Equal(new TextPiece(0, 7, TextPiece.SourceType.Original), merged);
+
+        Assert.False(origRight.TryMerge(origLeft, out _));
+        Assert.False(origLeft.TryMerge(nonContiguous, out _));
+        Assert.False(origLeft.TryMerge(addPiece, out _));
+
+        // Splitting an Original piece with an Add insertion and then removing the Add insertion
+        // restores and coalesces the contiguous Original piece.
+        var splitAndRestored = new TextTree(new TextPiece(0, 7, TextPiece.SourceType.Original))
+            .Insert(3, addPiece)
+            .Remove(3, 2);
+        Assert.Equal(new[] { new TextPiece(0, 7, TextPiece.SourceType.Original) }, CollectPieces(splitAndRestored));
+    }
+
+    private static readonly SummarizeNode<FormatPiece, LengthSummary> SummarizeFormat =
+        static (piece, left, right) => new LengthSummary(piece.Length + left.Length + right.Length);
+
+    private static readonly WeightedNodeUpdater<FormatPiece, int, IFormat> ExtendFormatDelegate =
+        static (existing, _, delta) => (existing with { Length = existing.Length + delta }, existing.Format);
+
+    private static readonly WeightedNodeUpdater<FormatPiece, FormatPiece, int> ReplaceFormatDelegate =
+        static (_, _, replacement) => (replacement, 0);
+
+    private static void AssertAvlBalanced<T, TSummary>(
+        AvlNode<T, TSummary>? node,
+        Func<T, TSummary, TSummary, TSummary> expectedSummary)
+    {
+        if (node is null)
+            return;
+
+        var leftDepth = node.Left?.Depth ?? 0;
+        var rightDepth = node.Right?.Depth ?? 0;
+        Assert.InRange(leftDepth - rightDepth, -1, 1);
+        Assert.Equal(Math.Max(leftDepth, rightDepth) + 1, node.Depth);
+
+        var leftSummary = node.Left is not null ? node.Left.Summary : default!;
+        var rightSummary = node.Right is not null ? node.Right.Summary : default!;
+        Assert.Equal(expectedSummary(node.Value, leftSummary, rightSummary), node.Summary);
+
+        AssertAvlBalanced(node.Left, expectedSummary);
+        AssertAvlBalanced(node.Right, expectedSummary);
+    }
+
+    private static List<T> CollectAvlValues<T, TSummary>(AvlNode<T, TSummary>? root)
+    {
+        var values = new List<T>();
+        using var cursor = AvlCursor<T, TSummary>.FromStart(root);
+        while (cursor.MoveNext())
+            values.Add(cursor.Current);
+        return values;
+    }
+
+    [Fact]
+    public void AvlNodeAndCursor_JoinPopAndTraversal_MaintainBalanceAndContracts()
     {
         var f1 = new TestMeasurableFormat(10f);
         var f2 = new TestMeasurableFormat(20f);
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => new TestNode(new FormatPiece(f1, -1)));
+        Assert.Null(AvlNode<FormatPiece, LengthSummary>.BuildBalanced(ReadOnlySpan<FormatPiece>.Empty, SummarizeFormat));
 
-        var zeroRoot = new TestNode(new FormatPiece(f1, 0));
-        var (zeroVal, zeroRel) = zeroRoot.Locate(0);
+        var leftItems = Enumerable.Range(0, 31)
+            .Select(i => new FormatPiece(i % 2 == 0 ? f1 : f2, 2))
+            .ToArray();
+        var rightItems = Enumerable.Range(0, 2)
+            .Select(i => new FormatPiece(i % 2 == 0 ? f2 : f1, 3))
+            .ToArray();
+
+        var tallLeft = AvlNode<FormatPiece, LengthSummary>.BuildBalanced(leftItems, SummarizeFormat)!;
+        var shortRight = AvlNode<FormatPiece, LengthSummary>.BuildBalanced(rightItems, SummarizeFormat)!;
+        var mid = new AvlNode<FormatPiece, LengthSummary>(new FormatPiece(f1, 5), SummarizeFormat);
+
+        Assert.True(tallLeft.Depth - shortRight.Depth > 2);
+        var joinedLeftHeavy = AvlNode<FormatPiece, LengthSummary>.Join(tallLeft, mid, shortRight, SummarizeFormat);
+        AssertAvlBalanced(joinedLeftHeavy, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(
+            leftItems.Append(new FormatPiece(f1, 5)).Concat(rightItems).ToArray(),
+            CollectAvlValues(joinedLeftHeavy));
+
+        // Symmetric right-heavy join with 2-arg Join.
+        var tinyLeft = new AvlNode<FormatPiece, LengthSummary>(new FormatPiece(f2, 4), SummarizeFormat);
+        var tallRight = AvlNode<FormatPiece, LengthSummary>.BuildBalanced(leftItems, SummarizeFormat)!;
+        var joinedRightHeavy = AvlNode<FormatPiece, LengthSummary>.Join(tinyLeft, tallRight, SummarizeFormat)!;
+        AssertAvlBalanced(joinedRightHeavy, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(
+            new[] { new FormatPiece(f2, 4) }.Concat(leftItems).ToArray(),
+            CollectAvlValues(joinedRightHeavy));
+
+        // PopSelf on single node returns null; on multi-node tree preserves balance.
+        Assert.Null(new AvlNode<FormatPiece, LengthSummary>(new FormatPiece(f1, 1), SummarizeFormat).PopSelf(SummarizeFormat));
+        var afterRootPop = joinedRightHeavy.PopSelf(SummarizeFormat)!;
+        AssertAvlBalanced(afterRootPop, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(joinedRightHeavy.Summary.Length - joinedRightHeavy.Value.Length, afterRootPop.Summary.Length);
+
+        // AvlCursor contracts: default, before MoveNext, after exhaustion, double Dispose.
+        AvlCursor<FormatPiece, LengthSummary> defaultCursor = default;
+        Assert.False(defaultCursor.MoveNext());
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            AvlCursor<FormatPiece, LengthSummary> c = default;
+            _ = c.Current;
+        });
+        defaultCursor.Dispose();
+
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var c = AvlCursor<FormatPiece, LengthSummary>.FromStart(afterRootPop);
+            _ = c.CurrentNode;
+        });
+
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            var c = AvlCursor<FormatPiece, LengthSummary>.FromStart(tinyLeft);
+            Assert.True(c.MoveNext());
+            Assert.False(c.MoveNext());
+            c.Dispose();
+            c.Dispose();
+            _ = c.Current;
+        });
+    }
+
+    [Fact]
+    public void WeightedAvl_BoundaryInsertUpdateAndZeroLengthNodeRemoval_BehaveCorrectly()
+    {
+        var f1 = new TestMeasurableFormat(10f);
+        var f2 = new TestMeasurableFormat(20f);
+        var f3 = new TestMeasurableFormat(30f);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SequenceTree<FormatPiece>(new FormatPiece(f1, -1)));
+
+        var zeroRoot = new AvlNode<FormatPiece, LengthSummary>(new FormatPiece(f1, 0), SummarizeFormat);
+        var (zeroVal, zeroRel) = WeightedAvl.Find(zeroRoot, 0);
         Assert.Equal(0, zeroVal.Length);
         Assert.Equal(0, zeroRel);
-        Assert.Throws<ArgumentOutOfRangeException>(() => zeroRoot.Locate(-1));
-        Assert.Throws<ArgumentOutOfRangeException>(() => zeroRoot.Locate(1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => WeightedAvl.Find(zeroRoot, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => WeightedAvl.Find(zeroRoot, 1));
 
-        var replacedZero = zeroRoot.Replace(new FormatPiece(f2, 0), 0);
-        Assert.Same(f2, replacedZero.Locate(0).Value.Format);
-        Assert.Throws<ArgumentOutOfRangeException>(() => zeroRoot.Replace(new FormatPiece(f2, 0), 1));
-        Assert.Null(zeroRoot.Pop(0));
+        WeightedAvl.UpdateAt(zeroRoot, 0, new FormatPiece(f2, 0), ReplaceFormatDelegate, SummarizeFormat);
+        Assert.Same(f2, WeightedAvl.Find(zeroRoot, 0).Value.Format);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WeightedAvl.UpdateAt(zeroRoot, 1, new FormatPiece(f2, 0), ReplaceFormatDelegate, SummarizeFormat));
+        Assert.Null(WeightedAvl.Pop(zeroRoot, 0, SummarizeFormat));
 
         // Left subtree of length 3 + zero-length right root: removing from the left subtree
-        // must NOT trigger 0 == 0 in RemoveAndBalance and pop the zero-length root.
-        var leftChild = new TestNode(new FormatPiece(f1, 3));
-        var zeroRootWithLeft = new TestNode(new FormatPiece(f2, 0), leftChild, null);
-        var afterLeftDelete = zeroRootWithLeft.Remove(1, 2);
-        Assert.NotNull(afterLeftDelete);
-        Assert.Equal(1, afterLeftDelete!.TotalLength);
-        Assert.Equal(0, afterLeftDelete.CurrentValue.Length);
+        // must NOT pop the zero-length root.
+        var leftChild = new AvlNode<FormatPiece, LengthSummary>(new FormatPiece(f1, 3), SummarizeFormat);
+        var zeroRootWithLeft = new AvlNode<FormatPiece, LengthSummary>(
+            new FormatPiece(f2, 0),
+            SummarizeFormat,
+            left: leftChild);
+        var afterLeftDelete = new SequenceTree<FormatPiece>(zeroRootWithLeft).Remove(1, 2);
+        Assert.NotNull(afterLeftDelete.Root);
+        Assert.Equal(1, afterLeftDelete.Length);
+        Assert.Equal(0, afterLeftDelete.Root!.Value.Length);
         Assert.Equal(1, afterLeftDelete.Locate(0).Value.Length);
         Assert.Equal(0, afterLeftDelete.Locate(1).Value.Length);
 
-        var nonZero = new TestNode(new FormatPiece(f1, 4));
-        Assert.Throws<ArgumentException>(() => nonZero.Change(new FormatPiece(f2, 2), 0, 3));
-        Assert.Throws<ArgumentOutOfRangeException>(() => nonZero.Change(new FormatPiece(f2, 2), 1, int.MaxValue));
+        // InsertAtBoundary succeeds at item boundaries and fails loudly on mid-item offsets.
+        var twoNodeRoot = new AvlNode<FormatPiece, LengthSummary>(
+            new FormatPiece(f2, 4),
+            SummarizeFormat,
+            left: new AvlNode<FormatPiece, LengthSummary>(new FormatPiece(f1, 4), SummarizeFormat));
+        Assert.Throws<ArgumentException>(() =>
+            WeightedAvl.InsertAtBoundary(twoNodeRoot, 2, new FormatPiece(f3, 2), SummarizeFormat));
+        Assert.Throws<ArgumentException>(() =>
+            WeightedAvl.InsertAtBoundary(twoNodeRoot, 6, new FormatPiece(f3, 2), SummarizeFormat));
 
-        Assert.Throws<ArgumentNullException>(() =>
+        var insertedAtBoundary = WeightedAvl.InsertAtBoundary(twoNodeRoot, 4, new FormatPiece(f3, 2), SummarizeFormat);
+        AssertAvlBalanced(insertedAtBoundary, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(
+            new[] { new FormatPiece(f1, 4), new FormatPiece(f3, 2), new FormatPiece(f2, 4) },
+            CollectAvlValues(insertedAtBoundary));
+
+        // UpdateAt respects preferLeftAtBoundary at shared boundaries.
+        WeightedAvl.UpdateAt(
+            insertedAtBoundary,
+            4,
+            1,
+            ExtendFormatDelegate,
+            SummarizeFormat,
+            preferLeftAtBoundary: true);
+        Assert.Equal(
+            new[] { new FormatPiece(f1, 5), new FormatPiece(f3, 2), new FormatPiece(f2, 4) },
+            CollectAvlValues(insertedAtBoundary));
+
+        // SeekCursor contracts.
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            using var _ = new Node<FormatPiece>.NodeEnumerator(null!);
+            using var cursor = WeightedAvl.SeekCursor(insertedAtBoundary, -1, out _);
         });
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            using var cursor = WeightedAvl.SeekCursor(insertedAtBoundary, insertedAtBoundary.Summary.Length, out _);
+        });
+
+        using (var seeked = WeightedAvl.SeekCursor(insertedAtBoundary, 6, out var startOffset))
+        {
+            Assert.Equal(1, startOffset);
+            Assert.True(seeked.MoveNext());
+            Assert.Equal(new FormatPiece(f3, 2), seeked.Current);
+            Assert.True(seeked.MoveNext());
+            Assert.Equal(new FormatPiece(f2, 4), seeked.Current);
+            Assert.False(seeked.MoveNext());
+        }
+
+        // SequenceTree contracts & enumerator lifecycle.
+        var nonZero = new SequenceTree<FormatPiece>(new FormatPiece(f1, 4));
+        Assert.Throws<ArgumentException>(() => nonZero.Change(0, 3, new FormatPiece(f2, 2)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => nonZero.Change(1, int.MaxValue, new FormatPiece(f2, 2)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SequenceTree<FormatPiece>.Empty.Pop(0));
+
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
             using var _ = nonZero.SliceEnumerate(0, -2);
@@ -448,7 +631,7 @@ public class WeightedTreeTests
             _ = e.Current;
         });
 
-        Node<FormatPiece>.NodeEnumerator defaultEnum = default;
+        SequenceTree<FormatPiece>.Enumerator defaultEnum = default;
         Assert.False(defaultEnum.MoveNext());
         defaultEnum.Dispose();
     }
@@ -477,42 +660,6 @@ public class WeightedTreeTests
         {
             using var _ = buffer.SlicedEnumerate(1, int.MaxValue);
         });
-    }
-
-    private sealed class TestNode : Node<FormatPiece>
-    {
-        public int TotalLength => SubTreeLength;
-        public FormatPiece CurrentValue => Value;
-
-        public TestNode(FormatPiece value, TestNode? left = null, TestNode? right = null)
-            : base(value, left, right)
-        { }
-
-        public (FormatPiece Value, int RelativeIndex) Locate(int index) => Find(index);
-        public TestNode Replace(FormatPiece value, int index) => (TestNode)ReplaceAndBalance(value, index);
-        public TestNode? Pop(int index) => (TestNode?)PopAndBalance(index);
-        public TestNode? Remove(int start, int length) => (TestNode?)RemoveAndBalance(start, length);
-        public TestNode Change(FormatPiece value, int start, int length) => (TestNode)ChangeAndBalance(value, start, length);
-        public NodeEnumerator SliceEnumerate(int start, int length) => GetEnumerator(start, length);
-
-        public void AssertAvlBalanced()
-        {
-            var left = (TestNode?)LeftSubNode;
-            var right = (TestNode?)RightSubNode;
-            var leftH = left?.SubTreeHeight ?? 0;
-            var rightH = right?.SubTreeHeight ?? 0;
-            Assert.InRange(leftH - rightH, -1, 1);
-            Assert.Equal(Math.Max(leftH, rightH) + 1, SubTreeHeight);
-            Assert.Equal(Value.Length + (left?.SubTreeLength ?? 0) + (right?.SubTreeLength ?? 0), SubTreeLength);
-            left?.AssertAvlBalanced();
-            right?.AssertAvlBalanced();
-        }
-
-        protected override Node<FormatPiece> BuildChildNode(
-            FormatPiece value,
-            Node<FormatPiece>? leftSubNode = null,
-            Node<FormatPiece>? rightSubNode = null)
-            => new TestNode(value, (TestNode?)leftSubNode, (TestNode?)rightSubNode);
     }
 
     [Fact]
@@ -603,37 +750,41 @@ public class WeightedTreeTests
         Assert.Equal(new TextPiece(10, 2, TextPiece.SourceType.Original), collectedMultiText[2]);
         Assert.Equal(new TextPiece(28, 2, TextPiece.SourceType.Add), collectedMultiText[3]);
 
-        // 4. Direct Node<T> (TestNode) AVL balance check under prefix, suffix, interior, and cross-node Remove/Change.
-        TestNode BuildBalancedTestNode(int count)
+        // 4. Direct SequenceTree<FormatPiece> AVL balance check under prefix, suffix, interior, lopsided multi-node Remove, and Change.
+        static SequenceTree<FormatPiece> BuildBalancedSequenceTree(int count, TestMeasurableFormat even, TestMeasurableFormat odd)
         {
-            TestNode BuildRange(int lo, int hi)
-            {
-                var mid = lo + (hi - lo) / 2;
-                var left = lo < mid ? BuildRange(lo, mid) : null;
-                var right = mid + 1 < hi ? BuildRange(mid + 1, hi) : null;
-                return new TestNode(new FormatPiece(mid % 2 == 0 ? f1 : f2, 6), left, right);
-            }
-            return BuildRange(0, count);
+            var items = Enumerable.Range(0, count)
+                .Select(i => new FormatPiece(i % 2 == 0 ? even : odd, 6))
+                .ToArray();
+            var root = AvlNode<FormatPiece, LengthSummary>.BuildBalanced(items, SummarizeFormat);
+            return new SequenceTree<FormatPiece>(root);
         }
 
-        var testRoot = BuildBalancedTestNode(15); // 15 nodes * 6 = 90
-        testRoot.AssertAvlBalanced();
+        var seqTree = BuildBalancedSequenceTree(15, f1, f2); // 15 nodes * 6 = 90
+        AssertAvlBalanced(seqTree.Root, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
 
-        var afterPrefix = testRoot.Remove(42, 2); // start == 0 in root/mid node
-        afterPrefix!.AssertAvlBalanced();
-        Assert.Equal(88, afterPrefix.TotalLength);
+        var afterPrefix = seqTree.Remove(42, 2); // start == 0 in root/mid node
+        AssertAvlBalanced(afterPrefix.Root, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(88, afterPrefix.Length);
 
-        var afterSuffix = BuildBalancedTestNode(15).Remove(46, 2); // end == Length in node
-        afterSuffix!.AssertAvlBalanced();
-        Assert.Equal(88, afterSuffix.TotalLength);
+        var afterSuffix = BuildBalancedSequenceTree(15, f1, f2).Remove(46, 2); // end == Length in node
+        AssertAvlBalanced(afterSuffix.Root, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(88, afterSuffix.Length);
 
-        var afterInterior = BuildBalancedTestNode(15).Remove(44, 2); // interior split in root node
-        afterInterior!.AssertAvlBalanced();
-        Assert.Equal(88, afterInterior.TotalLength);
+        var afterInterior = BuildBalancedSequenceTree(15, f1, f2).Remove(44, 2); // interior split in root node
+        AssertAvlBalanced(afterInterior.Root, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(88, afterInterior.Length);
 
-        var afterCrossChange = BuildBalancedTestNode(15).Change(new FormatPiece(f3, 24), 20, 24);
-        afterCrossChange.AssertAvlBalanced();
-        Assert.Equal(90, afterCrossChange.TotalLength);
+        var afterCrossChange = BuildBalancedSequenceTree(15, f1, f2).Change(20, 24, new FormatPiece(f3, 24));
+        AssertAvlBalanced(afterCrossChange.Root, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(90, afterCrossChange.Length);
+
+        // Removing an entire deep right subtree (nodes 16..30 of a 31-node tree) drops right depth to 0;
+        // Join must rebalance the remaining depth-5 left subtree without leaving balance factor > 1.
+        var deepTree = BuildBalancedSequenceTree(31, f1, f2); // 31 * 6 = 186
+        var lopsidedRemoved = deepTree.Remove(96, 90);
+        AssertAvlBalanced(lopsidedRemoved.Root, (v, l, r) => new LengthSummary(v.Length + l.Length + r.Length));
+        Assert.Equal(96, lopsidedRemoved.Length);
     }
 }
 
@@ -666,5 +817,64 @@ public class DocumentBoundsRegressionTests
         singleTrailing.Delete();
         Assert.Equal("a", TextSerializer.Serialize(singleTrailing));
         Assert.Equal(20f, singleTrailing.Height);
+    }
+
+    [Fact]
+    public void Document_CompositionContractsAndMultiParagraphEdits_PreserveAvlAndHeightInvariants()
+    {
+        Assert.Equal(typeof(object), typeof(Document).BaseType);
+        Assert.DoesNotContain(
+            typeof(Paragraph).GetInterfaces(),
+            i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IBranch<>));
+        Assert.True(typeof(IWeighted).IsAssignableFrom(typeof(Paragraph)));
+        Assert.Null(typeof(Paragraph).GetMethod(nameof(IBranch<TextPiece>.Split)));
+        Assert.Null(typeof(Document).GetMethod("InsertAndBalance"));
+        Assert.Null(typeof(Document).GetMethod("ReplaceAndBalance"));
+        Assert.Null(typeof(Document).GetMethod("UpdateValueAt"));
+        Assert.Null(typeof(Document).GetMethod("Pop"));
+        Assert.Null(typeof(Document).GetProperty("TotalLength"));
+
+        var initialText = string.Join('\n', Enumerable.Range(0, 12).Select(i => $"P{i:D2}"));
+        var buffer = new SourceBuffer(initialText, new FormatTree(new FormatPiece(DefaultFormat, initialText.Length)));
+        var doc = Document.Build(200f, buffer);
+
+        static void AssertDocumentBalanced(AvlNode<Paragraph, ParagraphSummary>? node)
+        {
+            if (node is null)
+                return;
+
+            var leftDepth = node.Left?.Depth ?? 0;
+            var rightDepth = node.Right?.Depth ?? 0;
+            Assert.InRange(leftDepth - rightDepth, -1, 1);
+            Assert.Equal(Math.Max(leftDepth, rightDepth) + 1, node.Depth);
+
+            var leftLen = node.Left?.Summary.Length ?? 0;
+            var rightLen = node.Right?.Summary.Length ?? 0;
+            var leftH = node.Left?.Summary.ScaledHeight ?? 0;
+            var rightH = node.Right?.Summary.ScaledHeight ?? 0;
+            Assert.Equal(new ParagraphSummary(node.Value.Length + leftLen + rightLen, node.Value.ScaledHeight + leftH + rightH), node.Summary);
+
+            AssertDocumentBalanced(node.Left);
+            AssertDocumentBalanced(node.Right);
+        }
+
+        AssertDocumentBalanced(doc.Root);
+        Assert.Equal(initialText.Length, doc.Length);
+        Assert.Equal(240f, doc.SubTreeHeightY);
+
+        // Inline insert inside paragraph 5 updates summary in place without breaking balance.
+        buffer.Insert(21, "XYZ".AsSpan(), DefaultFormat);
+        doc = doc.Insert(21, 3, buffer);
+        AssertDocumentBalanced(doc.Root);
+        Assert.Equal(buffer.Length, doc.Length);
+        Assert.Equal(240f, doc.SubTreeHeightY);
+
+        // Multi-paragraph removal collapsing paragraphs 2..9 exercises Pop + Join rebalancing.
+        var removedSpan = "2\nP03\nP04\nP05XYZ\nP06\nP07\nP08\nP09\nP1".AsSpan();
+        buffer.Remove(9, removedSpan.Length);
+        doc = doc.Remove(9, removedSpan, buffer);
+        AssertDocumentBalanced(doc.Root);
+        Assert.Equal(buffer.Length, doc.Length);
+        Assert.Equal(80f, doc.SubTreeHeightY);
     }
 }

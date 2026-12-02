@@ -806,11 +806,15 @@ public class TextManager
     private static RentedList<FormatPiece> FlattenFormatPieces(FormatTree.NodeEnumerator enumerator)
     {
         var rented = new RentedList<FormatPiece>(8);
-        using (enumerator)
+        // Use explicit try/finally rather than `using (enumerator)` so the value-type ref struct is not copied before disposal.
+        try
         {
-            // Iterate via MoveNext() under using rather than foreach to avoid copying and double-disposing the ref struct.
             while (enumerator.MoveNext())
                 rented.Add(enumerator.Current);
+        }
+        finally
+        {
+            enumerator.Dispose();
         }
         return rented;
     }

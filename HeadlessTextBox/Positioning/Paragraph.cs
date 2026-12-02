@@ -7,7 +7,7 @@ using Icu;
 
 namespace HeadlessTextBox.Positioning;
 
-public class Paragraph: IBranch<Paragraph>
+public class Paragraph : IWeighted
 {
     public int CharCount { get; private set; }
     
@@ -103,10 +103,6 @@ public class Paragraph: IBranch<Paragraph>
         var (lineIndex, inLineIndex, rawTopY) = _lineManager.FindLineWithIndex(charIndex);
         return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), charIndex - inLineIndex, rawTopY, LayoutScale.Factor);
     }
-
-
-    [Obsolete("Splitting without SourceRef results in incorrect position")]
-    public (Paragraph, Paragraph) Split(int index) => throw new NotImplementedException();
     
     
     public ref struct VisualGlyphEnumerator

@@ -5,56 +5,36 @@ namespace HeadlessTextBox.TextStoring;
 
 public class TextTree
 {
-    private static readonly TryMergeValue<TextPiece> TryMergePieceDelegate = TryMergePiece;
+    private readonly SequenceTree<TextPiece> _tree;
 
-    private readonly Node<TextPiece>? _root;
-
-    public int Length => _root?.TotalLength ?? 0;
+    public int Length => _tree.Length;
 
     public static TextTree Empty { get; } = new();
 
     public TextTree()
     {
-        _root = null;
+        _tree = SequenceTree<TextPiece>.Empty;
     }
 
     public TextTree(TextPiece piece)
     {
         ValidatePiece(piece, nameof(piece));
-        _root = piece.Length > 0 ? new Node<TextPiece>(piece) : null;
+        _tree = new SequenceTree<TextPiece>(piece);
     }
 
-    private TextTree(Node<TextPiece>? root)
+    private TextTree(SequenceTree<TextPiece> tree)
     {
-        _root = root;
+        _tree = tree;
     }
 
     [MustDisposeResource]
-    public NodeEnumerator GetEnumerator()
-        => _root is null ? default : new NodeEnumerator(_root.GetEnumerator());
+    public NodeEnumerator GetEnumerator() => new(_tree.GetEnumerator());
 
     [MustDisposeResource]
     public NodeEnumerator SlicedEnumerate(int start, int length)
-    {
-        var effectiveLength = WeightedTreeBounds.NormalizeSliceLength(
-            start,
-            length,
-            Length,
-            nameof(start),
-            nameof(length));
+        => new(_tree.SliceEnumerate(start, length));
 
-        return _root is null || effectiveLength == 0
-            ? default
-            : new NodeEnumerator(_root.GetEnumerator(start, effectiveLength));
-    }
-
-    public (TextPiece Value, int RelativeIndex) Locate(Index position)
-    {
-        if (_root is null)
-            throw new ArgumentOutOfRangeException(nameof(position), "Cannot locate an index in an empty TextTree.");
-
-        return _root.Find(position);
-    }
+    public (TextPiece Value, int RelativeIndex) Locate(Index position) => _tree.Locate(position);
 
     public TextTree Insert(int position, TextPiece value)
     {
@@ -64,10 +44,7 @@ public class TextTree
         if (value.Length == 0)
             return this;
 
-        if (_root is null)
-            return new TextTree(new Node<TextPiece>(value));
-
-        return WrapRoot(_root.InsertAndBalance(position, value, TryMergePieceDelegate));
+        return WrapTree(_tree.Insert(position, value));
     }
 
     public TextTree Remove(int start, int length)
@@ -76,12 +53,12 @@ public class TextTree
         if (length == 0)
             return this;
 
-        var newRoot = _root!.Remove(start, length);
-        return newRoot is null ? Empty : WrapRoot(newRoot);
+        var updated = _tree.Remove(start, length);
+        return updated.IsEmpty ? Empty : WrapTree(updated);
     }
 
-    private TextTree WrapRoot(Node<TextPiece> newRoot)
-        => ReferenceEquals(newRoot, _root) ? this : new TextTree(newRoot);
+    private TextTree WrapTree(SequenceTree<TextPiece> updated)
+        => _tree.HasSameRoot(updated) ? this : new TextTree(updated);
 
     private static void ValidatePiece(TextPiece piece, string paramName)
     {
@@ -91,50 +68,20 @@ public class TextTree
             throw new ArgumentOutOfRangeException(paramName, "TextPiece length cannot be negative.");
     }
 
-    private static bool TryMergePiece(
-        TextPiece existing,
-        TextPiece incoming,
-        int relativeIndex,
-        out TextPiece merged)
-    {
-        // Only coalesce at Value's exact boundaries in document order; reordering by buffer
-        // Start corrupts reverse-order insertions (e.g., undoing merged deletes or prepending).
-        if (relativeIndex == 0)
-            return TryMergePieces(incoming, existing, out merged);
-
-        if (relativeIndex == existing.Length)
-            return TryMergePieces(existing, incoming, out merged);
-
-        merged = default;
-        return false;
-    }
-
-    private static bool TryMergePieces(TextPiece left, TextPiece right, out TextPiece merged)
-    {
-        if (left.Source != right.Source || left.Start + left.Length != right.Start)
-        {
-            merged = default;
-            return false;
-        }
-
-        merged = new TextPiece(left.Start, left.Length + right.Length, left.Source);
-        return true;
-    }
-
     [MustDisposeResource]
     public ref struct NodeEnumerator
     {
-        private Node<TextPiece>.NodeEnumerator _inner;
+        private SequenceTree<TextPiece>.Enumerator _inner;
 
         public TextPiece Current => _inner.Current;
 
-        internal NodeEnumerator(Node<TextPiece>.NodeEnumerator inner)
+        internal NodeEnumerator(SequenceTree<TextPiece>.Enumerator inner)
         {
             _inner = inner;
         }
 
         // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
-        // by value and disposes the copy, double-returning the pooled _paths buffer when
+        // by value and disposes the copy, double-returning the pooled cursor buffer when
         // combined with using. Callers must iterate with `using` + `while (MoveNext())`.
 
         public bool MoveNext() => _inner.MoveNext();

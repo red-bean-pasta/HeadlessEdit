@@ -1,3 +1,4 @@
+using HeadlessTextBox.Storage.Avl;
 using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Utils;
 using JetBrains.Annotations;
@@ -29,7 +30,8 @@ public partial class Document
     {
         private int _paraTopScaledY;
         private int _currentParaScaledHeight;
-        private NodeEnumerator _paragraphEnumerator;
+        private int _remainingLength;
+        private AvlCursor<Paragraph, ParagraphSummary> _cursor;
         private Paragraph.VisualGlyphEnumerator _paraGlyphEnumerator;
 
         public VisualGlyph Current => _paraGlyphEnumerator.Current;
@@ -42,41 +44,54 @@ public partial class Document
             {
                 _paraTopScaledY = 0;
                 _currentParaScaledHeight = 0;
-                _paragraphEnumerator = default;
+                _remainingLength = 0;
+                _cursor = default;
                 _paraGlyphEnumerator = default;
                 return;
             }
 
-            var scaledStart = LayoutScale.ToScaledClamped(startHeight, document._subTreeScaledHeight);
-            var scaledEnd = LayoutScale.ToScaledClamped((double)startHeight + spanHeight, document._subTreeScaledHeight);
-            var (startIndex, startParaTopScaledY, _) = document.FindParagraphWithHeight(scaledStart);
-            var (endIndex, _, endParagraph) = document.FindParagraphWithHeight(scaledEnd);
+            var scaledStart = LayoutScale.ToScaledClamped(startHeight, document.TotalScaledHeight);
+            var scaledEnd = LayoutScale.ToScaledClamped((double)startHeight + spanHeight, document.TotalScaledHeight);
+            var (startIndex, startParaTopScaledY, _) = FindParagraphWithHeight(document._root, scaledStart);
+            var (endIndex, _, endParagraph) = FindParagraphWithHeight(document._root, scaledEnd);
             var length = endIndex + endParagraph.Length - startIndex;
 
             _paraTopScaledY = startParaTopScaledY;
-            _paragraphEnumerator = document.GetEnumerator(startIndex, length);
-            if (_paragraphEnumerator.MoveNext())
+            _remainingLength = length;
+
+            if (length > 0)
             {
-                var current = _paragraphEnumerator.Current;
-                _currentParaScaledHeight = current.ScaledHeight;
-                _paraGlyphEnumerator = current.GetEnumerator(_paraTopScaledY);
+                _cursor = WeightedAvl.SeekCursor(document._root, startIndex, out var startOffset);
+                AssertException.ThrowIf(startOffset != 0, "DocumentGlyphEnumerator must start on a paragraph boundary.");
+
+                if (_cursor.MoveNext())
+                {
+                    var current = _cursor.Current;
+                    _remainingLength -= current.Length;
+                    _currentParaScaledHeight = current.ScaledHeight;
+                    _paraGlyphEnumerator = current.GetEnumerator(_paraTopScaledY);
+                    return;
+                }
             }
-            else
-            {
-                _currentParaScaledHeight = 0;
-                _paraGlyphEnumerator = default;
-            }
+
+            _currentParaScaledHeight = 0;
+            _cursor = default;
+            _paraGlyphEnumerator = default;
         }
 
         public bool MoveNext()
         {
             while (!_paraGlyphEnumerator.MoveNext())
             {
-                if (!_paragraphEnumerator.MoveNext())
+                if (_remainingLength <= 0 || !_cursor.MoveNext())
+                {
+                    _cursor.Reset();
                     return false;
+                }
 
                 _paraTopScaledY += _currentParaScaledHeight;
-                var current = _paragraphEnumerator.Current;
+                var current = _cursor.Current;
+                _remainingLength -= current.Length;
                 _currentParaScaledHeight = current.ScaledHeight;
                 _paraGlyphEnumerator = current.GetEnumerator(_paraTopScaledY);
             }
@@ -84,7 +99,11 @@ public partial class Document
             return true;
         }
 
-        public void Dispose() => _paragraphEnumerator.Dispose();
+        public void Dispose()
+        {
+            _remainingLength = 0;
+            _cursor.Dispose();
+        }
     }
 
     [MustDisposeResource]
@@ -96,7 +115,7 @@ public partial class Document
         private int _lineTopScaledY;
         private readonly int _endIndex;
         private bool _started;
-        private NodeEnumerator _paragraphEnumerator;
+        private AvlCursor<Paragraph, ParagraphSummary> _cursor;
 
         public VisualLine Current
         {
@@ -116,7 +135,7 @@ public partial class Document
         public VisualLineEnumerator(Document document, int start, int length)
         {
             ArgumentNullException.ThrowIfNull(document);
-            WeightedTreeBounds.ValidateRange(start, length, document.SubTreeLength, nameof(start), nameof(length));
+            WeightedTreeBounds.ValidateRange(start, length, document.Length, nameof(start), nameof(length));
 
             if (length == 0)
             {
@@ -126,11 +145,11 @@ public partial class Document
                 _lineTopScaledY = 0;
                 _endIndex = 0;
                 _started = false;
-                _paragraphEnumerator = default;
+                _cursor = default;
                 return;
             }
 
-            var (startPara, inParaIndex, paraTopScaledY) = document.FindParagraphWithIndex(start);
+            var (startPara, inParaIndex, paraTopScaledY) = FindParagraphWithIndex(document._root, start);
             var paraStart = start - inParaIndex;
             var (startLineIndex, inLineIndex, lineTopInParaScaledY) = startPara.FindLineLocationWithIndex(inParaIndex);
 
@@ -141,16 +160,20 @@ public partial class Document
             _endIndex = start + length;
             _started = false;
 
-            // Start the tree enumerator at the next paragraph boundary through the end of the document
-            // so NodeEnumerator never sees a partial paragraph and never invokes Paragraph.Split.
             var nextParaStart = paraStart + startPara.Length;
-            _paragraphEnumerator = nextParaStart < _endIndex
-                ? document.GetEnumerator(nextParaStart, document.SubTreeLength - nextParaStart)
-                : default;
+            if (nextParaStart < _endIndex)
+            {
+                _cursor = WeightedAvl.SeekCursor(document._root, nextParaStart, out var startOffset);
+                AssertException.ThrowIf(startOffset != 0, "VisualLineEnumerator must seek to a paragraph boundary.");
+            }
+            else
+            {
+                _cursor = default;
+            }
         }
 
         // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
-        // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
+        // and disposes the copy, risking double-return of the underlying pooled AvlCursor buffer.
         public bool MoveNext()
         {
             if (_currentParagraph is null)
@@ -180,9 +203,9 @@ public partial class Document
             if (_lineIndex < _currentParagraph.Lines.Length)
                 return true;
 
-            var moved = _paragraphEnumerator.MoveNext();
+            var moved = _cursor.MoveNext();
             AssertException.ThrowIf(!moved, "Document line enumeration ended before reaching range end.");
-            var nextPara = _paragraphEnumerator.Current;
+            var nextPara = _cursor.Current;
             AssertException.ThrowIf(nextPara.Lines.Length == 0, "Document paragraph contains no visual lines.");
             _currentParagraph = nextPara;
             _lineIndex = 0;
@@ -192,7 +215,7 @@ public partial class Document
         public void Dispose()
         {
             _currentParagraph = null;
-            _paragraphEnumerator.Dispose();
+            _cursor.Dispose();
         }
     }
 }

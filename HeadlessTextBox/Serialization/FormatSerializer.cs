@@ -75,7 +75,8 @@ public static class FormatSerializer
         var styles = new List<StyleEntry>();
         var spans = new List<SpanSpec>();
 
-        using (enumerator)
+        // Use explicit try/finally rather than `using (enumerator)` so the value-type ref struct is not copied before disposal.
+        try
         {
             while (enumerator.MoveNext())
             {
@@ -105,6 +106,10 @@ public static class FormatSerializer
 
                 spans.Add(new SpanSpec(branch.Length, styleIndex));
             }
+        }
+        finally
+        {
+            enumerator.Dispose();
         }
 
         var envelope = new V1(styles, spans);

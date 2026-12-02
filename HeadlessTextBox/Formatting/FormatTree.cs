@@ -1,64 +1,43 @@
-using System.Diagnostics;
 using HeadlessTextBox.Storage.WeightedTree;
-using HeadlessTextBox.Utils;
 using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Formatting;
 
 public class FormatTree
 {
-    private static readonly TryMergeValue<FormatPiece> TryMergePieceDelegate = TryMergePiece;
-    private static readonly Func<FormatPiece, int, (FormatPiece Updated, IFormat Result)> ExtendPieceDelegate =
-        static (existing, delta) => (existing with { Length = existing.Length + delta }, existing.Format);
+    private static readonly WeightedNodeUpdater<FormatPiece, int, IFormat> ExtendPieceDelegate =
+        static (existing, _, delta) => (existing with { Length = existing.Length + delta }, existing.Format);
 
-    private readonly Node<FormatPiece>? _root;
+    private readonly SequenceTree<FormatPiece> _tree;
 
-    public int Length => _root?.TotalLength ?? 0;
+    public int Length => _tree.Length;
 
     public static FormatTree Empty { get; } = new();
 
     public FormatTree()
     {
-        _root = null;
+        _tree = SequenceTree<FormatPiece>.Empty;
     }
 
     public FormatTree(FormatPiece piece)
     {
         ValidatePiece(piece, nameof(piece));
-        _root = piece.Length > 0 ? new Node<FormatPiece>(piece) : null;
+        _tree = new SequenceTree<FormatPiece>(piece);
     }
 
-    private FormatTree(Node<FormatPiece>? root)
+    private FormatTree(SequenceTree<FormatPiece> tree)
     {
-        _root = root;
+        _tree = tree;
     }
 
     [MustDisposeResource]
-    public NodeEnumerator GetEnumerator()
-        => _root is null ? default : new NodeEnumerator(_root.GetEnumerator());
+    public NodeEnumerator GetEnumerator() => new(_tree.GetEnumerator());
 
     [MustDisposeResource]
     public NodeEnumerator SliceEnumerate(int start, int length)
-    {
-        var effectiveLength = WeightedTreeBounds.NormalizeSliceLength(
-            start,
-            length,
-            Length,
-            nameof(start),
-            nameof(length));
+        => new(_tree.SliceEnumerate(start, length));
 
-        return _root is null || effectiveLength == 0
-            ? default
-            : new NodeEnumerator(_root.GetEnumerator(start, effectiveLength));
-    }
-
-    public (FormatPiece Value, int RelativeIndex) Locate(Index position)
-    {
-        if (_root is null)
-            throw new ArgumentOutOfRangeException(nameof(position), "Cannot locate an index in an empty FormatTree.");
-
-        return _root.Find(position);
-    }
+    public (FormatPiece Value, int RelativeIndex) Locate(Index position) => _tree.Locate(position);
 
     public FormatTree Append(FormatPiece value) => Insert(Length, value);
 
@@ -67,11 +46,11 @@ public class FormatTree
         WeightedTreeBounds.ValidateIndex(index, Length, nameof(index));
         if (length < 0)
             throw new ArgumentOutOfRangeException(nameof(length));
-        if (_root is null)
+        if (_tree.IsEmpty)
             throw new InvalidOperationException("Cannot extend an empty FormatTree.");
 
         // Prefer extending the preceding piece at a boundary so adjacent runs stay coalesced.
-        var format = _root.UpdateValueAt(
+        var format = _tree.UpdateValueAt(
             index,
             length,
             ExtendPieceDelegate,
@@ -87,10 +66,7 @@ public class FormatTree
         if (value.Length == 0)
             return this;
 
-        if (_root is null)
-            return new FormatTree(new Node<FormatPiece>(value));
-
-        return WrapRoot(_root.InsertAndBalance(index, value, TryMergePieceDelegate));
+        return WrapTree(_tree.Insert(index, value));
     }
 
     public FormatTree Remove(int start, int length)
@@ -99,14 +75,8 @@ public class FormatTree
         if (length == 0)
             return this;
 
-        var newRoot = _root!.Remove(start, length);
-        if (newRoot is null)
-            return Empty;
-
-        if (start > 0 && start < newRoot.TotalLength)
-            newRoot = CoalesceAtBoundary(newRoot, start);
-
-        return WrapRoot(newRoot);
+        var updated = _tree.Remove(start, length);
+        return updated.IsEmpty ? Empty : WrapTree(updated);
     }
 
     public FormatTree Change(int start, int length, IFormat format)
@@ -117,55 +87,15 @@ public class FormatTree
             return this;
 
         var piece = new FormatPiece(format, length);
-        var (existing, relIndex) = _root!.Find(start);
+        var (existing, relIndex) = _tree.Locate(start);
         if (relIndex + length <= existing.Length && existing.Format.Equals(piece.Format))
             return this;
 
-        if (start == 0 && length == Length)
-            return new FormatTree(piece);
-
-        // Remove deletes the replaced range and coalesces any newly-adjacent neighbors at start;
-        // Insert then merges piece with matching left/right neighbors via TryMergePiece.
-        return Remove(start, length).Insert(start, piece);
+        return WrapTree(_tree.Change(start, length, piece));
     }
 
-    private FormatTree WrapRoot(Node<FormatPiece> newRoot)
-        => ReferenceEquals(newRoot, _root) ? this : new FormatTree(newRoot);
-
-    private static Node<FormatPiece> CoalesceAtBoundary(Node<FormatPiece> root, int boundaryIndex)
-    {
-        Debug.Assert(boundaryIndex > 0 && boundaryIndex < root.TotalLength);
-
-        var (leftPiece, _) = root.Find(boundaryIndex - 1);
-        var (rightPiece, rightRel) = root.Find(boundaryIndex);
-        if (rightRel != 0 || !leftPiece.Format.Equals(rightPiece.Format))
-            return root;
-
-        var afterPop = root.Pop(boundaryIndex);
-        AssertException.ThrowIf(afterPop is null, "Coalescing boundary expected a preceding FormatPiece node.");
-        afterPop!.UpdateValueAt(
-            boundaryIndex,
-            rightPiece.Length,
-            ExtendPieceDelegate,
-            preferLeftAtBoundary: true);
-        return afterPop;
-    }
-
-    private static bool TryMergePiece(
-        FormatPiece existing,
-        FormatPiece incoming,
-        int relativeIndex,
-        out FormatPiece merged)
-    {
-        if (!existing.Format.Equals(incoming.Format))
-        {
-            merged = default;
-            return false;
-        }
-
-        merged = existing with { Length = existing.Length + incoming.Length };
-        return true;
-    }
+    private FormatTree WrapTree(SequenceTree<FormatPiece> updated)
+        => _tree.HasSameRoot(updated) ? this : new FormatTree(updated);
 
     private static void ValidatePiece(FormatPiece piece, string paramName)
     {
@@ -178,17 +108,17 @@ public class FormatTree
     [MustDisposeResource]
     public ref struct NodeEnumerator
     {
-        private Node<FormatPiece>.NodeEnumerator _inner;
+        private SequenceTree<FormatPiece>.Enumerator _inner;
 
         public FormatPiece Current => _inner.Current;
 
-        internal NodeEnumerator(Node<FormatPiece>.NodeEnumerator inner)
+        internal NodeEnumerator(SequenceTree<FormatPiece>.Enumerator inner)
         {
             _inner = inner;
         }
 
         // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
-        // by value and disposes the copy, double-returning the pooled _paths buffer when
+        // by value and disposes the copy, double-returning the pooled cursor buffer when
         // combined with using. Callers must iterate with `using` + `while (MoveNext())`.
 
         public bool MoveNext() => _inner.MoveNext();
