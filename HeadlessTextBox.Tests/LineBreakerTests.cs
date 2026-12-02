@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning.WordBreaking;
 using HeadlessTextBox.Tests.Fixtures;
@@ -22,30 +23,15 @@ public class LineBreakerTests
         public void Increment() => Interlocked.Increment(ref _count);
     }
 
-    private sealed class SpyBreakIteratorHandle : IcuBreakIteratorHandle
+    private static readonly ConcurrentDictionary<IntPtr, (CloseCounter Counter, ManualResetEventSlim? Signal)> CloseCallbacks = new();
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnNativeClose(IntPtr nativeHandle)
     {
-        private readonly bool _sessionActive;
-        private readonly CloseCounter _closeCounter;
-        private readonly ManualResetEventSlim? _closedSignal;
-
-        public SpyBreakIteratorHandle(
-            IntPtr nativeHandle,
-            bool sessionActive,
-            CloseCounter closeCounter,
-            ManualResetEventSlim? closedSignal = null)
-            : base(nativeHandle)
+        if (CloseCallbacks.TryGetValue(nativeHandle, out var entry))
         {
-            _sessionActive = sessionActive;
-            _closeCounter = closeCounter;
-            _closedSignal = closedSignal;
-        }
-
-        protected override bool IsNativeSessionActive() => _sessionActive;
-
-        protected override void CloseNativeHandle(IntPtr nativeHandle)
-        {
-            _closeCounter.Increment();
-            _closedSignal?.Set();
+            entry.Counter.Increment();
+            entry.Signal?.Set();
         }
     }
 
@@ -317,27 +303,48 @@ public class LineBreakerTests
     [Fact]
     public void SafeHandle_ClosesExactlyOnce_SkipsWhenSessionInactive_AndFinalizesWhenUnreachable()
     {
+        var (libraryHandle, sessionToken) = IcuHooks.GetActiveSession();
+        var activeHandleId = new IntPtr(101);
+        var inactiveHandleId = new IntPtr(202);
+        var finalizerHandleId = new IntPtr(303);
+
         var activeCounter = new CloseCounter();
-        var activeHandle = new SpyBreakIteratorHandle(new IntPtr(101), sessionActive: true, activeCounter);
-        activeHandle.Dispose();
-        activeHandle.Dispose();
-        Assert.Equal(1, activeCounter.Count);
-
         var inactiveCounter = new CloseCounter();
-        var inactiveHandle = new SpyBreakIteratorHandle(new IntPtr(202), sessionActive: false, inactiveCounter);
-        inactiveHandle.Dispose();
-        Assert.Equal(0, inactiveCounter.Count);
-
         var finalizerCounter = new CloseCounter();
         using var closedSignal = new ManualResetEventSlim(false);
-        var weakFinalized = AllocateUnreachableSpyHandle(finalizerCounter, closedSignal);
 
-        for (var attempt = 0; attempt < 5 && !closedSignal.IsSet; attempt++)
-            ForceFullGc();
+        CloseCallbacks[activeHandleId] = (activeCounter, null);
+        CloseCallbacks[inactiveHandleId] = (inactiveCounter, null);
+        CloseCallbacks[finalizerHandleId] = (finalizerCounter, closedSignal);
+        try
+        {
+            unsafe
+            {
+                var activeHandle = new IcuBreakIteratorHandle(activeHandleId, &OnNativeClose, libraryHandle, sessionToken);
+                activeHandle.Dispose();
+                activeHandle.Dispose();
+                Assert.Equal(1, activeCounter.Count);
 
-        Assert.True(closedSignal.Wait(TimeSpan.FromSeconds(5)), "Expected finalizer to release SpyBreakIteratorHandle.");
-        Assert.Equal(1, finalizerCounter.Count);
-        Assert.False(IsAlive(weakFinalized));
+                var inactiveHandle = new IcuBreakIteratorHandle(inactiveHandleId, &OnNativeClose, libraryHandle, new object());
+                inactiveHandle.Dispose();
+                Assert.Equal(0, inactiveCounter.Count);
+            }
+
+            var weakFinalized = AllocateUnreachableHandle(finalizerHandleId, libraryHandle, sessionToken);
+
+            for (var attempt = 0; attempt < 5 && !closedSignal.IsSet; attempt++)
+                ForceFullGc();
+
+            Assert.True(closedSignal.Wait(TimeSpan.FromSeconds(5)), "Expected finalizer to release IcuBreakIteratorHandle.");
+            Assert.Equal(1, finalizerCounter.Count);
+            Assert.False(IsAlive(weakFinalized));
+        }
+        finally
+        {
+            CloseCallbacks.TryRemove(activeHandleId, out _);
+            CloseCallbacks.TryRemove(inactiveHandleId, out _);
+            CloseCallbacks.TryRemove(finalizerHandleId, out _);
+        }
     }
 
     [Fact]
@@ -386,12 +393,13 @@ public class LineBreakerTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference<SpyBreakIteratorHandle> AllocateUnreachableSpyHandle(
-        CloseCounter closeCounter,
-        ManualResetEventSlim closedSignal)
+    private static unsafe WeakReference<IcuBreakIteratorHandle> AllocateUnreachableHandle(
+        IntPtr nativeHandle,
+        IntPtr libraryHandle,
+        object sessionToken)
     {
-        var spy = new SpyBreakIteratorHandle(new IntPtr(303), sessionActive: true, closeCounter, closedSignal);
-        return new WeakReference<SpyBreakIteratorHandle>(spy);
+        var handle = new IcuBreakIteratorHandle(nativeHandle, &OnNativeClose, libraryHandle, sessionToken);
+        return new WeakReference<IcuBreakIteratorHandle>(handle);
     }
 
     private static List<Slice> CollectBreakSlicesWithManager(Locale locale, string text)

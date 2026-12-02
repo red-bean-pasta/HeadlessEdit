@@ -3,7 +3,7 @@ using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Positioning.WordBreaking;
 
-internal unsafe class IcuBreakIteratorHandle : SafeHandle
+internal sealed unsafe class IcuBreakIteratorHandle : SafeHandle
 {
     private readonly delegate* unmanaged[Cdecl]<IntPtr, void> _closePtr;
     private readonly IntPtr _libraryHandle;
@@ -30,31 +30,15 @@ internal unsafe class IcuBreakIteratorHandle : SafeHandle
         SetHandle(nativeHandle);
     }
 
-    protected IcuBreakIteratorHandle(IntPtr nativeHandle)
-        : base(IntPtr.Zero, ownsHandle: true)
-    {
-        if (nativeHandle == IntPtr.Zero)
-            throw new ArgumentException("Native ICU break iterator handle cannot be zero.", nameof(nativeHandle));
-
-        _sessionToken = null!;
-        SetHandle(nativeHandle);
-    }
-
     public override bool IsInvalid => handle == IntPtr.Zero;
-
-    protected virtual bool IsNativeSessionActive() =>
-        IcuHooks.IsSessionActive(_libraryHandle, _sessionToken);
-
-    protected virtual void CloseNativeHandle(IntPtr nativeHandle) =>
-        _closePtr(nativeHandle);
 
     protected override bool ReleaseHandle()
     {
         // Icu.Wrapper.Cleanup() invokes u_cleanup() and dlclose/FreeLibrary on libicuuc;
         // skip ubrk_close if ICU was already torn down so finalization cannot jump into unloaded code,
         // and use an unmanaged function pointer to avoid managed delegate finalization-order issues.
-        if (handle != IntPtr.Zero && IsNativeSessionActive())
-            CloseNativeHandle(handle);
+        if (handle != IntPtr.Zero && IcuHooks.IsSessionActive(_libraryHandle, _sessionToken))
+            _closePtr(handle);
 
         return true;
     }
