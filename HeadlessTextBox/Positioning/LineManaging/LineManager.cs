@@ -13,7 +13,7 @@ public class LineManager
 
     private ref Line LastLine => ref CollectionsMarshal.AsSpan(_lines)[^1];
     public int LastLineWidth => LastLine.Width;
-    internal int LastLineGlyphCount => LastLine.GlyphLength;
+    public int LastLineGlyphCount => LastLine.GlyphLength;
     public IReadOnlyList<Line> Lines => _lines;
     public ReadOnlySpan<Line> LinesAsSpan => CollectionsMarshal.AsSpan(_lines);
 
@@ -29,7 +29,7 @@ public class LineManager
             Append(extent, LinePlacementHelper.GetStartOffset(extent, LastLineGlyphCount));
     }
 
-    internal void Append(FormatPieceExtent extent, int xOffset)
+    public void Append(FormatPieceExtent extent, int xOffset)
     {
         if (extent.CharLength <= 0)
             return;

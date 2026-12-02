@@ -206,8 +206,9 @@ public class AddBuffer<T>
             ? throw new InvalidOperationException("Enumerator is not positioned on a valid element.")
             : _current;
 
-        internal ChunkEnumerator(AddBuffer<T> buffer, int start, int length, bool reverse)
+        public ChunkEnumerator(AddBuffer<T> buffer, int start, int length, bool reverse = false)
         {
+            ArgumentNullException.ThrowIfNull(buffer);
             buffer.ValidateRange(start, length);
             _buffer = buffer;
             _reverse = reverse;

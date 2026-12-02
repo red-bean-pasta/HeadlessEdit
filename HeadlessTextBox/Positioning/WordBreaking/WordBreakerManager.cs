@@ -7,12 +7,12 @@ namespace HeadlessTextBox.Positioning.WordBreaking;
 /// </summary>
 internal static unsafe class WordBreakerManager
 {
-    internal static WordBreakEnumerator Enumerate(Locale? locale, char* pinnedText, int textLength)
+    public static WordBreakEnumerator Enumerate(Locale? locale, char* pinnedText, int textLength)
     {
         IcuBreakIterator.ValidateTextInput(pinnedText, textLength);
         return GetOrCreateForCurrentThread(locale).EnumerateWords(pinnedText, textLength);
     }
 
-    internal static IcuBreakIterator GetOrCreateForCurrentThread(Locale? locale)
+    private static IcuBreakIterator GetOrCreateForCurrentThread(Locale? locale)
         => IcuThreadCache.GetOrCreateWordBreaker(locale);
 }

@@ -19,7 +19,7 @@ internal ref struct WordBreakEnumerator
 
     public WordBreakSegment Current => new(_slices.Current, _currentRuleStatus);
 
-    internal WordBreakEnumerator(
+    public WordBreakEnumerator(
         IcuBreakIteratorHandle handle,
         IcuBreakBindings.UbrkFirstDelegate first,
         IcuBreakBindings.UbrkNextDelegate next,

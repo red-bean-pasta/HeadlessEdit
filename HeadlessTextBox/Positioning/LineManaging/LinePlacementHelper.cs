@@ -5,8 +5,15 @@ using HeadlessTextBox.Positioning.PositionCalculating;
 
 namespace HeadlessTextBox.Positioning.LineManaging;
 
-internal static class LinePlacementHelper
+/// <summary>
+/// Computes horizontal line placement adjustments such as leading negative left-bearing compensation.
+/// </summary>
+public static class LinePlacementHelper
 {
+    /// <summary>
+    /// Returns the horizontal start offset needed to keep a leading glyph with a negative left side
+    /// bearing inside the line bounds when appending to an empty line.
+    /// </summary>
     public static int GetStartOffset(FormatPieceExtent extent, int lineGlyphCount)
     {
         if (lineGlyphCount != 0 || extent.GlyphLength == 0)
@@ -25,6 +32,12 @@ internal static class LinePlacementHelper
         throw new ArgumentException($"Unknown format type: {metadata.Format.GetType().Name}");
     }
 
+    /// <summary>
+    /// Returns the horizontal start offset for an <see cref="IFontFormat"/> extent using a pass-owned
+    /// <see cref="FontedFormat"/>. <see cref="FontedFormat.Font"/> must already be scaled to
+    /// <see cref="FontFormatHelper.CalculateScaledFontSize"/> for <c>(IFontFormat)extent.Metadata.Format</c>
+    /// and <c>extent.Metadata.Scale</c>.
+    /// </summary>
     public static int GetStartOffset(FormatPieceExtent extent, int lineGlyphCount, FontedFormat format)
     {
         var metadata = extent.Metadata;

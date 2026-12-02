@@ -18,6 +18,7 @@ public readonly struct SequenceTree<T> where T : IMergeable<T>
 
     private readonly AvlNode<T, LengthSummary>? _root;
 
+    // White-box test seam exposing the internal AVL root node.
     internal AvlNode<T, LengthSummary>? Root => _root;
 
     public static SequenceTree<T> Empty => default;
@@ -32,12 +33,13 @@ public readonly struct SequenceTree<T> where T : IMergeable<T>
         _root = value.Length > 0 ? new AvlNode<T, LengthSummary>(value, Summarize) : null;
     }
 
+    // Internal raw-node constructor for tree operations and white-box tests that construct or inspect balanced subtrees directly.
     internal SequenceTree(AvlNode<T, LengthSummary>? root)
     {
         _root = root;
     }
 
-    internal bool HasSameRoot(SequenceTree<T> other) => ReferenceEquals(_root, other._root);
+    public bool HasSameRoot(SequenceTree<T> other) => ReferenceEquals(_root, other._root);
 
     [MustDisposeResource]
     public Enumerator GetEnumerator() => SliceEnumerate(0, Length);
@@ -298,6 +300,7 @@ public readonly struct SequenceTree<T> where T : IMergeable<T>
             }
         }
 
+        // Minimal visibility callable by enclosing SequenceTree<T>; external callers use SliceEnumerate/GetEnumerator.
         internal Enumerator(AvlNode<T, LengthSummary>? root, int start = 0, int length = -1)
         {
             var totalLength = root?.Summary.Length ?? 0;

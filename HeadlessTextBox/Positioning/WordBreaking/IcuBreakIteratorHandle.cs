@@ -9,7 +9,7 @@ internal sealed unsafe class IcuBreakIteratorHandle : SafeHandle
     private readonly IntPtr _libraryHandle;
     private readonly object _sessionToken;
 
-    internal IcuBreakIteratorHandle(
+    public IcuBreakIteratorHandle(
         IntPtr nativeHandle,
         delegate* unmanaged[Cdecl]<IntPtr, void> closePtr,
         IntPtr libraryHandle,

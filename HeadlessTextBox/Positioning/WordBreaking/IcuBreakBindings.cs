@@ -7,7 +7,7 @@ namespace HeadlessTextBox.Positioning.WordBreaking;
 internal sealed unsafe class IcuBreakBindings
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate IntPtr UbrkOpenDelegate(
+    public delegate IntPtr UbrkOpenDelegate(
         int type,
         [MarshalAs(UnmanagedType.LPStr)] string locale,
         char* text,
@@ -15,32 +15,32 @@ internal sealed unsafe class IcuBreakBindings
         out ErrorCode status);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void UbrkSetTextDelegate(
+    public delegate void UbrkSetTextDelegate(
         IcuBreakIteratorHandle breakIterator,
         char* text,
         int textLength,
         out ErrorCode errorCode);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int UbrkFirstDelegate(IcuBreakIteratorHandle breakIterator);
+    public delegate int UbrkFirstDelegate(IcuBreakIteratorHandle breakIterator);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int UbrkNextDelegate(IcuBreakIteratorHandle breakIterator);
+    public delegate int UbrkNextDelegate(IcuBreakIteratorHandle breakIterator);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int UbrkPrecedingDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+    public delegate int UbrkPrecedingDelegate(IcuBreakIteratorHandle breakIterator, int offset);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int UbrkFollowingDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+    public delegate int UbrkFollowingDelegate(IcuBreakIteratorHandle breakIterator, int offset);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate byte UbrkIsBoundaryDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+    public delegate byte UbrkIsBoundaryDelegate(IcuBreakIteratorHandle breakIterator, int offset);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int UbrkGetRuleStatusDelegate(IcuBreakIteratorHandle breakIterator);
+    public delegate int UbrkGetRuleStatusDelegate(IcuBreakIteratorHandle breakIterator);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate byte UHasBinaryPropertyDelegate(int codePoint, int property);
+    private delegate byte UHasBinaryPropertyDelegate(int codePoint, int property);
 
     // ICU uchar.h: UProperty.UCHAR_TERMINAL_PUNCTUATION = 28 (stable ABI constant across ICU releases).
     private const int UCharTerminalPunctuation = 28;
@@ -77,22 +77,22 @@ internal sealed unsafe class IcuBreakBindings
         ClosePtr = closePtr;
     }
 
-    internal IntPtr LibraryHandle { get; }
-    internal object SessionToken { get; }
-    internal UbrkOpenDelegate Open { get; }
-    internal UbrkSetTextDelegate SetText { get; }
-    internal UbrkFirstDelegate First { get; }
-    internal UbrkNextDelegate Next { get; }
-    internal UbrkPrecedingDelegate Preceding { get; }
-    internal UbrkFollowingDelegate Following { get; }
-    internal UbrkIsBoundaryDelegate IsBoundary { get; }
-    internal UbrkGetRuleStatusDelegate GetRuleStatus { get; }
-    internal delegate* unmanaged[Cdecl]<IntPtr, void> ClosePtr { get; }
+    public IntPtr LibraryHandle { get; }
+    public object SessionToken { get; }
+    public UbrkOpenDelegate Open { get; }
+    public UbrkSetTextDelegate SetText { get; }
+    public UbrkFirstDelegate First { get; }
+    public UbrkNextDelegate Next { get; }
+    public UbrkPrecedingDelegate Preceding { get; }
+    public UbrkFollowingDelegate Following { get; }
+    public UbrkIsBoundaryDelegate IsBoundary { get; }
+    public UbrkGetRuleStatusDelegate GetRuleStatus { get; }
+    public delegate* unmanaged[Cdecl]<IntPtr, void> ClosePtr { get; }
 
-    internal bool IsTerminalPunctuation(int codePoint)
+    public bool IsTerminalPunctuation(int codePoint)
         => _hasBinaryProperty(codePoint, UCharTerminalPunctuation) != 0;
 
-    internal static IcuBreakBindings GetCurrent()
+    public static IcuBreakBindings GetCurrent()
     {
         var cached = _cached;
         if (cached is not null && IcuHooks.IsSessionActive(cached.LibraryHandle, cached.SessionToken))

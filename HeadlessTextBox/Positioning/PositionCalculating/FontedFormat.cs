@@ -6,7 +6,7 @@ namespace HeadlessTextBox.Positioning.PositionCalculating;
 /// <summary>
 /// Pairs an <see cref="IFontFormat"/> with its pass-owned working HarfBuzz <see cref="HarfBuzzSharp.Font"/>.
 /// </summary>
-internal readonly struct FontedFormat
+public readonly struct FontedFormat
 {
     public IFontFormat Source { get; }
     public Font Font { get; }

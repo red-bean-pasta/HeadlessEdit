@@ -27,7 +27,4 @@ public sealed unsafe class LineBreaker
         char* pinnedText,
         int textLength)
         => _iterator.Enumerate(pinnedText, textLength);
-
-    internal static void ValidateTextInput(char* pinnedText, int textLength)
-        => IcuBreakIterator.ValidateTextInput(pinnedText, textLength);
 }

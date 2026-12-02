@@ -15,7 +15,11 @@ public class Paragraph : IWeighted
     
     
     public int Length => CharCount;
-    internal int ScaledHeight => _lineManager.Height;
+
+    /// <summary>
+    /// Total height of the paragraph in <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) fixed-point units.
+    /// </summary>
+    public int ScaledHeight => _lineManager.Height;
     public float Height => LayoutScale.ToFloat(ScaledHeight);
     
     
@@ -73,14 +77,25 @@ public class Paragraph : IWeighted
     }
     
     
-    internal ReadOnlySpan<Line> Lines => _lineManager.LinesAsSpan;
+    /// <summary>
+    /// Span over the paragraph's laid-out lines. The span is invalidated by subsequent <see cref="Update"/> calls.
+    /// </summary>
+    public ReadOnlySpan<Line> Lines => _lineManager.LinesAsSpan;
 
-    internal (int LineIndex, int InLineIndex, int TopScaledY) FindLineLocationWithIndex(int charIndex)
+    /// <summary>
+    /// Locates the line containing <paramref name="charIndex"/>, returning its line index,
+    /// offset within the line, and top Y in <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) units.
+    /// </summary>
+    public (int LineIndex, int InLineIndex, int TopScaledY) FindLineLocationWithIndex(int charIndex)
         => _lineManager.FindLineWithIndex(charIndex);
 
     public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.LinesAsSpan);
 
-    internal VisualGlyphEnumerator GetEnumerator(int baseScaledY) => new(_lineManager.LinesAsSpan, baseScaledY);
+    /// <summary>
+    /// Returns a glyph enumerator starting at <paramref name="baseScaledY"/> in
+    /// <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) units.
+    /// </summary>
+    public VisualGlyphEnumerator GetEnumerator(int baseScaledY) => new(_lineManager.LinesAsSpan, baseScaledY);
 
     public VisualLine FindLineWithHeight(float y)
     {
@@ -92,7 +107,11 @@ public class Paragraph : IWeighted
         return FindLineWithScaledHeight(LayoutScale.ToScaledClamped(y, ScaledHeight));
     }
 
-    internal VisualLine FindLineWithScaledHeight(int scaledY)
+    /// <summary>
+    /// Finds the line at <paramref name="scaledY"/>, where <paramref name="scaledY"/> is in
+    /// <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) units.
+    /// </summary>
+    public VisualLine FindLineWithScaledHeight(int scaledY)
     {
         var (lineIndex, startIndex, rawTopY) = _lineManager.FindLineWithHeight(scaledY);
         return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), startIndex, rawTopY, LayoutScale.Factor);

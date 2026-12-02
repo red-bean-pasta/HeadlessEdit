@@ -181,7 +181,7 @@ public sealed class AvlNode<T, TSummary>
         return new AvlNode<T, TSummary>(values[mid], summarize, left, right);
     }
 
-    internal void ClearLinks()
+    public void ClearLinks()
     {
         Left = null;
         Right = null;

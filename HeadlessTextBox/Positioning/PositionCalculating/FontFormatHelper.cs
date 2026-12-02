@@ -5,13 +5,19 @@ using Buffer = HarfBuzzSharp.Buffer;
 
 namespace HeadlessTextBox.Positioning.PositionCalculating;
 
-internal static class FontFormatHelper
+/// <summary>
+/// Shapes text runs and computes vertical font extents via HarfBuzzSharp.
+/// </summary>
+public static class FontFormatHelper
 {
     private static readonly ThreadLocal<Buffer> BufferPool = new(
         () => new Buffer(),
-        trackAllValues: true
+        trackAllValues: false
     );
 
+    /// <summary>
+    /// Computes the integer HarfBuzz font scale (<c>format.FontSize * scale</c>) and validates positive bounds.
+    /// </summary>
     public static int CalculateScaledFontSize(IFontFormat format, int scale)
     {
         ArgumentNullException.ThrowIfNull(format);
@@ -23,6 +29,10 @@ internal static class FontFormatHelper
         return checked(format.FontSize * scale);
     }
 
+    /// <summary>
+    /// Creates a new working <see cref="Font"/> from <paramref name="format"/>'s <see cref="IFontFormat.Face"/>
+    /// scaled to <paramref name="scale"/>. The caller owns and must dispose the returned <see cref="Font"/>.
+    /// </summary>
     public static Font CreateScaledFont(IFontFormat format, int scale)
     {
         var scaledSize = CalculateScaledFontSize(format, scale);
@@ -33,6 +43,10 @@ internal static class FontFormatHelper
         return workingFont;
     }
 
+    /// <summary>
+    /// Applies the scaled font size for <paramref name="format"/> to <see cref="FontedFormat.Font"/>
+    /// via <see cref="Font.SetScale"/> and returns its horizontal-direction <see cref="FontExtents"/>.
+    /// </summary>
     public static FontExtents CalculateFontExtents(FontedFormat format, int scale)
     {
         ArgumentNullException.ThrowIfNull(format.Font);
@@ -42,11 +56,15 @@ internal static class FontFormatHelper
         return format.Font.GetFontExtentsForDirection(Direction.LeftToRight);
     }
 
-    /// <param name="characters"></param>
-    /// <param name="format"></param>
-    /// <param name="scale"></param>
-    /// <param name="reset">Useful when changing to a completely different language or script</param>
-    /// <returns></returns>
+    /// <summary>
+    /// Shapes <paramref name="characters"/> using <paramref name="format"/> scaled by <paramref name="scale"/>.
+    /// Calls <see cref="Font.SetScale"/> on <see cref="FontedFormat.Font"/> and uses a thread-local shaping
+    /// buffer; the returned <see cref="FormatPieceExtent"/> owns independent managed glyph arrays.
+    /// </summary>
+    /// <param name="characters">The character slice to shape.</param>
+    /// <param name="format">The format and working HarfBuzz font pair.</param>
+    /// <param name="scale">Positive fixed-point scale factor.</param>
+    /// <param name="reset">Useful when changing to a completely different language or script.</param>
     public static FormatPieceExtent Calculate(
         ReadOnlySpan<char> characters,
         FontedFormat format,

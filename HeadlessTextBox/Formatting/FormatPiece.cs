@@ -27,7 +27,7 @@ public readonly record struct FormatPiece(
         return true;
     }
 
-    internal static void ValidateSpan(ReadOnlySpan<FormatPiece> pieces, int expectedLength, string paramName)
+    public static void ValidateSpan(ReadOnlySpan<FormatPiece> pieces, int expectedLength, string paramName)
     {
         long totalLength = 0;
         foreach (var piece in pieces)

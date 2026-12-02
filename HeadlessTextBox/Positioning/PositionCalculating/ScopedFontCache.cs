@@ -8,7 +8,7 @@ namespace HeadlessTextBox.Positioning.PositionCalculating;
 /// Stack-local cache of working HarfBuzz <see cref="Font"/> instances created from shared
 /// <see cref="Face"/> objects for a single layout scope.
 /// </summary>
-internal ref struct ScopedFontCache
+public ref struct ScopedFontCache
 {
     private static readonly ObjectPool<Dictionary<Face, Font>> Pool =
         new DefaultObjectPoolProvider().Create(new FontDictionaryPolicy());

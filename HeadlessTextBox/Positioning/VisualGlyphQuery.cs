@@ -9,9 +9,10 @@ namespace HeadlessTextBox.Positioning;
 
 public static class VisualGlyphQuery
 {
+    // White-box test seam with strict partition invariants shared with MatchGraphemeIndex.
     internal readonly record struct ClusterSpan(int Start, int End, float StartX, float EndX);
 
-    internal static int GetIndexAt(
+    public static int GetIndexAt(
         Document document,
         SourceBuffer storage,
         Locale? locale,
@@ -101,6 +102,7 @@ public static class VisualGlyphQuery
         return clusters;
     }
 
+    // White-box test seam; assumes graphemes and clusters both strictly partition [0, visibleCharLength).
     internal static int MatchGraphemeIndex(
         float x,
         int visibleCharLength,

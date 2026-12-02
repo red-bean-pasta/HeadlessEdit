@@ -1044,4 +1044,19 @@ public class TextBoxLayoutTests
             using var _ = new Document.DocumentGlyphEnumerator(null!, 0f, 10f);
         });
     }
+
+    [Fact]
+    public void LayoutScale_ToScaledClamped_ValidatesBoundsAndClampsLargeFiniteOrInfiniteValues()
+    {
+        Assert.Equal(0, LayoutScale.ToScaledClamped(0d, 100));
+        Assert.Equal(96, LayoutScale.ToScaledClamped(1.5d, 200));
+        Assert.Equal(200, LayoutScale.ToScaledClamped(double.MaxValue, 200));
+        Assert.Equal(200, LayoutScale.ToScaledClamped(double.PositiveInfinity, 200));
+
+        Assert.Throws<ArgumentOutOfRangeException>("value", () => LayoutScale.ToScaledClamped(double.NaN, 100));
+        Assert.Throws<ArgumentOutOfRangeException>("value", () => LayoutScale.ToScaledClamped(-0.01d, 100));
+        Assert.Throws<ArgumentOutOfRangeException>("scale", () => LayoutScale.ToScaledClamped(1d, 0, 100));
+        Assert.Throws<ArgumentOutOfRangeException>("scale", () => LayoutScale.ToScaledClamped(1d, -64, 100));
+        Assert.Throws<ArgumentOutOfRangeException>("maxScaled", () => LayoutScale.ToScaledClamped(1d, 64, -1));
+    }
 }

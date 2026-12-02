@@ -112,6 +112,7 @@ public class FormatTree
 
         public FormatPiece Current => _inner.Current;
 
+        // Minimal visibility callable by enclosing FormatTree; transfers ownership of a pooled SequenceTree<FormatPiece>.Enumerator.
         internal NodeEnumerator(SequenceTree<FormatPiece>.Enumerator inner)
         {
             _inner = inner;

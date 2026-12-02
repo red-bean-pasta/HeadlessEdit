@@ -26,6 +26,7 @@ public class TextManager
     public Locale Locale { get; private set; }
     public float Height => _document.SubTreeHeightY;
     public Caret Caret => _caret;
+    // White-box test seam: mutating _storage directly would desync _document, _caret, and _undoRedoManager.
     internal SourceBuffer Storage => _storage;
 
 

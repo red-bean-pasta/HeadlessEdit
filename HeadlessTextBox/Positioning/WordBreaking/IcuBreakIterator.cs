@@ -56,7 +56,7 @@ internal sealed unsafe class IcuBreakIterator
         _handle = safeHandle;
     }
 
-    internal IcuBreakIteratorHandle Handle => _handle;
+    public IcuBreakIteratorHandle Handle => _handle;
 
     public BreakEnumerator Enumerate(char* pinnedText, int textLength)
     {
@@ -134,7 +134,7 @@ internal sealed unsafe class IcuBreakIterator
         return prev;
     }
 
-    internal static void ValidateTextInput(char* pinnedText, int textLength)
+    public static void ValidateTextInput(char* pinnedText, int textLength)
     {
         if (textLength < 0)
             throw new ArgumentOutOfRangeException(nameof(textLength), textLength, "Text length cannot be negative.");

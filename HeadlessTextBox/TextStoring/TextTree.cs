@@ -75,6 +75,7 @@ public class TextTree
 
         public TextPiece Current => _inner.Current;
 
+        // Minimal visibility callable by enclosing TextTree; transfers ownership of a pooled SequenceTree<TextPiece>.Enumerator.
         internal NodeEnumerator(SequenceTree<TextPiece>.Enumerator inner)
         {
             _inner = inner;

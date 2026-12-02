@@ -303,7 +303,7 @@ public static class WeightedAvl
         }
     }
 
-    internal static void ValidateItem<T>(T value, string paramName) where T : IWeighted
+    public static void ValidateItem<T>(T value, string paramName) where T : IWeighted
     {
         if (value is null)
             throw new ArgumentNullException(paramName);

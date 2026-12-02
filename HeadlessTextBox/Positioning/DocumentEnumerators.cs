@@ -107,7 +107,7 @@ public partial class Document
     }
 
     [MustDisposeResource]
-    internal ref struct VisualLineEnumerator
+    public ref struct VisualLineEnumerator
     {
         private Paragraph? _currentParagraph;
         private int _lineIndex;

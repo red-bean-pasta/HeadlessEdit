@@ -8,7 +8,7 @@ namespace HeadlessTextBox.Positioning.WordBreaking;
 /// <summary>
 /// Resolves word and clause character ranges touching a caret position within a paragraph slice.
 /// </summary>
-internal static unsafe class TextRangeResolver
+public static unsafe class TextRangeResolver
 {
     public static bool TryFindWordAt(
         ReadOnlySpan<char> text,

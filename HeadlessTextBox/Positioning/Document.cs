@@ -4,9 +4,11 @@ using HeadlessTextBox.Storage.Avl;
 using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Utils;
 using Icu;
+using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Positioning;
 
+// Internal AVL node summary used by Document's balanced paragraph tree and white-box tests.
 internal readonly record struct ParagraphSummary(int Length, int ScaledHeight) : IWeighted;
 
 // Changing locale and width is effectively the same as calculating a new Document,
@@ -25,8 +27,9 @@ public partial class Document
     private readonly float _width;
     private readonly Locale? _locale;
 
+    // White-box test seam exposing the internal paragraph AVL tree root.
     internal AvlNode<Paragraph, ParagraphSummary> Root => _root;
-    internal int TotalScaledHeight => _root.Summary.ScaledHeight;
+    private int TotalScaledHeight => _root.Summary.ScaledHeight;
 
     public float SubTreeHeightY => LayoutScale.ToFloat(TotalScaledHeight);
     public int Length => _root.Summary.Length;
@@ -65,7 +68,8 @@ public partial class Document
     public DocumentGlyphEnumerable SliceEnumerateVisualGlyphs(float startHeight, float spanHeight)
         => new(this, startHeight, spanHeight);
 
-    internal VisualLineEnumerator EnumerateLines(int start, int length)
+    [MustDisposeResource]
+    public VisualLineEnumerator EnumerateLines(int start, int length)
         => new(this, start, length);
 
     private static void ValidateVisualGlyphRange(Document document, float startHeight, float spanHeight)
@@ -165,7 +169,7 @@ public partial class Document
         return this;
     }
 
-    internal Slice FindParagraphRange(int charIndex)
+    public Slice FindParagraphRange(int charIndex)
     {
         WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
         var (paragraph, inParaIndex) = WeightedAvl.Find(_root, charIndex);

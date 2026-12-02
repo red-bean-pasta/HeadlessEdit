@@ -3,7 +3,7 @@ namespace HeadlessTextBox.Storage.WeightedTree;
 /// <summary>
 /// Centralizes overflow-safe index, range, and slice validation for weighted trees and their containers.
 /// </summary>
-internal static class WeightedTreeBounds
+public static class WeightedTreeBounds
 {
     public static void ValidateIndex(int index, int totalLength, string paramName)
     {

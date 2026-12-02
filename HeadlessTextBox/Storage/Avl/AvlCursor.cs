@@ -93,7 +93,7 @@ public ref struct AvlCursor<T, TSummary>
 
     // Only Dispose returns _paths to ArrayPool; Reset keeps _paths owned until Dispose so a
     // value-type copy made by a caller cannot observe a mid-loop return and double-return it.
-    internal void Reset()
+    public void Reset()
     {
         _depth = 0;
         _started = false;

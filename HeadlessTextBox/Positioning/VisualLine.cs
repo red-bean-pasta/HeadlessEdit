@@ -6,7 +6,11 @@ public readonly ref struct VisualLine
 {
     private readonly ReadOnlySpan<Line> _line;
     public int StartIndex { get; init; }
-    internal int ScaledTopY { get; init; }
+
+    /// <summary>
+    /// Top Y coordinate of the line in <see cref="Scale"/> (<c>1/Scale</c> pixel) fixed-point units.
+    /// </summary>
+    public int ScaledTopY { get; init; }
     public int Scale { get; }
 
     public int CharLength => _line[0].CharLength;

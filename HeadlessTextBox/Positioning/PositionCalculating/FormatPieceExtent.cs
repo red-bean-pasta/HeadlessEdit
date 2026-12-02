@@ -128,7 +128,7 @@ public ref struct FormatPieceExtent
     /// Advances a cluster-aligned <paramref name="startGlyphIndex"/> forward to the cluster-aligned
     /// glyph index matching <paramref name="charOffset"/> without binary-searching the full extent.
     /// </summary>
-    internal int AdvanceGlyphIndexForChar(int startGlyphIndex, int charOffset)
+    public int AdvanceGlyphIndexForChar(int startGlyphIndex, int charOffset)
     {
         if (startGlyphIndex < 0 || startGlyphIndex > GlyphInfos.Length)
             throw new ArgumentOutOfRangeException(nameof(startGlyphIndex));

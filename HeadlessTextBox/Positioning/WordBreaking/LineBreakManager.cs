@@ -15,10 +15,11 @@ public static unsafe class LineBreakerManager
     /// </summary>
     public static BreakEnumerator Enumerate(Locale? locale, char* pinnedText, int textLength)
     {
-        LineBreaker.ValidateTextInput(pinnedText, textLength);
+        IcuBreakIterator.ValidateTextInput(pinnedText, textLength);
         return GetOrCreateForCurrentThread(locale).Enumerate(pinnedText, textLength);
     }
 
+    // White-box test seam exposing the thread-local mutable LineBreaker instance.
     internal static LineBreaker GetOrCreateForCurrentThread(Locale? locale)
         => IcuThreadCache.GetOrCreateLineBreaker(locale);
 }

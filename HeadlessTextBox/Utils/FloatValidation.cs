@@ -1,6 +1,6 @@
 namespace HeadlessTextBox.Utils;
 
-internal static class FloatValidation
+public static class FloatValidation
 {
     public static void ThrowIfNotFinite(float value, string paramName)
     {
