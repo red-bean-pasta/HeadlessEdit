@@ -25,12 +25,12 @@ public class LineWrappingTests
         return new TextBox(0f, 0f, width, height, text, formatTree);
     }
 
-    private static IReadOnlyList<Line> WrapLines(string text, FormatTree formats, float width, int scale = 1)
+    private static LineManager WrapLines(string text, FormatTree formats, float width, int scale = 1)
     {
         var source = new SourceBuffer(text, formats);
         var lines = new LineManager();
         LinePositionHelper.ShapeSourceAndAppendToLine(width, source[..], lines, locale: null, scale: scale);
-        return lines.Lines;
+        return lines;
     }
 
     [Theory]
@@ -44,15 +44,16 @@ public class LineWrappingTests
         var format = new TestMeasurableFormat(charWidth: 10f, leftBearing: -3f);
         var formats = new FormatTree(new FormatPiece(format, text.Length));
 
-        var lines = WrapLines(text, formats, width);
+        var manager = WrapLines(text, formats, width);
+        var lines = manager.Lines;
 
         Assert.Equal(2, lines.Count);
         Assert.Equal(firstLineLength, lines[0].CharLength);
         Assert.Equal(firstLineWidth, lines[0].Width);
-        Assert.Equal(3, lines[0].Glyphs[0].X);
+        Assert.Equal(3, manager.GetLine(0).Glyphs[0].X);
         Assert.Equal(1, lines[1].CharLength);
         Assert.Equal(13, lines[1].Width);
-        Assert.Equal(3, lines[1].Glyphs[0].X);
+        Assert.Equal(3, manager.GetLine(1).Glyphs[0].X);
     }
 
     [Fact]
@@ -62,10 +63,11 @@ public class LineWrappingTests
             .Append(new FormatPiece(new TestMeasurableFormat(), 1))
             .Append(new FormatPiece(new TestMeasurableFormat(leftBearing: -3f), 1));
 
-        var line = Assert.Single(WrapLines("AB", formats, width: 20));
+        var manager = WrapLines("AB", formats, width: 20);
+        var line = Assert.Single(manager.Lines);
 
         Assert.Equal(20, line.Width);
-        Assert.Equal(10, line.Glyphs[1].X);
+        Assert.Equal(10, manager.GetLine(0).Glyphs[1].X);
     }
 
     [Fact]
@@ -80,14 +82,16 @@ public class LineWrappingTests
         Assert.True(glyphExtents.XBearing < 0);
 
         var formats = new FormatTree(new FormatPiece(format, text.Length));
-        var lines = WrapLines(text, formats, (float)shaped.Width / scale, scale);
+        var manager = WrapLines(text, formats, (float)shaped.Width / scale, scale);
+        var lines = manager.Lines;
 
         Assert.Equal(2, lines.Count);
-        Assert.All(lines, line =>
+        for (var i = 0; i < lines.Count; i++)
         {
-            var glyph = Assert.Single(line.Glyphs);
+            var glyphs = manager.GetLine(i).Glyphs.ToArray();
+            var glyph = Assert.Single(glyphs);
             Assert.Equal(-glyphExtents.XBearing, glyph.X);
-        });
+        }
         Assert.Equal(shaped.GlyphPositions[0].XAdvance - glyphExtents.XBearing, lines[0].Width);
     }
 

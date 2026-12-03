@@ -689,23 +689,24 @@ public class TextBoxLayoutTests
         Assert.Equal((0, 3, 0), lineManager.FindLineWithIndex(3));
 
         // Case 2: Leading zero-glyph extent followed by normal glyph extent preserves cluster offsets.
-        var leadingZeroLine = new Line();
-        leadingZeroLine.Append(FormatPieceExtent.Build(
+        var leadingZeroManager = new LineManager();
+        leadingZeroManager.AddNewLine();
+        leadingZeroManager.Append(FormatPieceExtent.Build(
             measurableExtents,
             Array.Empty<GlyphInfo>(),
             Array.Empty<GlyphPosition>(),
             measurable,
             LayoutScale.Factor,
             "xy".AsSpan()));
-        leadingZeroLine.Append(MeasurableFormatHelper.Calculate("Z".AsSpan(), measurable, LayoutScale.Factor));
+        leadingZeroManager.Append(MeasurableFormatHelper.Calculate("Z".AsSpan(), measurable, LayoutScale.Factor));
 
         var visualLine = new VisualLine(
-            new[] { leadingZeroLine }.AsSpan(),
+            leadingZeroManager.GetLine(0),
             startIndex: 0,
             scaledTopY: 0,
             scale: LayoutScale.Factor);
         Assert.Equal(3, visualLine.CharLength);
-        Assert.Equal(1, visualLine.Glyphs.Count);
+        Assert.Equal(1, visualLine.Glyphs.Length);
         Assert.Equal(2u, visualLine.Glyphs[0].Cluster);
 
         // Case 3: End-to-end TextBox layout with 0-width ignorable chars + width 0f (negative room after wide glyph).
@@ -836,25 +837,36 @@ public class TextBoxLayoutTests
         manager.Append(MeasurableFormatHelper.Calculate("ij".AsSpan(), tall, LayoutScale.Factor));
         Assert.Equal(SumHeights(manager), manager.Height);
 
-        // Middle removal
-        manager.InvalidateAndRemoveLines(1, 2);
+        // Removing at the end is a no-op and preserves Height, Lines, and Glyphs.
+        var countBeforeNoOp = manager.Lines.Count;
+        var glyphsBeforeNoOp = manager.Glyphs.Count;
+        var heightBeforeNoOp = manager.Height;
+        manager.RemoveLinesFrom(countBeforeNoOp);
+        Assert.Equal(countBeforeNoOp, manager.Lines.Count);
+        Assert.Equal(glyphsBeforeNoOp, manager.Glyphs.Count);
+        Assert.Equal(heightBeforeNoOp, manager.Height);
+
+        // Out-of-bounds validation does not mutate Height, Lines, or Glyphs
+        Assert.Throws<ArgumentOutOfRangeException>("lineIndex", () => manager.RemoveLinesFrom(-1));
+        Assert.Throws<ArgumentOutOfRangeException>("lineIndex", () => manager.RemoveLinesFrom(countBeforeNoOp + 1));
+        Assert.Equal(countBeforeNoOp, manager.Lines.Count);
+        Assert.Equal(glyphsBeforeNoOp, manager.Glyphs.Count);
+        Assert.Equal(heightBeforeNoOp, manager.Height);
+
+        // Tail and full removal shrink both Lines and Glyphs
+        manager.RemoveLinesFrom(2);
         Assert.Equal(2, manager.Lines.Count);
+        Assert.Equal(6, manager.Glyphs.Count);
         Assert.Equal(SumHeights(manager), manager.Height);
 
-        // Out-of-bounds validation does not mutate Height
-        var heightBeforeInvalid = manager.Height;
-        Assert.Throws<ArgumentOutOfRangeException>("lineIndex", () => manager.InvalidateAndRemoveLines(-1, 1));
-        Assert.Throws<ArgumentOutOfRangeException>("lineIndex", () => manager.InvalidateAndRemoveLines(3, 1));
-        Assert.Throws<ArgumentOutOfRangeException>("length", () => manager.InvalidateAndRemoveLines(1, 2));
-        Assert.Equal(heightBeforeInvalid, manager.Height);
-
-        // Tail and full removal
-        manager.InvalidateAndRemoveLines(1);
+        manager.RemoveLinesFrom(1);
         Assert.Single(manager.Lines);
+        Assert.Equal(4, manager.Glyphs.Count);
         Assert.Equal(SumHeights(manager), manager.Height);
 
-        manager.InvalidateAndRemoveLines(0);
+        manager.RemoveLinesFrom(0);
         Assert.Empty(manager.Lines);
+        Assert.Empty(manager.Glyphs);
         Assert.Equal(0, manager.Height);
 
         static int SumHeights(LineManager lm)
@@ -1109,5 +1121,115 @@ public class TextBoxLayoutTests
         Assert.Throws<ArgumentOutOfRangeException>("scale", () => LayoutScale.ToScaledClamped(1d, 0, 100));
         Assert.Throws<ArgumentOutOfRangeException>("scale", () => LayoutScale.ToScaledClamped(1d, -64, 100));
         Assert.Throws<ArgumentOutOfRangeException>("maxScaled", () => LayoutScale.ToScaledClamped(1d, 64, -1));
+    }
+
+    [Fact]
+    public void LineManager_ContiguousGlyphStorage_SlicesEachLineAndValidatesBounds()
+    {
+        var measurable = new TestMeasurableFormat(charWidth: 10f, ascender: 10f, descender: -2f, lineGap: 0f);
+        var extents = MeasurableFormatHelper.CalculateFontExtents(measurable, LayoutScale.Factor);
+
+        var manager = new LineManager();
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("ab".AsSpan(), measurable, LayoutScale.Factor));
+        manager.Append(1, extents);
+
+        manager.AddNewLine();
+        manager.Append(1, extents); // zero-glyph line in the middle
+
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("cde".AsSpan(), measurable, LayoutScale.Factor));
+
+        Assert.Equal(3, manager.Lines.Count);
+        Assert.Equal(5, manager.Glyphs.Count);
+
+        var expectedStart = 0;
+        for (var i = 0; i < manager.Lines.Count; i++)
+        {
+            var line = manager.GetLine(i);
+            Assert.Equal(expectedStart, line.GlyphStart);
+            Assert.Equal(
+                manager.GlyphsAsSpan.Slice(line.GlyphStart, line.GlyphLength).ToArray(),
+                line.Glyphs.ToArray());
+            expectedStart += line.GlyphLength;
+        }
+
+        Assert.Equal(expectedStart, manager.Glyphs.Count);
+        Assert.Throws<ArgumentOutOfRangeException>("lineIndex", () => manager.GetLine(-1));
+        Assert.Throws<ArgumentOutOfRangeException>("lineIndex", () => manager.GetLine(3));
+        Assert.Throws<ArgumentOutOfRangeException>("minimumCapacity", () => manager.EnsureGlyphCapacity(-1));
+    }
+
+    [Fact]
+    public void LineManager_RemoveLinesFrom_SupportsZeroGlyphTailTruncationAndReappend()
+    {
+        var measurable = new TestMeasurableFormat(charWidth: 10f, ascender: 10f, descender: -2f, lineGap: 0f);
+        var extents = MeasurableFormatHelper.CalculateFontExtents(measurable, LayoutScale.Factor);
+
+        var manager = new LineManager();
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("ab".AsSpan(), measurable, LayoutScale.Factor));
+        manager.Append(1, extents);
+
+        manager.AddNewLine();
+        manager.Append(1, extents); // zero-glyph line at index 1
+
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("xyz".AsSpan(), measurable, LayoutScale.Factor));
+
+        // Truncate starting at the zero-glyph line; only line 0 glyphs should remain.
+        manager.RemoveLinesFrom(1);
+        Assert.Single(manager.Lines);
+        Assert.Equal(2, manager.Glyphs.Count);
+        Assert.Equal((0, 2), (manager.Lines[0].GlyphStart, manager.Lines[0].GlyphLength));
+
+        // Re-append new lines and glyphs after truncation, then check VisualGlyphEnumerator parity.
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("q".AsSpan(), measurable, LayoutScale.Factor));
+        Assert.Equal(2, manager.Lines.Count);
+        Assert.Equal(3, manager.Glyphs.Count);
+        Assert.Equal((2, 1), (manager.Lines[1].GlyphStart, manager.Lines[1].GlyphLength));
+
+        // Build a soft-wrapped single paragraph ("ab q" at width 20 => line 0: "ab ", line 1: "q"),
+        // update it across a line boundary, and verify VisualGlyphEnumerator reads contiguous glyphs cleanly.
+        var paragraphSource = new SourceBuffer("ab q", new FormatTree(new FormatPiece(measurable, 4)));
+        var paragraph = Paragraph.Build(20f, paragraphSource[..], null);
+        Assert.Equal(2, paragraph.LineCount);
+        var totalLineGlyphs = paragraph.GetLine(0).GlyphLength + paragraph.GetLine(1).GlyphLength;
+
+        var enumerated = new List<VisualGlyph>();
+        foreach (var glyph in paragraph)
+            enumerated.Add(glyph);
+
+        Assert.Equal(totalLineGlyphs, enumerated.Count);
+        var expectedGlyphIndex = 0;
+        for (var lineIndex = 0; lineIndex < paragraph.LineCount; lineIndex++)
+        {
+            var lineGlyphs = paragraph.GetLine(lineIndex).Glyphs;
+            for (var glyphIndex = 0; glyphIndex < lineGlyphs.Length; glyphIndex++)
+            {
+                Assert.Equal(lineGlyphs[glyphIndex].Id, enumerated[expectedGlyphIndex].Id);
+                expectedGlyphIndex++;
+            }
+        }
+    }
+
+    [Fact]
+    public void VisualLine_ValidatesScaleAndLineViewValidatesGlyphLength()
+    {
+        var measurable = new TestMeasurableFormat(charWidth: 10f);
+        var manager = new LineManager();
+        manager.AddNewLine();
+        manager.Append(MeasurableFormatHelper.Calculate("ab".AsSpan(), measurable, LayoutScale.Factor));
+
+        var line = manager.Lines[0];
+        var glyphs = manager.GetLine(0).Glyphs.ToArray();
+
+        Assert.Throws<ArgumentOutOfRangeException>("scale", () =>
+            new VisualLine(manager.GetLine(0), startIndex: 0, scaledTopY: 0, scale: 0));
+        Assert.Throws<ArgumentOutOfRangeException>("scale", () =>
+            new VisualLine(manager.GetLine(0), startIndex: 0, scaledTopY: 0, scale: -1));
+        Assert.Throws<ArgumentException>("glyphs", () =>
+            new LineView(line, glyphs.AsSpan(0, 1)));
     }
 }

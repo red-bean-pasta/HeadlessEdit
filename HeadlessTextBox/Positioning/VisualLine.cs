@@ -4,7 +4,7 @@ namespace HeadlessTextBox.Positioning;
 
 public readonly ref struct VisualLine
 {
-    private readonly ReadOnlySpan<Line> _line;
+    private readonly LineView _line;
     public int StartIndex { get; init; }
 
     /// <summary>
@@ -13,25 +13,25 @@ public readonly ref struct VisualLine
     public int ScaledTopY { get; init; }
     public int Scale { get; }
 
-    public int CharLength => _line[0].CharLength;
-    public int VisibleCharLength => _line[0].VisibleCharLength;
+    public int CharLength => _line.CharLength;
+    public int VisibleCharLength => _line.VisibleCharLength;
     public float TopY => (float)ScaledTopY / Scale;
-    public float Width => (float)_line[0].Width / Scale;
-    public float Height => (float)_line[0].Height / Scale;
-    public IReadOnlyList<LineGlyph> Glyphs => _line[0].Glyphs;
-    public ReadOnlySpan<LineGlyph> GlyphsAsSpan => _line[0].GlyphsAsSpan;
+    public float Width => (float)_line.Width / Scale;
+    public float Height => (float)_line.Height / Scale;
+    public ReadOnlySpan<LineGlyph> Glyphs => _line.Glyphs;
 
     public VisualLine(
-        ReadOnlySpan<Line> line,
+        LineView line,
         int startIndex,
         int scaledTopY,
         int scale)
     {
+        if (scale <= 0)
+            throw new ArgumentOutOfRangeException(nameof(scale), "Scale must be positive.");
+
         _line = line;
         StartIndex = startIndex;
         ScaledTopY = scaledTopY;
         Scale = scale;
     }
-
-    public Paragraph.VisualGlyphEnumerator GetEnumerator() => new(_line);
 }

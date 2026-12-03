@@ -112,7 +112,7 @@ public ref struct VisualLineEnumerator
                 throw new InvalidOperationException("Enumerator is not positioned on a valid element.");
 
             return new VisualLine(
-                _currentParagraph.Lines.Slice(_lineIndex, 1),
+                _currentParagraph.GetLine(_lineIndex),
                 _lineStartIndex,
                 _lineTopScaledY,
                 LayoutScale.Factor);
@@ -130,7 +130,7 @@ public ref struct VisualLineEnumerator
     {
         ArgumentNullException.ThrowIfNull(startParagraph);
         AssertException.ThrowIf(
-            startLineIndex < 0 || startLineIndex >= startParagraph.Lines.Length,
+            startLineIndex < 0 || startLineIndex >= startParagraph.LineCount,
             "VisualLineEnumerator startLineIndex is out of range.");
         AssertException.ThrowIf(
             endIndex <= lineStartIndex,
@@ -158,7 +158,7 @@ public ref struct VisualLineEnumerator
             return true;
         }
 
-        var currentLine = _currentParagraph.Lines[_lineIndex];
+        var currentLine = _currentParagraph.GetLine(_lineIndex);
         AssertException.ThrowIf(
             currentLine.CharLength <= 0,
             "Document line enumeration encountered a zero-length line mid-range.");
@@ -173,13 +173,13 @@ public ref struct VisualLineEnumerator
         }
 
         _lineIndex++;
-        if (_lineIndex < _currentParagraph.Lines.Length)
+        if (_lineIndex < _currentParagraph.LineCount)
             return true;
 
         var moved = _cursor.MoveNext();
         AssertException.ThrowIf(!moved, "Document line enumeration ended before reaching range end.");
         var nextPara = _cursor.Current;
-        AssertException.ThrowIf(nextPara.Lines.Length == 0, "Document paragraph contains no visual lines.");
+        AssertException.ThrowIf(nextPara.LineCount == 0, "Document paragraph contains no visual lines.");
         _currentParagraph = nextPara;
         _lineIndex = 0;
         return true;

@@ -65,6 +65,9 @@ public static class LinePositionHelper
         int scale,
         ref ScopedFontCache fontCache)
     {
+        // Pre-size the paragraph glyph buffer upfront to avoid geometric doubling during shaping
+        // while keeping empty and newline-only paragraphs at zero glyph allocation.
+        lines.EnsureGlyphCapacity(lines.GlyphsAsSpan.Length + visibleSource.Length);
         using var breakPoints = GetBreakPoints(locale, visibleSource);
         var scaledWidth = LayoutScale.ToScaledClamped(width, scale, int.MaxValue);
         var visibleText = visibleSource.GetTextSpan();

@@ -41,9 +41,20 @@ public class FontOwnershipTests
     private sealed record LineSnapshot(int Height, int Width, int CharLength, LineGlyph[] Glyphs);
 
     private static LineSnapshot[] CaptureSnapshot(LineManager manager)
-        => manager.Lines
-            .Select(l => new LineSnapshot(l.Height, l.Width, l.CharLength, l.Glyphs.ToArray()))
-            .ToArray();
+    {
+        var snapshots = new LineSnapshot[manager.Lines.Count];
+        for (var i = 0; i < snapshots.Length; i++)
+        {
+            var line = manager.GetLine(i);
+            snapshots[i] = new LineSnapshot(
+                line.Height,
+                line.Width,
+                line.CharLength,
+                line.Glyphs.ToArray());
+        }
+
+        return snapshots;
+    }
 
     private static void AssertSnapshotsEqual(LineSnapshot[] expected, LineSnapshot[] actual)
     {
@@ -106,8 +117,19 @@ public class FontOwnershipTests
         Assert.True(largeFont.TryGetGlyphExtents(largeExtent.GlyphInfos[0].Codepoint, out var largeGlyphExtents));
         Assert.True(largeGlyphExtents.XBearing < smallGlyphExtents.XBearing);
 
-        Assert.Equal(-smallGlyphExtents.XBearing, sharedLines.Lines[0].Glyphs[0].X);
-        Assert.Contains(sharedLines.Lines, line => line.GlyphLength > 0 && line.Glyphs[0].X == -largeGlyphExtents.XBearing);
+        Assert.Equal(-smallGlyphExtents.XBearing, sharedLines.GetLine(0).Glyphs[0].X);
+        var hasLargeStartBearing = false;
+        for (var i = 0; i < sharedLines.Lines.Count; i++)
+        {
+            var sharedLine = sharedLines.GetLine(i);
+            if (sharedLine.GlyphLength > 0 &&
+                sharedLine.Glyphs[0].X == -largeGlyphExtents.XBearing)
+            {
+                hasLargeStartBearing = true;
+                break;
+            }
+        }
+        Assert.True(hasLargeStartBearing);
     }
 
     [Fact]
@@ -173,9 +195,10 @@ public class FontOwnershipTests
         using var refFont = new Font(sharedFace);
         var expectedExtents = FontFormatHelper.CalculateFontExtents(new FontedFormat(format, refFont), LayoutScale.Factor);
 
-        var referenceLine = new Line();
-        referenceLine.Append(newline.Length, expectedExtents);
-        var expectedHeight = referenceLine.Height;
+        var referenceLines = new LineManager();
+        referenceLines.AddNewLine();
+        referenceLines.Append(newline.Length, expectedExtents);
+        var expectedHeight = referenceLines.Height;
         Assert.True(expectedHeight > 0);
 
         var source = new SourceBuffer(newline, new FormatTree(new FormatPiece(format, newline.Length)));
@@ -199,9 +222,10 @@ public class FontOwnershipTests
 
         using var refFont = new Font(sharedFace);
         var expectedLargeExtents = FontFormatHelper.CalculateFontExtents(new FontedFormat(large, refFont), LayoutScale.Factor);
-        var referenceLine = new Line();
-        referenceLine.Append(1, expectedLargeExtents);
-        var expectedLargeHeight = referenceLine.Height;
+        var referenceLines = new LineManager();
+        referenceLines.AddNewLine();
+        referenceLines.Append(1, expectedLargeExtents);
+        var expectedLargeHeight = referenceLines.Height;
         Assert.True(expectedLargeHeight > 0);
 
         // Empty slice over formatted storage exercises visibleSource.Length == 0 with TryGetFormat == true.
@@ -247,14 +271,14 @@ public class FontOwnershipTests
 
         var line = manager.Lines[0];
         var expectedOffset = -glyphExtents.XBearing;
-        Assert.Equal(expectedOffset, line.Glyphs[0].X);
+        Assert.Equal(expectedOffset, manager.GetLine(0).Glyphs[0].X);
         Assert.Equal(shaped1.Width + expectedOffset, line.Width);
 
         // Appending onto a non-empty line must not add another start offset.
         var widthBeforeSecond = line.Width;
         manager.Append(shaped2);
         line = manager.Lines[0];
-        Assert.Equal(widthBeforeSecond, line.Glyphs[2].X);
+        Assert.Equal(widthBeforeSecond, manager.GetLine(0).Glyphs[2].X);
         Assert.Equal(widthBeforeSecond + shaped2.Width, line.Width);
     }
 

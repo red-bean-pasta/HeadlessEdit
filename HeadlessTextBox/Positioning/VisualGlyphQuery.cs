@@ -56,7 +56,7 @@ public static class VisualGlyphQuery
         public bool IsEmpty => _glyphs.IsEmpty || VisibleCharLength == 0;
 
         public LineClusters(in VisualLine line)
-            : this(line.GlyphsAsSpan, line.VisibleCharLength, line.Width, line.Scale)
+            : this(line.Glyphs, line.VisibleCharLength, line.Width, line.Scale)
         {
         }
 
@@ -431,7 +431,7 @@ public static class VisualGlyphQuery
         if (inLineIndex < 0)
             throw new ArgumentOutOfRangeException(nameof(charIndex));
 
-        if (line.GlyphsAsSpan.IsEmpty)
+        if (line.Glyphs.IsEmpty)
         {
             if (inLineIndex <= line.CharLength)
                 return new TextRect(0f, line.TopY, 0f, line.Height);

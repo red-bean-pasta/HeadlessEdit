@@ -3,6 +3,7 @@ using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.LineManaging;
 using HeadlessTextBox.Positioning.SpanEnumerating;
 using HeadlessTextBox.Storage.WeightedTree;
+using HeadlessTextBox.Utils;
 using Icu;
 
 namespace HeadlessTextBox.Positioning;
@@ -66,21 +67,20 @@ public class Paragraph : IWeighted
         var (lineIndex, inLineIndex) = _lineManager.FindIndex(changeIndex);
         if (lineIndex == 0)
         {
-            _lineManager.InvalidateAndRemoveLines(0);
+            _lineManager.RemoveLinesFrom(0);
             return 0;
         }
 
         // Rewrap to the start of previous line
         var updateIndex = changeIndex - inLineIndex - _lineManager.Lines[lineIndex - 1].CharLength;
-        _lineManager.InvalidateAndRemoveLines(lineIndex - 1);
+        _lineManager.RemoveLinesFrom(lineIndex - 1);
         return updateIndex;
     }
     
     
-    /// <summary>
-    /// Span over the paragraph's laid-out lines. The span is invalidated by subsequent <see cref="Update"/> calls.
-    /// </summary>
-    public ReadOnlySpan<Line> Lines => _lineManager.LinesAsSpan;
+    public int LineCount => _lineManager.Lines.Count;
+
+    public LineView GetLine(int lineIndex) => _lineManager.GetLine(lineIndex);
 
     /// <summary>
     /// Locates the line containing <paramref name="charIndex"/>, returning its line index,
@@ -89,13 +89,14 @@ public class Paragraph : IWeighted
     public (int LineIndex, int InLineIndex, int TopScaledY) FindLineLocationWithIndex(int charIndex)
         => _lineManager.FindLineWithIndex(charIndex);
 
-    public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.LinesAsSpan);
+    public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.LinesAsSpan, _lineManager.GlyphsAsSpan);
 
     /// <summary>
     /// Returns a glyph enumerator starting at <paramref name="baseScaledY"/> in
     /// <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) units.
     /// </summary>
-    public VisualGlyphEnumerator GetEnumerator(int baseScaledY) => new(_lineManager.LinesAsSpan, baseScaledY);
+    public VisualGlyphEnumerator GetEnumerator(int baseScaledY)
+        => new(_lineManager.LinesAsSpan, _lineManager.GlyphsAsSpan, baseScaledY);
 
     public VisualLine FindLineWithHeight(float y)
     {
@@ -114,13 +115,21 @@ public class Paragraph : IWeighted
     public VisualLine FindLineWithScaledHeight(int scaledY)
     {
         var (lineIndex, startIndex, rawTopY) = _lineManager.FindLineWithHeight(scaledY);
-        return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), startIndex, rawTopY, LayoutScale.Factor);
+        return new VisualLine(
+            _lineManager.GetLine(lineIndex),
+            startIndex,
+            rawTopY,
+            LayoutScale.Factor);
     }
 
     public VisualLine FindLineWithIndex(int charIndex)
     {
         var (lineIndex, inLineIndex, rawTopY) = _lineManager.FindLineWithIndex(charIndex);
-        return new VisualLine(_lineManager.LinesAsSpan.Slice(lineIndex, 1), charIndex - inLineIndex, rawTopY, LayoutScale.Factor);
+        return new VisualLine(
+            _lineManager.GetLine(lineIndex),
+            charIndex - inLineIndex,
+            rawTopY,
+            LayoutScale.Factor);
     }
     
     
@@ -131,24 +140,23 @@ public class Paragraph : IWeighted
         private int _lineIndex = 0;
         private int _glyphIndex = -1;
         private readonly ReadOnlySpan<Line> _lines;
+        private readonly ReadOnlySpan<LineGlyph> _glyphs;
 
         
-        private Line CurrentLine => _lines[_lineIndex];
-        private LineGlyph CurrentGlyph => CurrentLine.Glyphs[_glyphIndex];
+        private ref readonly Line CurrentLine => ref _lines[_lineIndex];
+        private LineGlyph CurrentGlyph => _glyphs[CurrentLine.GlyphStart + _glyphIndex];
         
         public VisualGlyph Current => GetCurrentValue();
         
         
-        public VisualGlyphEnumerator(ReadOnlySpan<Line> lines, int baseScaledY = 0)
+        public VisualGlyphEnumerator(ReadOnlySpan<Line> lines, ReadOnlySpan<LineGlyph> glyphs, int baseScaledY = 0)
         {
             _lines = lines;
+            _glyphs = glyphs;
             _lineIndex = 0;
             _glyphIndex = -1;
             _y = baseScaledY + (_lines.Length > 0 ? _lines[_lineIndex].AboveBaseline : 0);
         }
-
-        public VisualGlyphEnumerator(List<Line> lines) : this(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(lines))
-        { }
 
         public VisualGlyphEnumerator GetEnumerator() => this;
 
@@ -157,6 +165,9 @@ public class Paragraph : IWeighted
         {
             while (_lineIndex < _lines.Length)
             {
+                if (_glyphIndex == -1)
+                    ValidateCurrentLineGlyphRange();
+
                 _glyphIndex++;
                 if (_glyphIndex < CurrentLine.GlyphLength)
                     return true;
@@ -173,8 +184,20 @@ public class Paragraph : IWeighted
             return false;
         }
 
+        private void ValidateCurrentLineGlyphRange()
+        {
+            ref readonly var line = ref CurrentLine;
+            AssertException.ThrowIf(
+                (uint)line.GlyphStart > (uint)_glyphs.Length ||
+                (uint)line.GlyphLength > (uint)(_glyphs.Length - line.GlyphStart),
+                "Line glyph range exceeds glyph buffer bounds.");
+        }
+
         private VisualGlyph GetCurrentValue()
         {
+            if ((uint)_lineIndex >= (uint)_lines.Length || (uint)_glyphIndex >= (uint)CurrentLine.GlyphLength)
+                throw new InvalidOperationException("Enumerator is not positioned on a valid element.");
+
             const float scale = LayoutScale.Factor;
             var (id, cluster, x, xOffset, yOffset) = CurrentGlyph;
             return new VisualGlyph(
