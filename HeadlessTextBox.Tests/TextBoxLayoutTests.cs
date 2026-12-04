@@ -214,6 +214,27 @@ public class TextBoxLayoutTests
     }
 
     [Fact]
+    public void Replace_AnchorDeletedAndSurvivingTextStartsMidLine_FollowsSurvivingText()
+    {
+        var box = CreateTextBox("abcdefghijklmn\nopqrst\nuvwxyz", width: 70f, height: 20f);
+        box.Scroll(29f);
+        Assert.Equal(7, box.GetIndexAt(box.X, box.Y));
+
+        box.Buffer.UpdateCaret(5, 4, toLeft: false);
+        box.Buffer.Insert("X", new TestMeasurableFormat());
+        Assert.Equal(0, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 9f, box.GetCharRect(6).Y);
+
+        box.Buffer.Undo();
+        Assert.Equal(7, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 9f, box.GetCharRect(9).Y);
+
+        box.Buffer.Redo();
+        Assert.Equal(0, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 9f, box.GetCharRect(6).Y);
+    }
+
+    [Fact]
     public void Delete_FromAboveThroughAnchor_CarriesOffsetPastShortReplacementLine()
     {
         var box = CreateTextBox("aa\nbb\ncc\ndd\nee", height: 20f);

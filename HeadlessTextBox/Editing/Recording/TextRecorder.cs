@@ -13,7 +13,7 @@ public class TextRecorder
     public AddBuffer<TextBufferRef>.ChunkEnumerator EnumerateRefChunks(int start, int length, bool reverse = false)
         => _refBuffer.EnumerateChunks(start, length, reverse);
 
-    internal Slice? GetSourceSlice(TextUnit unit, bool removed)
+    public Slice? GetSourceSlice(TextUnit unit, bool removed)
     {
         if (unit.Count == 0)
         {

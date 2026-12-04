@@ -19,23 +19,7 @@ public class TextBox
     private Document _document;
     private ViewportAnchor _viewportAnchor;
 
-    private readonly record struct ViewportAnchor(int CharIndex, float OffsetInLine, bool AnchorTextRemoved = false)
-    {
-        public ViewportAnchor Insert(int start, int length)
-            => start <= CharIndex
-                ? this with { CharIndex = CharIndex + length }
-                : this;
-
-        public ViewportAnchor Remove(int start, int length)
-        {
-            if (CharIndex < start)
-                return this;
-
-            return CharIndex >= start + length
-                ? this with { CharIndex = CharIndex - length }
-                : this with { CharIndex = start, AnchorTextRemoved = true };
-        }
-    }
+    private readonly record struct ViewportAnchor(int CharIndex, float OffsetInLine);
 
     private float ViewportTop
         => _document.FindLineWithIndex(_viewportAnchor.CharIndex).TopY + _viewportAnchor.OffsetInLine;
@@ -98,26 +82,20 @@ public class TextBox
 
 
     private void OnTextInserted(int start, int length)
-    {
-        _document = _document.Insert(start, length, _storage);
-        _viewportAnchor = _viewportAnchor.Insert(start, length);
-    }
+        => _document = _document.Insert(start, length, _storage);
 
     private void OnTextRemoved(int start, int length)
-    {
-        _document = _document.Remove(start, length, _storage);
-        _viewportAnchor = _viewportAnchor.Remove(start, length);
-    }
+        => _document = _document.Remove(start, length, _storage);
 
     private void OnFormatChanged(int start, int length)
         => _document = _document.UpdateFormat(start, length, _storage);
 
-    private void ResolveViewportAnchor()
+    private void ResolveViewportAnchor(int index, bool followNextLine = false)
     {
-        var line = _document.FindLineWithIndex(_viewportAnchor.CharIndex);
+        var line = _document.FindLineWithIndex(index);
         var offset = _viewportAnchor.OffsetInLine;
 
-        if (_viewportAnchor.AnchorTextRemoved && line.StartIndex < _viewportAnchor.CharIndex)
+        if (followNextLine && line.StartIndex < index)
         {
             // A line starting before the deletion boundary belongs above the anchor.
             var next = _document.FindLineWithIndex(line.StartIndex + line.CharLength);
@@ -135,8 +113,7 @@ public class TextBox
         }
 
         // Keep tracking the same character through rewrap, even inside a visual line.
-        var index = _viewportAnchor.AnchorTextRemoved ? line.StartIndex : _viewportAnchor.CharIndex;
-        _viewportAnchor = new(index, offset);
+        _viewportAnchor = new(followNextLine ? line.StartIndex : index, offset);
     }
 
     private void OnBufferChanged(TextManagerChange change)
@@ -144,7 +121,25 @@ public class TextBox
         if (change.Locale is { } locale)
             _document = Document.Build(Width, _storage, locale);
 
-        ResolveViewportAnchor();
+        var index = _viewportAnchor.CharIndex;
+        var followNextLine = false;
+        if (change.RemovedText is { } removed && index >= removed.Start)
+        {
+            if (index >= removed.End)
+                index -= removed.Length;
+            else
+            {
+                index = removed.Start;
+                // A replacement follows the surviving text after the insertion.
+                // A deletion or move carries the offset to the next visual line.
+                followNextLine = change.InsertedText?.Start != removed.Start;
+            }
+        }
+
+        if (change.InsertedText is { } inserted && index >= inserted.Start)
+            index += inserted.Length;
+
+        ResolveViewportAnchor(index, followNextLine);
     }
 
 
@@ -165,7 +160,7 @@ public class TextBox
         Height = newHeight;
         if (widthChanged)
             _document = Document.Build(newWidth, _storage, Buffer.Locale);
-        ResolveViewportAnchor();
+        ResolveViewportAnchor(_viewportAnchor.CharIndex);
     }
 
     public void ChangePosition(float x, float y)
