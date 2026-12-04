@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Runtime.CompilerServices;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.LineManaging;
+using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.TextSegmentation;
 using HeadlessTextBox.Utils;
 using Icu;
@@ -425,7 +426,8 @@ public static class VisualGlyphQuery
         return GetCharRectInLine(document.FindLineWithIndex(charIndex), charIndex);
     }
 
-    private static TextRect GetCharRectInLine(in VisualLine line, int charIndex)
+    /// <summary>Gets the bounds of a source character in an already resolved visual line.</summary>
+    public static TextRect GetCharRectInLine(in VisualLine line, int charIndex)
     {
         var inLineIndex = charIndex - line.StartIndex;
         if (inLineIndex < 0)
@@ -498,12 +500,7 @@ public static class VisualGlyphQuery
     private static void ValidateSelectionRange(Document document, int start, int length)
     {
         ArgumentNullException.ThrowIfNull(document);
-        if (start < 0 || start > document.Length)
-            throw new ArgumentOutOfRangeException(nameof(start));
-        // Subtract from document.Length rather than adding start + length to avoid int overflow;
-        // bounds must be enforced upfront so MoveNext() never stalls on the final line.
-        if (length < 0 || length > document.Length - start)
-            throw new ArgumentOutOfRangeException(nameof(length));
+        WeightedTreeBounds.ValidateRange(start, length, document.Length, nameof(start), nameof(length));
     }
 
     public readonly struct SelectionRectEnumerable

@@ -122,9 +122,8 @@ public sealed class CanvasRenderer : IDisposable
             return;
         }
 
-        if (isFocused && showCaret)
+        if (isFocused && showCaret && box.TryGetCharRect(box.Caret.End, out var caretRect))
         {
-            var caretRect = box.GetCharRect(box.Caret.End);
             var caretWidth = 2f;
             var caretHeight = Math.Max(caretRect.Height, 16f);
             var skRect = new SKRect(caretRect.X, caretRect.Y, caretRect.X + caretWidth, caretRect.Y + caretHeight);

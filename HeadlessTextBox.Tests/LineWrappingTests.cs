@@ -160,7 +160,7 @@ public class LineWrappingTests
         var maxLineY = 0f;
         for (var i = 0; i <= text.Length; i++)
         {
-            var rect = box.GetCharRect(i);
+            var rect = box.GetVisibleCharRect(i);
             Assert.True(rect.Height > 0f);
             Assert.True(rect.X >= 0f);
             if (rect.Y > maxLineY)
@@ -196,10 +196,10 @@ public class LineWrappingTests
 
         var box = CreateFontBox(text, width: wrapWidth, fontSize: 20);
 
-        var line1Y = box.GetCharRect(0).Y;
-        var line2Y = box.GetCharRect(5).Y;
+        var line1Y = box.GetVisibleCharRect(0).Y;
+        var line2Y = box.GetVisibleCharRect(5).Y;
         Assert.True(line2Y > line1Y, "Expected second word to wrap onto the second line.");
-        Assert.Equal(0f, box.GetCharRect(5).X);
+        Assert.Equal(0f, box.GetVisibleCharRect(5).X);
     }
 
     [Fact]
@@ -214,16 +214,16 @@ public class LineWrappingTests
         Assert.Equal(60f, box.MeasureContentHeight());
 
         // "Hi " on line 1 (Y = 0)
-        Assert.Equal(0f, box.GetCharRect(0).Y);
-        Assert.Equal(0f, box.GetCharRect(0).X);
+        Assert.Equal(0f, box.GetVisibleCharRect(0).Y);
+        Assert.Equal(0f, box.GetVisibleCharRect(0).X);
 
         // 'S' (index 3) starts line 2 (Y = 20, X = 0)
-        var sRect = box.GetCharRect(3);
+        var sRect = box.GetVisibleCharRect(3);
         Assert.Equal(20f, sRect.Y);
         Assert.Equal(0f, sRect.X);
 
         // 'r' in "ragilistic" (index 13) starts line 3 (Y = 40, X = 0)
-        var rRect = box.GetCharRect(13);
+        var rRect = box.GetVisibleCharRect(13);
         Assert.Equal(40f, rRect.Y);
         Assert.Equal(0f, rRect.X);
     }
@@ -239,11 +239,11 @@ public class LineWrappingTests
         var box = CreateMeasurableBox(text, width: 100f);
 
         Assert.Equal(60f, box.MeasureContentHeight());
-        Assert.Equal(0f, box.GetCharRect(0).Y);
-        Assert.Equal(20f, box.GetCharRect(10).Y);
-        Assert.Equal(0f, box.GetCharRect(10).X);
-        Assert.Equal(40f, box.GetCharRect(21).Y);
-        Assert.Equal(0f, box.GetCharRect(21).X);
+        Assert.Equal(0f, box.GetVisibleCharRect(0).Y);
+        Assert.Equal(20f, box.GetVisibleCharRect(10).Y);
+        Assert.Equal(0f, box.GetVisibleCharRect(10).X);
+        Assert.Equal(40f, box.GetVisibleCharRect(21).Y);
+        Assert.Equal(0f, box.GetVisibleCharRect(21).X);
     }
 
     [Fact]
@@ -253,9 +253,9 @@ public class LineWrappingTests
         var box = CreateMeasurableBox(text, width: 5f, charWidth: 10f);
 
         Assert.Equal(60f, box.MeasureContentHeight());
-        Assert.Equal(0f, box.GetCharRect(0).Y);
-        Assert.Equal(20f, box.GetCharRect(1).Y);
-        Assert.Equal(40f, box.GetCharRect(2).Y);
+        Assert.Equal(0f, box.GetVisibleCharRect(0).Y);
+        Assert.Equal(20f, box.GetVisibleCharRect(1).Y);
+        Assert.Equal(40f, box.GetVisibleCharRect(2).Y);
     }
 
     [Fact]
@@ -267,9 +267,9 @@ public class LineWrappingTests
         var box = CreateMeasurableBox(text, width: 55f, charWidth: 10f);
 
         Assert.Equal(40f, box.MeasureContentHeight());
-        Assert.Equal(0f, box.GetCharRect(0).Y);
-        Assert.Equal(20f, box.GetCharRect(6).Y);
-        Assert.Equal(0f, box.GetCharRect(6).X);
+        Assert.Equal(0f, box.GetVisibleCharRect(0).Y);
+        Assert.Equal(20f, box.GetVisibleCharRect(6).Y);
+        Assert.Equal(0f, box.GetVisibleCharRect(6).X);
     }
 
     [Fact]
@@ -281,7 +281,7 @@ public class LineWrappingTests
         Assert.True(box.MeasureContentHeight() > 0f);
         for (var i = 0; i <= text.Length; i++)
         {
-            var rect = box.GetCharRect(i);
+            var rect = box.GetVisibleCharRect(i);
             Assert.True(rect.Height > 0f);
         }
     }
@@ -365,14 +365,14 @@ public class LineWrappingTests
         const string repeatedWords = "aaaa bbbb cccc dddd eeee";
         var clampedBox = CreateMeasurableBox(repeatedWords, width: 45f, charWidth: 10f);
         Assert.Equal(100f, clampedBox.MeasureContentHeight()); // 5 lines, 20px each
-        Assert.Equal(0f, clampedBox.GetCharRect(5).X);
-        Assert.Equal(20f, clampedBox.GetCharRect(5).Y);
-        Assert.Equal(0f, clampedBox.GetCharRect(10).X);
-        Assert.Equal(40f, clampedBox.GetCharRect(10).Y);
-        Assert.Equal(0f, clampedBox.GetCharRect(15).X);
-        Assert.Equal(60f, clampedBox.GetCharRect(15).Y);
-        Assert.Equal(0f, clampedBox.GetCharRect(20).X);
-        Assert.Equal(80f, clampedBox.GetCharRect(20).Y);
+        Assert.Equal(0f, clampedBox.GetVisibleCharRect(5).X);
+        Assert.Equal(20f, clampedBox.GetVisibleCharRect(5).Y);
+        Assert.Equal(0f, clampedBox.GetVisibleCharRect(10).X);
+        Assert.Equal(40f, clampedBox.GetVisibleCharRect(10).Y);
+        Assert.Equal(0f, clampedBox.GetVisibleCharRect(15).X);
+        Assert.Equal(60f, clampedBox.GetVisibleCharRect(15).Y);
+        Assert.Equal(0f, clampedBox.GetVisibleCharRect(20).X);
+        Assert.Equal(80f, clampedBox.GetVisibleCharRect(20).Y);
 
         // Fresh-line retry + emergency break + normal subsequent wrapping + trailing whitespace across multiple format pieces.
         var f10 = new TestMeasurableFormat(charWidth: 10f);
@@ -390,7 +390,7 @@ public class LineWrappingTests
         var prevX = 0f;
         for (var i = 0; i < mixedText.Length; i++)
         {
-            var rect = mixedBox.GetCharRect(i);
+            var rect = mixedBox.GetVisibleCharRect(i);
             Assert.True(rect.Height > 0f);
             Assert.True(rect.Y >= prevY);
             if (rect.Y > prevY)

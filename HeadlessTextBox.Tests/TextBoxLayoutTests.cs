@@ -78,12 +78,22 @@ public class TextBoxLayoutTests
         var lineScrolledY = scrolledGlyph.Y;
 
         Assert.Equal(initialY, lineScrolledY);
-        Assert.Equal(-20f, box.GetCharRect(0).Y);
-        Assert.Equal(0f, box.GetCharRect(7).Y);
+        Assert.False(box.TryGetCharRect(0, out _));
+        Assert.False(box.TryGetCharRect(21, out _));
+        Assert.Equal(0f, box.GetVisibleCharRect(7).Y);
         Assert.Equal(7, box.GetIndexAt(2f, 5f));
 
-        foreach (var selRect in box.GetSelectionRects(0, 1))
-            Assert.Equal(-20f, selRect.Y);
+        Assert.Empty(CollectSelectionRects(box, 0, 1));
+        Assert.Empty(CollectSelectionRects(box, 21, 0));
+
+        box.Scroll(5f);
+        var visibleSelection = CollectSelectionRects(box, 0, text.Length);
+        Assert.Equal(new[] { 0f, 15f, 35f }, visibleSelection.Select(rect => rect.Y));
+        Assert.Equal(new[] { 15f, 20f, 5f }, visibleSelection.Select(rect => rect.Height));
+
+        box.ChangeSize(box.Width, 0f);
+        Assert.False(box.TryGetCharRect(7, out _));
+        Assert.Empty(CollectSelectionRects(box, 0, text.Length));
     }
 
     [Fact]
@@ -93,10 +103,10 @@ public class TextBoxLayoutTests
         Assert.True(box.MeasureContentHeight() < box.Height);
 
         box.Scroll(10f);
-        Assert.Equal(box.Y, box.GetCharRect(0).Y);
+        Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
 
         box.Scroll(-10f);
-        Assert.Equal(box.Y, box.GetCharRect(0).Y);
+        Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
     }
 
     [Fact]
@@ -106,13 +116,14 @@ public class TextBoxLayoutTests
         var box = CreateTextBox(text, width: 200f, height: 40f, x: 0f, y: 0f);
 
         box.Scroll(60f);
-        Assert.Equal(box.Y - 60f, box.GetCharRect(0).Y);
+        Assert.Equal(21, box.GetIndexAt(box.X, box.Y));
+        Assert.False(box.TryGetCharRect(0, out _));
 
         box.ChangeSize(200f, 200f);
-        Assert.Equal(box.Y, box.GetCharRect(0).Y);
+        Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
 
         box.ChangeSize(200f, 40f);
-        Assert.Equal(box.Y, box.GetCharRect(0).Y);
+        Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
     }
 
     [Fact]
@@ -125,11 +136,12 @@ public class TextBoxLayoutTests
         box.ChangeSize(20f, box.Height);
 
         Assert.Equal(5, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 5.5f, box.GetCharRect(5).Y);
+        Assert.Equal(box.Y - 5.5f, box.GetVisibleCharRect(5).Y);
         var count = 0;
         foreach (var rect in box.GetSelectionRects(5, 1))
         {
-            Assert.Equal(box.Y - 5.5f, rect.Y);
+            Assert.Equal(box.Y, rect.Y);
+            Assert.Equal(14.5f, rect.Height);
             count++;
         }
         Assert.Equal(1, count);
@@ -144,13 +156,13 @@ public class TextBoxLayoutTests
 
         box.ChangeSize(20f, box.Height);
         Assert.Equal(2, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 9f, box.GetCharRect(3).Y);
+        Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(3).Y);
 
         box.Scroll(0f);
         box.Buffer.ChangeLocale(new Icu.Locale("ja_JP"));
         box.ChangeSize(30f, box.Height);
         Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 9f, box.GetCharRect(3).Y);
+        Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(3).Y);
     }
 
     [Fact]
@@ -167,10 +179,10 @@ public class TextBoxLayoutTests
 
         box.ChangeSize(20f, box.Height);
         Assert.Equal(4, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 5f, box.GetCharRect(4).Y);
+        Assert.Equal(box.Y - 5f, box.GetVisibleCharRect(4).Y);
 
         box.ChangeSize(30f, box.Height);
-        Assert.Equal(box.Y - 5f, box.GetCharRect(4).Y);
+        Assert.Equal(box.Y - 5f, box.GetVisibleCharRect(4).Y);
     }
 
     [Fact]
@@ -182,7 +194,7 @@ public class TextBoxLayoutTests
         box.Buffer.Insert("xx\n", new TestMeasurableFormat());
 
         Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y, box.GetCharRect(3).Y);
+        Assert.Equal(box.Y, box.GetVisibleCharRect(3).Y);
     }
 
     [Fact]
@@ -192,10 +204,10 @@ public class TextBoxLayoutTests
         box.Scroll(29f);
 
         box.Buffer.Format(0, 3, new TestMeasurableFormat(ascender: 18f));
-        Assert.Equal(box.Y - 9f, box.GetCharRect(3).Y);
+        Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(3).Y);
 
         box.Buffer.Format(3, 3, new TestMeasurableFormat(ascender: 3f, descender: -1f, lineGap: 0f));
-        Assert.Equal(box.Y - 5f, box.GetCharRect(6).Y);
+        Assert.Equal(box.Y - 5f, box.GetVisibleCharRect(6).Y);
         Assert.Equal(6, box.GetIndexAt(box.X, box.Y));
     }
 
@@ -210,7 +222,7 @@ public class TextBoxLayoutTests
         box.Buffer.Delete();
 
         Assert.Equal(7, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 9f, box.GetCharRect(7).Y);
+        Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(7).Y);
     }
 
     [Fact]
@@ -223,15 +235,15 @@ public class TextBoxLayoutTests
         box.Buffer.UpdateCaret(5, 4, toLeft: false);
         box.Buffer.Insert("X", new TestMeasurableFormat());
         Assert.Equal(0, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 9f, box.GetCharRect(6).Y);
+        Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(6).Y);
 
         box.Buffer.Undo();
         Assert.Equal(7, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 9f, box.GetCharRect(9).Y);
+        Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(9).Y);
 
         box.Buffer.Redo();
         Assert.Equal(0, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 9f, box.GetCharRect(6).Y);
+        Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(6).Y);
     }
 
     [Fact]
@@ -244,7 +256,7 @@ public class TextBoxLayoutTests
         box.Buffer.Delete();
 
         Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
-        Assert.Equal(box.Y - 5f, box.GetCharRect(3).Y);
+        Assert.Equal(box.Y - 5f, box.GetVisibleCharRect(3).Y);
     }
 
     [Fact]
@@ -266,7 +278,7 @@ public class TextBoxLayoutTests
     {
         var box = CreateTextBox("Hello", width: 200f, height: 100f, x: 10f, y: 20f);
 
-        var rect0 = box.GetCharRect(0);
+        var rect0 = box.GetVisibleCharRect(0);
         Assert.True(rect0.X >= 10f);
         Assert.True(rect0.Width > 0f);
         Assert.True(rect0.Height > 0f);
@@ -321,7 +333,7 @@ public class TextBoxLayoutTests
 
         Assert.Equal(10, glyphCount);
 
-        var blankLineRect = box.GetCharRect(7);
+        var blankLineRect = box.GetVisibleCharRect(7);
         Assert.Equal(0f, blankLineRect.X);
         Assert.Equal(20f, blankLineRect.Y);
         Assert.Equal(0f, blankLineRect.Width);
@@ -329,7 +341,7 @@ public class TextBoxLayoutTests
 
         for (var i = 8; i <= 12; i++)
         {
-            var bodyRect = box.GetCharRect(i);
+            var bodyRect = box.GetVisibleCharRect(i);
             Assert.Equal(40f, bodyRect.Y);
             Assert.Equal(20f, bodyRect.Height);
             Assert.Equal((i - 8) * 10f, bodyRect.X);
@@ -343,19 +355,19 @@ public class TextBoxLayoutTests
 
         Assert.Equal(60f, box.MeasureContentHeight());
 
-        var crRect = box.GetCharRect(6);
+        var crRect = box.GetVisibleCharRect(6);
         Assert.Equal(60f, crRect.X);
         Assert.Equal(0f, crRect.Y);
         Assert.Equal(0f, crRect.Width);
 
-        var lfRect = box.GetCharRect(7);
+        var lfRect = box.GetVisibleCharRect(7);
         Assert.Equal(60f, lfRect.X);
         Assert.Equal(0f, lfRect.Y);
         Assert.Equal(0f, lfRect.Width);
 
         foreach (var blankIndex in new[] { 8, 9 })
         {
-            var blankRect = box.GetCharRect(blankIndex);
+            var blankRect = box.GetVisibleCharRect(blankIndex);
             Assert.Equal(0f, blankRect.X);
             Assert.Equal(20f, blankRect.Y);
             Assert.Equal(0f, blankRect.Width);
@@ -364,7 +376,7 @@ public class TextBoxLayoutTests
 
         for (var i = 10; i <= 16; i++)
         {
-            var line2Rect = box.GetCharRect(i);
+            var line2Rect = box.GetVisibleCharRect(i);
             Assert.Equal(40f, line2Rect.Y);
             Assert.Equal((i - 10) * 10f, line2Rect.X);
         }
@@ -379,7 +391,7 @@ public class TextBoxLayoutTests
         var singleBox = CreateTextBox(singleNewLine, width: 200f, height: 100f, x: 0f, y: 0f);
 
         Assert.Equal(40f, singleBox.MeasureContentHeight());
-        var singleEndRect = singleBox.GetCharRect(singleNewLine.Length);
+        var singleEndRect = singleBox.GetVisibleCharRect(singleNewLine.Length);
         Assert.Equal(0f, singleEndRect.X);
         Assert.Equal(20f, singleEndRect.Y);
         Assert.True(singleEndRect.Height > 0f);
@@ -394,7 +406,7 @@ public class TextBoxLayoutTests
             glyphCount++;
 
         Assert.Equal(12, glyphCount);
-        var multiEndRect = multiBox.GetCharRect(multiNewLine.Length);
+        var multiEndRect = multiBox.GetVisibleCharRect(multiNewLine.Length);
         Assert.Equal(0f, multiEndRect.X);
         Assert.Equal(40f, multiEndRect.Y);
         Assert.True(multiEndRect.Height > 0f);
@@ -408,7 +420,7 @@ public class TextBoxLayoutTests
         Assert.Equal(0f, emptyBox.MeasureContentHeight());
         Assert.False(TryGetFirstGlyph(emptyBox, out _));
 
-        var emptyRect = emptyBox.GetCharRect(0);
+        var emptyRect = emptyBox.GetVisibleCharRect(0);
         Assert.Equal(0f, emptyRect.X);
         Assert.Equal(0f, emptyRect.Y);
 
@@ -422,14 +434,14 @@ public class TextBoxLayoutTests
 
         var defaultEmptyBox = new TextBox(0f, 0f, 200f, 100f);
         Assert.Equal(0f, defaultEmptyBox.MeasureContentHeight());
-        Assert.Equal(0f, defaultEmptyBox.GetCharRect(0).Height);
+        Assert.Equal(0f, defaultEmptyBox.GetVisibleCharRect(0).Height);
 
         var spaceBox = CreateTextBox("   ", width: 200f, height: 100f, x: 0f, y: 0f);
         var spaceGlyphCount = 0;
         foreach (var _ in spaceBox.EnumerateInScope())
             spaceGlyphCount++;
         Assert.Equal(3, spaceGlyphCount);
-        Assert.True(spaceBox.GetCharRect(0).Width > 0f);
+        Assert.True(spaceBox.GetVisibleCharRect(0).Width > 0f);
 
         var spaceSelectionCount = 0;
         foreach (var _ in spaceBox.GetSelectionRects(0, 3))
@@ -846,7 +858,7 @@ public class TextBoxLayoutTests
             height: 100f,
             zeroWidthText,
             new FormatTree(new FormatPiece(fontFormat, zeroWidthText.Length)));
-        var endRect = zeroRoomBox.GetCharRect(zeroWidthText.Length);
+        var endRect = zeroRoomBox.GetVisibleCharRect(zeroWidthText.Length);
         Assert.True(endRect.X >= 0f);
         var selRects = CollectSelectionRects(zeroRoomBox, 0, zeroWidthText.Length);
         Assert.NotEmpty(selRects);
@@ -861,9 +873,9 @@ public class TextBoxLayoutTests
             height: 100f,
             leadIgnorable,
             new FormatTree(new FormatPiece(fontFormat, leadIgnorable.Length)));
-        var rect0 = leadBox.GetCharRect(0);
-        var rect1 = leadBox.GetCharRect(1);
-        var rect2 = leadBox.GetCharRect(2);
+        var rect0 = leadBox.GetVisibleCharRect(0);
+        var rect1 = leadBox.GetVisibleCharRect(1);
+        var rect2 = leadBox.GetVisibleCharRect(2);
         Assert.True(rect0.X >= 0f);
         Assert.True(rect1.X >= 0f);
         Assert.True(rect2.Width > 0f);
@@ -928,7 +940,7 @@ public class TextBoxLayoutTests
             wideText,
             new FormatTree(new FormatPiece(format, wideText.Length)));
         Assert.Equal(20f, wideBox.MeasureContentHeight());
-        Assert.Equal(100f, wideBox.GetCharRect(10).X);
+        Assert.Equal(100f, wideBox.GetVisibleCharRect(10).X);
     }
 
     [Fact]
@@ -1137,9 +1149,15 @@ public class TextBoxLayoutTests
             foreach (var rect in boxRectsEnumerable)
                 boxPass2.Add(rect);
             Assert.Equal(boxPass1, boxPass2);
-            Assert.Equal(firstPass.Count, boxPass1.Count);
-            for (var i = 0; i < firstPass.Count; i++)
-                Assert.Equal(firstPass[i] with { X = firstPass[i].X + 5f, Y = firstPass[i].Y + 15f }, boxPass1[i]);
+            var visible = firstPass
+                .Where(rect => rect.Y < box.Height)
+                .Select(rect => rect with
+                {
+                    X = rect.X + box.X,
+                    Y = rect.Y + box.Y,
+                    Height = Math.Min(rect.Height, box.Height - rect.Y)
+                });
+            Assert.Equal(visible, boxPass1);
 
             // TextBoxGlyphEnumerable and DocumentGlyphEnumerable re-iteration, early exit, and uniterated discard.
             var boxGlyphsEnumerable = box.EnumerateInScope();
@@ -1362,10 +1380,17 @@ public class TextBoxLayoutTests
 
 internal static class TextBoxTestGeometry
 {
+    public static TextRect GetVisibleCharRect(this TextBox box, int index)
+    {
+        Assert.True(box.TryGetCharRect(index, out var rect), $"Character {index} is outside the viewport.");
+        return rect;
+    }
+
     public static float MeasureContentHeight(this TextBox box)
     {
-        var first = box.GetCharRect(0);
-        var last = box.GetCharRect(box.Content.Length);
-        return last.Y - first.Y + last.Height;
+        // Inspect the actual incremental layout so these tests still catch stale layout.
+        var field = typeof(TextBox).GetField("_document",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        return Assert.IsType<Document>(field?.GetValue(box)).SubTreeHeightY;
     }
 }

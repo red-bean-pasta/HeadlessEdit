@@ -3,6 +3,7 @@ using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
+using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Utils;
 using Icu;
 
@@ -227,20 +228,50 @@ public class TextBox
         => ExtendCaret(position.X, position.Y);
 
 
-    // Visual queries
-    public TextRect GetCharRect(int charIndex)
+    /// <summary>Scrolls the containing line to the top, subject to the scroll limits.</summary>
+    public void ScrollToCharacter(int charIndex)
+        => SetViewportTop(_document.FindLineWithIndex(charIndex).TopY);
+
+    /// <summary>Gets the character bounds in canvas coordinates if its line is visible.</summary>
+    /// <remarks>A partly visible line retains its full bounds.</remarks>
+    public bool TryGetCharRect(int charIndex, out TextRect rect)
     {
-        var rect = VisualGlyphQuery.GetCharRect(_document, charIndex);
-        return rect with
+        var line = _document.FindLineWithIndex(charIndex);
+        var top = ViewportTop;
+        if (!ViewportGeometry.Intersects(line.TopY - top, line.Height, Height))
         {
-            X = rect.X + X,
-            Y = rect.Y + Y - ViewportTop
-        };
+            rect = default;
+            return false;
+        }
+
+        var bounds = VisualGlyphQuery.GetCharRectInLine(line, charIndex);
+        rect = bounds with { X = X + bounds.X, Y = Y + (bounds.Y - top) };
+        return true;
     }
 
     public TextBoxSelectionRectEnumerable GetSelectionRects()
         => GetSelectionRects(Caret.Left, Caret.Length);
 
+    /// <summary>Enumerates selection rectangles clipped to the viewport's vertical bounds.</summary>
     public TextBoxSelectionRectEnumerable GetSelectionRects(int start, int length)
-        => new(X, Y, ViewportTop, VisualGlyphQuery.GetSelectionRects(_document, start, length));
+    {
+        WeightedTreeBounds.ValidateRange(start, length, _document.Length, nameof(start), nameof(length));
+        if (Height == 0f)
+            return default;
+
+        var top = ViewportTop;
+        if (length > 0)
+        {
+            // Enter the selection at the first visible line even when it starts far above us.
+            var first = _document.FindLineWithHeight(top);
+            var last = _document.FindLineWithHeight(Math.Min(top + Height, _document.SubTreeHeightY));
+            var end = Math.Min(start + length, last.StartIndex + last.CharLength);
+            start = Math.Max(start, first.StartIndex);
+            if (end <= start)
+                return default;
+            length = end - start;
+        }
+
+        return new(X, Y, top, Height, VisualGlyphQuery.GetSelectionRects(_document, start, length));
+    }
 }

@@ -90,7 +90,7 @@ public class TextEditingTests
         Assert.Equal("a\n", afterBackspace);
         Assert.Equal(40f, box.MeasureContentHeight());
 
-        var trailingRect = box.GetCharRect(2);
+        var trailingRect = box.GetVisibleCharRect(2);
         Assert.Equal(0f, trailingRect.X);
         Assert.Equal(20f, trailingRect.Y);
         Assert.Equal(20f, trailingRect.Height);
@@ -115,7 +115,7 @@ public class TextEditingTests
         var text = TextSerializer.Serialize(box.Content);
         Assert.Equal(expectedWidths.Length, text.Length);
         for (var i = 0; i < expectedWidths.Length; i++)
-            Assert.Equal(expectedWidths[i], box.GetCharRect(i).Width);
+            Assert.Equal(expectedWidths[i], box.GetVisibleCharRect(i).Width);
     }
 
     private static List<TextRect> CollectSelectionRects(TextBox box)
@@ -143,7 +143,7 @@ public class TextEditingTests
 
         Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
         AssertCharWidths(box, 10f, 15f, 25f, 10f);
-        Assert.Equal(50f, box.GetCharRect(3).X);
+        Assert.Equal(50f, box.GetVisibleCharRect(3).X);
 
         box.Buffer.Undo();
         Assert.Equal("AD", TextSerializer.Serialize(box.Content));
@@ -388,7 +388,7 @@ public class TextEditingTests
         box.Buffer.Undo();
         Assert.Equal("AB", TextSerializer.Serialize(box.Content));
 
-        var endRect = box.GetCharRect(2);
+        var endRect = box.GetVisibleCharRect(2);
         Assert.Equal(20f, endRect.X);
         Assert.Equal(0f, endRect.Width);
 
@@ -431,7 +431,7 @@ public class TextEditingTests
         box.Buffer.Redo();
         Assert.Equal("ABC", TextSerializer.Serialize(box.Content));
 
-        var endRect = box.GetCharRect(3);
+        var endRect = box.GetVisibleCharRect(3);
         Assert.Equal(30f, endRect.X);
         Assert.Equal(0f, endRect.Width);
 
@@ -469,7 +469,7 @@ public class TextEditingTests
         box.Buffer.Undo();
         Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
         AssertCharWidths(box, 10f, 12f, 14f, 16f);
-        Assert.Equal(52f, box.GetCharRect(4).X);
+        Assert.Equal(52f, box.GetVisibleCharRect(4).X);
 
         box.Buffer.Redo();
         Assert.Equal("A", TextSerializer.Serialize(box.Content));
@@ -481,7 +481,7 @@ public class TextEditingTests
         box.Buffer.Undo();
         box.Buffer.Undo();
         Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
-        Assert.Equal(52f, box.GetCharRect(4).X);
+        Assert.Equal(52f, box.GetVisibleCharRect(4).X);
         box.Buffer.InsertInherit("Z".AsSpan(), DefaultTestFormat);
         Assert.Equal("ABCDZ", TextSerializer.Serialize(box.Content));
     }
@@ -1013,9 +1013,9 @@ public class TextEditingTests
 
         Assert.Equal("A\nDE", TextSerializer.Serialize(singleBox.Content));
         Assert.Equal(40f, singleBox.MeasureContentHeight());
-        Assert.Equal(0f, singleBox.GetCharRect(0).Y);
-        Assert.Equal(20f, singleBox.GetCharRect(2).Y);
-        Assert.Equal(0f, singleBox.GetCharRect(2).X);
+        Assert.Equal(0f, singleBox.GetVisibleCharRect(0).Y);
+        Assert.Equal(20f, singleBox.GetVisibleCharRect(2).Y);
+        Assert.Equal(0f, singleBox.GetVisibleCharRect(2).X);
 
         singleBox.Buffer.Undo();
         Assert.Equal("ABCDE", TextSerializer.Serialize(singleBox.Content));
@@ -1046,8 +1046,8 @@ public class TextEditingTests
 
         Assert.Equal("AX\nYDE", TextSerializer.Serialize(inheritMultiBox.Content));
         Assert.Equal(40f, inheritMultiBox.MeasureContentHeight());
-        Assert.Equal(15f, inheritMultiBox.GetCharRect(1).Width);
-        Assert.Equal(15f, inheritMultiBox.GetCharRect(3).Width);
+        Assert.Equal(15f, inheritMultiBox.GetVisibleCharRect(1).Width);
+        Assert.Equal(15f, inheritMultiBox.GetVisibleCharRect(3).Width);
 
         inheritMultiBox.Buffer.Undo();
         Assert.Equal("ABCDE", TextSerializer.Serialize(inheritMultiBox.Content));
@@ -1057,8 +1057,8 @@ public class TextEditingTests
         inheritMultiBox.Buffer.Redo();
         Assert.Equal("AX\nYDE", TextSerializer.Serialize(inheritMultiBox.Content));
         Assert.Equal(40f, inheritMultiBox.MeasureContentHeight());
-        Assert.Equal(15f, inheritMultiBox.GetCharRect(1).Width);
-        Assert.Equal(15f, inheritMultiBox.GetCharRect(3).Width);
+        Assert.Equal(15f, inheritMultiBox.GetVisibleCharRect(1).Width);
+        Assert.Equal(15f, inheritMultiBox.GetVisibleCharRect(3).Width);
     }
 
     [Fact]
@@ -1270,8 +1270,8 @@ public class TextEditingTests
             Assert.Equal(fresh.MeasureContentHeight(), box.MeasureContentHeight());
             for (var i = 0; i <= expectedText.Length; i++)
             {
-                var actualRect = box.GetCharRect(i);
-                var expectedRect = fresh.GetCharRect(i);
+                var actualRect = box.GetVisibleCharRect(i);
+                var expectedRect = fresh.GetVisibleCharRect(i);
                 Assert.Equal(expectedRect.X, actualRect.X);
                 Assert.Equal(expectedRect.Y, actualRect.Y);
                 Assert.Equal(expectedRect.Width, actualRect.Width);
@@ -1288,7 +1288,7 @@ public class TextEditingTests
         var box = new TextBox(0f, 0f, width: 200f, height: 400f, initial, new FormatTree(new FormatPiece(format, initial.Length)));
 
         Assert.Equal(initial, TextSerializer.Serialize(box.Content));
-        Assert.Equal(70f, box.GetCharRect(7).X);
+        Assert.Equal(70f, box.GetVisibleCharRect(7).X);
 
         box.Buffer.UpdateCaret(1, 2, toLeft: false); // "\tB"
         var rects = CollectSelectionRects(box);

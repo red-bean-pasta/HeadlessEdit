@@ -84,8 +84,7 @@ public class LayoutBenchmarks
             TextWrapping.Wrap,
             maxWidth: LayoutWidth);
 
-        var endRect = _htbBox.GetCharRect(_text.Length);
-        var headlessHeight = endRect.Y + endRect.Height;
+        var headlessHeight = Document.Build(LayoutWidth, _fontSourceBuffer, _locale).SubTreeHeightY;
         if (headlessHeight <= 0f)
             throw new InvalidOperationException("HeadlessTextBox produced non-positive layout height.");
         if (_rtkTextBlock.MeasuredHeight <= 0f)

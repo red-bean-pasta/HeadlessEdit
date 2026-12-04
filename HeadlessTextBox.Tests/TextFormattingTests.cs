@@ -152,9 +152,9 @@ public class TextFormattingTests
         Assert.Equal(
             new[] { new FormatPiece(DefaultFormat, 1), new FormatPiece(HighlightFormat, 3), new FormatPiece(DefaultFormat, 1) },
             CollectFormatRuns(ltrBox.Content));
-        Assert.Equal(10f, ltrBox.GetCharRect(1).X);
-        Assert.Equal(16f, ltrBox.GetCharRect(1).Width);
-        Assert.Equal(58f, ltrBox.GetCharRect(4).X);
+        Assert.Equal(10f, ltrBox.GetVisibleCharRect(1).X);
+        Assert.Equal(16f, ltrBox.GetVisibleCharRect(1).Width);
+        Assert.Equal(58f, ltrBox.GetVisibleCharRect(4).X);
 
         // Selection remains [1, 4) LTR; ExtendCaretRight extends to index 5.
         var selLtr = Assert.Single(CollectSelectionRects(ltrBox));
@@ -265,7 +265,7 @@ public class TextFormattingTests
     {
         var box = CreateBox("a\n", DefaultFormat);
         Assert.Equal(40f, box.MeasureContentHeight());
-        var initialTrailingRect = box.GetCharRect(2);
+        var initialTrailingRect = box.GetVisibleCharRect(2);
         Assert.Equal(20f, initialTrailingRect.Y);
         Assert.Equal(20f, initialTrailingRect.Height);
 
@@ -274,19 +274,19 @@ public class TextFormattingTests
         box.Buffer.Format(1, 1, TallFormat);
 
         Assert.Equal(60f, box.MeasureContentHeight());
-        var tallTrailingRect = box.GetCharRect(2);
+        var tallTrailingRect = box.GetVisibleCharRect(2);
         Assert.Equal(30f, tallTrailingRect.Y);
         Assert.Equal(30f, tallTrailingRect.Height);
 
         box.Buffer.Undo();
         Assert.Equal(40f, box.MeasureContentHeight());
-        var revertedRect = box.GetCharRect(2);
+        var revertedRect = box.GetVisibleCharRect(2);
         Assert.Equal(20f, revertedRect.Y);
         Assert.Equal(20f, revertedRect.Height);
 
         box.Buffer.Redo();
         Assert.Equal(60f, box.MeasureContentHeight());
-        var redoneRect = box.GetCharRect(2);
+        var redoneRect = box.GetVisibleCharRect(2);
         Assert.Equal(30f, redoneRect.Y);
         Assert.Equal(30f, redoneRect.Height);
 
@@ -295,11 +295,11 @@ public class TextFormattingTests
         selBox.Buffer.UpdateCaret(0, 2, toLeft: false);
         selBox.Buffer.Format(TallFormat);
         Assert.Equal(60f, selBox.MeasureContentHeight());
-        Assert.Equal(30f, selBox.GetCharRect(2).Height);
+        Assert.Equal(30f, selBox.GetVisibleCharRect(2).Height);
 
         selBox.Buffer.Undo();
         Assert.Equal(40f, selBox.MeasureContentHeight());
-        Assert.Equal(20f, selBox.GetCharRect(2).Height);
+        Assert.Equal(20f, selBox.GetVisibleCharRect(2).Height);
     }
 
     [Fact]
@@ -310,22 +310,22 @@ public class TextFormattingTests
         box.Buffer.Format(HighlightFormat);
 
         Assert.Equal("B\nCD\nE", ExtractCharsWithFormat(box.Content, HighlightFormat));
-        Assert.Equal(10f, box.GetCharRect(1).X);
-        Assert.Equal(16f, box.GetCharRect(1).Width);
-        Assert.Equal(0f, box.GetCharRect(3).X);
-        Assert.Equal(16f, box.GetCharRect(4).X);
-        Assert.Equal(0f, box.GetCharRect(6).X);
-        Assert.Equal(16f, box.GetCharRect(7).X);
+        Assert.Equal(10f, box.GetVisibleCharRect(1).X);
+        Assert.Equal(16f, box.GetVisibleCharRect(1).Width);
+        Assert.Equal(0f, box.GetVisibleCharRect(3).X);
+        Assert.Equal(16f, box.GetVisibleCharRect(4).X);
+        Assert.Equal(0f, box.GetVisibleCharRect(6).X);
+        Assert.Equal(16f, box.GetVisibleCharRect(7).X);
 
         box.Buffer.Undo();
         Assert.Equal(new[] { new FormatPiece(DefaultFormat, 8) }, CollectFormatRuns(box.Content));
-        Assert.Equal(10f, box.GetCharRect(4).X);
-        Assert.Equal(10f, box.GetCharRect(7).X);
+        Assert.Equal(10f, box.GetVisibleCharRect(4).X);
+        Assert.Equal(10f, box.GetVisibleCharRect(7).X);
 
         box.Buffer.Redo();
         Assert.Equal("B\nCD\nE", ExtractCharsWithFormat(box.Content, HighlightFormat));
-        Assert.Equal(16f, box.GetCharRect(4).X);
-        Assert.Equal(16f, box.GetCharRect(7).X);
+        Assert.Equal(16f, box.GetVisibleCharRect(4).X);
+        Assert.Equal(16f, box.GetVisibleCharRect(7).X);
     }
 
     [Fact]

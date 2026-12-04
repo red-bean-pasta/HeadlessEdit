@@ -129,12 +129,13 @@ public class BufferAndPruningTests
         capOneBox.Buffer.Format(0, 3, f1);
 
         capOneBox.Buffer.Undo(); // undoes Format on "sec"
-        Assert.Equal(16f, capOneBox.GetCharRect(0).Width);
+        capOneBox.ScrollToCharacter(0);
+        Assert.Equal(16f, capOneBox.GetVisibleCharRect(0).Width);
         capOneBox.Buffer.Undo(); // stack capacity 1: nothing further to undo
         Assert.Equal("second" + chunkPayload, TextSerializer.Serialize(capOneBox.Content));
 
         capOneBox.Buffer.Redo();
-        Assert.Equal(10f, capOneBox.GetCharRect(0).Width);
+        Assert.Equal(10f, capOneBox.GetVisibleCharRect(0).Width);
 
         // Small capacity (3) crossing multiple 65,536-char chunks in TextBuffer.
         var capThreeBuf = new SourceBuffer();
@@ -436,13 +437,13 @@ public class BufferAndPruningTests
         capOneBox.Buffer.Paste("6789".AsSpan(), f2);
         capOneBox.Buffer.Format(65_532, 6, f1);
 
-        Assert.Equal(10f, capOneBox.GetCharRect(65_536).Width);
+        Assert.Equal(10f, capOneBox.GetVisibleCharRect(65_536).Width);
         capOneBox.Buffer.Undo(); // undoes Format across chunk boundary
-        Assert.Equal(16f, capOneBox.GetCharRect(65_536).Width);
+        Assert.Equal(16f, capOneBox.GetVisibleCharRect(65_536).Width);
         capOneBox.Buffer.Undo(); // stack capacity 1: nothing further to undo
         Assert.Equal(new string('a', 65_530) + "0123456789", TextSerializer.Serialize(capOneBox.Content));
         capOneBox.Buffer.Redo();
-        Assert.Equal(10f, capOneBox.GetCharRect(65_536).Width);
+        Assert.Equal(10f, capOneBox.GetVisibleCharRect(65_536).Width);
 
         var capThreeBuf = new SourceBuffer();
         var capThree = new TextManager(capThreeBuf, undoStackSize: 3);
@@ -651,12 +652,13 @@ public class BufferAndPruningTests
             box.Buffer.Backspace();
 
         Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
-        Assert.Equal(0f, box.GetCharRect(0).X);
+        Assert.Equal(0f, box.GetVisibleCharRect(0).X);
 
         box.Buffer.Undo();
         Assert.Equal(fullText, TextSerializer.Serialize(box.Content));
-        Assert.Equal(10f, box.GetCharRect(0).Width);
-        Assert.Equal(15f, box.GetCharRect(1).Width);
+        box.ScrollToCharacter(0);
+        Assert.Equal(10f, box.GetVisibleCharRect(0).Width);
+        Assert.Equal(15f, box.GetVisibleCharRect(1).Width);
 
         box.Buffer.Redo();
         Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
@@ -763,20 +765,20 @@ public class BufferAndPruningTests
         box.Buffer.UpdateCaret(0, 0, toLeft: false);
         box.Buffer.Delete();
         Assert.Equal("bcd\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(15f, box.GetCharRect(0).Width);
+        Assert.Equal(15f, box.GetVisibleCharRect(0).Width);
 
         box.Buffer.UpdateCaret(3, 0, toLeft: false);
         box.Buffer.Backspace();
         Assert.Equal("bc\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(15f, box.GetCharRect(0).Width);
-        Assert.Equal(10f, box.GetCharRect(1).Width);
+        Assert.Equal(15f, box.GetVisibleCharRect(0).Width);
+        Assert.Equal(10f, box.GetVisibleCharRect(1).Width);
 
         box.Buffer.Undo(); // restores 'd'
         Assert.Equal("bcd\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(15f, box.GetCharRect(2).Width);
+        Assert.Equal(15f, box.GetVisibleCharRect(2).Width);
         box.Buffer.Undo(); // restores 'a'
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(10f, box.GetCharRect(0).Width);
+        Assert.Equal(10f, box.GetVisibleCharRect(0).Width);
         Assert.Equal(40f, box.MeasureContentHeight());
 
         // 1-char forward selection via Delete and 1-char backward selection via Backspace.
@@ -790,10 +792,10 @@ public class BufferAndPruningTests
 
         box.Buffer.Undo();
         Assert.Equal("acd\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(15f, box.GetCharRect(2).Width);
+        Assert.Equal(15f, box.GetVisibleCharRect(2).Width);
         box.Buffer.Undo();
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(15f, box.GetCharRect(1).Width);
+        Assert.Equal(15f, box.GetVisibleCharRect(1).Width);
 
         // Multi-char multi-format selection via Backspace (delegates to Delete) + Undo/Redo.
         box.Buffer.UpdateCaret(1, 4, toLeft: false); // selects "bcd\n"
@@ -803,10 +805,10 @@ public class BufferAndPruningTests
 
         box.Buffer.Undo();
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(10f, box.GetCharRect(0).Width);
-        Assert.Equal(15f, box.GetCharRect(1).Width);
-        Assert.Equal(10f, box.GetCharRect(2).Width);
-        Assert.Equal(15f, box.GetCharRect(3).Width);
+        Assert.Equal(10f, box.GetVisibleCharRect(0).Width);
+        Assert.Equal(15f, box.GetVisibleCharRect(1).Width);
+        Assert.Equal(10f, box.GetVisibleCharRect(2).Width);
+        Assert.Equal(15f, box.GetVisibleCharRect(3).Width);
         Assert.Equal(40f, box.MeasureContentHeight());
 
         box.Buffer.Redo();

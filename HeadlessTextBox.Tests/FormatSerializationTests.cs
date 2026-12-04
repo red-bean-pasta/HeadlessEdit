@@ -283,9 +283,9 @@ public class FormatSerializationTests
 
         var restoredBox = new TextBox(0f, 0f, width: 300f, height: 400f, TextSerializer.Serialize(box.Content), restoredTree);
         Assert.Equal("123456789", TextSerializer.Serialize(restoredBox.Content));
-        Assert.Equal(10f, restoredBox.GetCharRect(0).Width);
-        Assert.Equal(22f, restoredBox.GetCharRect(2).Width);
-        Assert.Equal(10f, restoredBox.GetCharRect(8).Width);
+        Assert.Equal(10f, restoredBox.GetVisibleCharRect(0).Width);
+        Assert.Equal(22f, restoredBox.GetVisibleCharRect(2).Width);
+        Assert.Equal(10f, restoredBox.GetVisibleCharRect(8).Width);
     }
 
     [Fact]
@@ -344,7 +344,7 @@ public class FormatSerializationTests
             var restoredBox = new TextBox(0f, 0f, width: 300f, height: 400f, serializedText, restoredTree);
             Assert.Equal(text, TextSerializer.Serialize(restoredBox.Content));
             Assert.True(restoredBox.MeasureContentHeight() > 0f);
-            Assert.Equal(12f, restoredBox.GetCharRect(2).Width);
+            Assert.Equal(12f, restoredBox.GetVisibleCharRect(2).Width);
 
             var glyphCount = 0;
             foreach (var _ in restoredBox.EnumerateInScope())

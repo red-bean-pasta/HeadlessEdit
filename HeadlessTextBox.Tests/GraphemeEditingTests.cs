@@ -186,8 +186,8 @@ public class GraphemeEditingTests
 
         box.Buffer.Undo();
         Assert.Equal("e\u0301\r\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(10f, box.GetCharRect(0).Width);
-        Assert.Equal(16f, box.GetCharRect(1).Width);
+        Assert.Equal(10f, box.GetVisibleCharRect(0).Width);
+        Assert.Equal(16f, box.GetVisibleCharRect(1).Width);
 
         // Delete from 0 removes "e\u0301" in one step.
         box.Buffer.UpdateCaret(0, 0, toLeft: false);
@@ -255,8 +255,8 @@ public class GraphemeEditingTests
         using var fontFormat = new TestFontFormat(fontSize: 20);
         var fontBox = CreateBox("fi", fontFormat);
 
-        var fEndX = fontBox.GetCharRect(1).X;
-        var fiEndX = fontBox.GetCharRect(2).X;
+        var fEndX = fontBox.GetVisibleCharRect(1).X;
+        var fiEndX = fontBox.GetVisibleCharRect(2).X;
         Assert.True(fEndX > 0f && fiEndX > fEndX);
         Assert.Equal(0, fontBox.GetIndexAt(0.1f, 5f));
         Assert.Equal(1, fontBox.GetIndexAt(fEndX, 5f));
@@ -270,8 +270,8 @@ public class GraphemeEditingTests
         Assert.Equal("i", TextSerializer.Serialize(fontBox.Content));
 
         var combiningFont = CreateBox("a\u0301e\u0301", fontFormat);
-        var firstClusterEndX = combiningFont.GetCharRect(2).X;
-        var totalFontWidth = combiningFont.GetCharRect(4).X;
+        var firstClusterEndX = combiningFont.GetVisibleCharRect(2).X;
+        var totalFontWidth = combiningFont.GetVisibleCharRect(4).X;
         Assert.Equal(0, combiningFont.GetIndexAt(0.1f, 5f));
         Assert.Equal(2, combiningFont.GetIndexAt(firstClusterEndX, 5f));
         Assert.Equal(4, combiningFont.GetIndexAt(totalFontWidth - 0.1f, 5f));

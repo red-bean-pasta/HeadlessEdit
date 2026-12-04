@@ -210,7 +210,8 @@ public class OwnershipAndSegmentationTests
 
         // Scroll to 140f (content height 200f, viewport 40f, maxScroll 160f).
         box.Scroll(140f);
-        Assert.Equal(box.Y - 140f, box.GetCharRect(0).Y);
+        Assert.Equal(21, box.GetIndexAt(box.X, box.Y));
+        Assert.False(box.TryGetCharRect(0, out _));
 
         // Replacing the anchored line carries the viewport to the first surviving
         // line after the replacement. Normalize only once the transaction completes.
@@ -240,7 +241,8 @@ public class OwnershipAndSegmentationTests
 
         box.ChangeSize(box.Width, 100f);
         Assert.Same(docBeforeHeightResize, docField.GetValue(box));
-        Assert.Equal(box.Y - 100f, box.GetCharRect(0).Y);
+        Assert.Equal(15, box.GetIndexAt(box.X, box.Y));
+        Assert.False(box.TryGetCharRect(0, out _));
 
         // Width ChangeSize rebuilds Document.
         box.ChangeSize(180f, 100f);
@@ -250,7 +252,7 @@ public class OwnershipAndSegmentationTests
         box.Buffer.UpdateCaret(0, box.Content.Length, toLeft: false);
         box.Buffer.Insert("End".AsSpan(), DefaultFormat);
         Assert.Equal(20f, box.MeasureContentHeight());
-        Assert.Equal(box.Y, box.GetCharRect(0).Y);
+        Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
         Assert.Equal("End", TextSerializer.Serialize(box.Content));
 
         // ChangeLocale rebuilds document and clamps scroll if needed.

@@ -61,9 +61,10 @@ public class IncrementalEditingBenchmarks
             : Math.Max(1, midRaw);
         _formatSpanLength = Math.Min(40, Math.Max(1, initialText.Length - _midCaretPos - 1));
 
-        _textBox.Scroll(_textBox.GetCharRect(_midCaretPos).Y - BoxHeight * 0.5f);
-        var editLine = _textBox.GetCharRect(_midCaretPos);
-        if (editLine.Y < 0f || editLine.Y + editLine.Height > BoxHeight)
+        _textBox.ScrollToCharacter(_midCaretPos);
+        _textBox.Scroll(-BoxHeight * 0.5f);
+        if (!_textBox.TryGetCharRect(_midCaretPos, out var editLine) ||
+            editLine.Y < 0f || editLine.Y + editLine.Height > BoxHeight)
             throw new InvalidOperationException("The benchmark edit position is outside the viewport.");
     }
 

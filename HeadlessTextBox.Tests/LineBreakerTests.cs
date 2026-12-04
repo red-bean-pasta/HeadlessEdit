@@ -425,7 +425,7 @@ public class LineBreakerTests
 
         var rects = new TextRect[text.Length + 1];
         for (var i = 0; i <= text.Length; i++)
-            rects[i] = box.GetCharRect(i);
+            rects[i] = box.GetVisibleCharRect(i);
 
         return (box.MeasureContentHeight(), rects);
     }
