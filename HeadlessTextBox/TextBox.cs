@@ -93,8 +93,7 @@ public class TextBox
         _storage.TextInserted += OnTextInserted;
         _storage.TextRemoved += OnTextRemoved;
         _storage.FormatChanged += OnFormatChanged;
-        Buffer.Changed += ResolveViewportAnchor;
-        Buffer.LocaleChanged += OnLocaleChanged;
+        Buffer.Changed += OnBufferChanged;
     }
 
 
@@ -140,9 +139,11 @@ public class TextBox
         _viewportAnchor = new(index, offset);
     }
 
-    private void OnLocaleChanged(Locale newLocale)
+    private void OnBufferChanged(TextManagerChange change)
     {
-        _document = Document.Build(Width, _storage, newLocale);
+        if (change.Locale is { } locale)
+            _document = Document.Build(Width, _storage, locale);
+
         ResolveViewportAnchor();
     }
 

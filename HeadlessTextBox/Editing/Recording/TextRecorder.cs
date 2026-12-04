@@ -13,6 +13,39 @@ public class TextRecorder
     public AddBuffer<TextBufferRef>.ChunkEnumerator EnumerateRefChunks(int start, int length, bool reverse = false)
         => _refBuffer.EnumerateChunks(start, length, reverse);
 
+    internal Slice? GetSourceSlice(TextUnit unit, bool removed)
+    {
+        if (unit.Count == 0)
+        {
+            AssertException.ThrowIf(unit.Length != 0, "Empty text unit has a nonzero length.");
+            return null;
+        }
+
+        var start = 0;
+        var length = 0;
+        foreach (var chunk in EnumerateRefChunks(unit.Start, unit.Count))
+        {
+            foreach (var reference in chunk)
+            {
+                if (length == 0)
+                    start = reference.Position;
+
+                // Consecutive deletes touch the cut left by the preceding delete.
+                // Consecutive inserts touch or extend the span already inserted.
+                var contiguous = removed
+                    ? reference.Position <= start && start <= reference.Position + reference.Length
+                    : start <= reference.Position && reference.Position <= start + length;
+                AssertException.ThrowIf(!contiguous || reference.Length <= 0, "Text unit must describe one contiguous edit.");
+
+                start = Math.Min(start, reference.Position);
+                length += reference.Length;
+            }
+        }
+
+        AssertException.ThrowIf(length != unit.Length, "Text unit length does not match its references.");
+        return new Slice(start, length);
+    }
+
     // Each TextBufferRef is guaranteed single-chunk by _textBuffer.Append and CheckIfExtendable.
     public ReadOnlySpan<char> GetChars(int start, int length) => _textBuffer.GetSpan(start, length);
     

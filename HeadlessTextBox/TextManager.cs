@@ -31,14 +31,9 @@ public class TextManager
     public Caret Caret => _caret;
 
     /// <summary>
-    /// Raised once after an editing transaction mutates text or formatting and updates caret/undo state.
+    /// Raised once after an editing transaction updates text, formatting, or locale.
     /// </summary>
-    public event Action? Changed;
-
-    /// <summary>
-    /// Raised after <see cref="ChangeLocale"/> updates <see cref="Locale"/>.
-    /// </summary>
-    public event Action<Locale>? LocaleChanged;
+    public event Action<TextManagerChange>? Changed;
 
 
     public TextManager(
@@ -73,7 +68,7 @@ public class TextManager
     {
         ArgumentNullException.ThrowIfNull(newLocale);
         Locale = newLocale;
-        LocaleChanged?.Invoke(Locale);
+        Changed?.Invoke(new(Locale: newLocale));
     }
 
     private void ValidateCaretBounds()
@@ -280,15 +275,16 @@ public class TextManager
             return;
         }
 
-        var format = _storage.Insert(_caret.Left, text);
+        var start = _caret.Left;
+        var format = _storage.Insert(start, text);
 
         var formatPiece = new FormatPiece(format, text.Length);
         var formatSpan = MemoryMarshal.CreateReadOnlySpan(ref formatPiece, 1);
-        var caretAfter = new Caret(_caret.Left + text.Length, 0);
+        var caretAfter = new Caret(start + text.Length, 0);
         RecordInsert(caretAfter, text, formatSpan);
 
         _caret = caretAfter;
-        Changed?.Invoke();
+        Changed?.Invoke(new(InsertedText: new Slice(start, text.Length)));
     }
 
     /// <summary>
@@ -305,15 +301,16 @@ public class TextManager
             return;
         }
 
-        _storage.Insert(_caret.Left, text, formats);
+        var start = _caret.Left;
+        _storage.Insert(start, text, formats);
         if (text.IsEmpty)
             return;
 
-        var caretAfter = new Caret(_caret.Left + text.Length, 0);
+        var caretAfter = new Caret(start + text.Length, 0);
         RecordInsert(caretAfter, text, formats);
 
         _caret = caretAfter;
-        Changed?.Invoke();
+        Changed?.Invoke(new(InsertedText: new Slice(start, text.Length)));
     }
 
     private void ReplaceSelection(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
@@ -346,7 +343,9 @@ public class TextManager
                     forceNewRecord);
 
             _caret = caretAfter;
-            Changed?.Invoke();
+            Changed?.Invoke(new(
+                RemovedText: new Slice(start, removedLength),
+                InsertedText: text.IsEmpty ? null : new Slice(start, text.Length)));
         }
         finally
         {
@@ -409,7 +408,7 @@ public class TextManager
                 _undoRedoManager.Delete(_caret, caretAfter, removed, deletedFormats.AsSpan(), forceNewRecord);
 
             _caret = caretAfter;
-            Changed?.Invoke();
+            Changed?.Invoke(new(RemovedText: new Slice(removePos, removeLength)));
         }
         finally
         {
@@ -437,7 +436,7 @@ public class TextManager
             _undoRedoManager.Delete(_caret, caretAfter, removed, formatSpan, forceNewRecord);
 
         _caret = caretAfter;
-        Changed?.Invoke();
+        Changed?.Invoke(new(RemovedText: new Slice(removePos, 1)));
     }
 
     public void Move(int dest)
@@ -475,7 +474,9 @@ public class TextManager
 
             _caret = movedCaret;
             EnforceNextUndoNew();
-            Changed?.Invoke();
+            Changed?.Invoke(new(
+                RemovedText: new Slice(originalCaret.Left, movedLength),
+                InsertedText: new Slice(adjustedDest, movedLength)));
         }
         finally
         {
@@ -617,7 +618,7 @@ public class TextManager
         _undoRedoManager.ChangeFormat(caretBefore, caretBefore, start, length, previousFormats.AsSpan(), format);
 
         EnforceNextUndoNew();
-        Changed?.Invoke();
+        Changed?.Invoke(new(ChangedFormat: new Slice(start, length)));
     }
 
     private static bool AllPiecesMatchFormat(ReadOnlySpan<FormatPiece> pieces, IFormat format)
@@ -636,32 +637,31 @@ public class TextManager
     public void Undo()
     {
         ValidateCaretBounds();
-        if (!_undoRedoManager.TryUndo(_storage, out var caret))
+        if (!_undoRedoManager.TryUndo(_storage, out var change))
             return;
 
-        ApplyUndoRedoResult(caret);
-        Changed?.Invoke();
+        ApplyUndoRedoResult(change);
     }
 
     public void Redo()
     {
         ValidateCaretBounds();
-        if (!_undoRedoManager.TryRedo(_storage, out var caret))
+        if (!_undoRedoManager.TryRedo(_storage, out var change))
             return;
 
-        ApplyUndoRedoResult(caret);
-        Changed?.Invoke();
+        ApplyUndoRedoResult(change);
     }
 
-    private void ApplyUndoRedoResult(Caret? caret)
+    private void ApplyUndoRedoResult(TextChange change)
     {
-        if (caret.HasValue)
-            _caret = caret.Value;
+        if (change.CaretAfter is { } caret)
+            _caret = caret;
         else
             AssertException.ThrowIf(
                 _caret.Left < 0 || _caret.Right > _storage.Length,
                 "Caret is outside storage bounds after caret-free undo/redo.");
         EnforceNextUndoNew();
+        Changed?.Invoke(new(change.RemovedText, change.InsertedText, change.ChangedFormat));
     }
 
 

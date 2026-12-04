@@ -7,6 +7,7 @@ using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Serialization;
 using HeadlessTextBox.Storage;
 using HeadlessTextBox.Tests.Fixtures;
+using HeadlessTextBox.Utils;
 using Xunit;
 
 namespace HeadlessTextBox.Tests;
@@ -507,11 +508,13 @@ public class BufferAndPruningTests
         Assert.Equal(expectedAfterBackspace, TextSerializer.Serialize(storage));
 
         Assert.True(manager.TryUndo(storage, out var undoCaret));
-        Assert.Equal(new Caret(preBoundaryCount, 0), undoCaret);
+        Assert.Equal(new TextChange(null, new Slice(preBoundaryCount - 3, 3), null,
+            new Caret(preBoundaryCount - 3, 0), new Caret(preBoundaryCount, 0)), undoCaret);
         Assert.Equal(expectedBeforeBackspace, TextSerializer.Serialize(storage));
 
         Assert.True(manager.TryRedo(storage, out var redoCaret));
-        Assert.Equal(new Caret(preBoundaryCount - 3, 0), redoCaret);
+        Assert.Equal(new TextChange(new Slice(preBoundaryCount - 3, 3), null, null,
+            new Caret(preBoundaryCount, 0), new Caret(preBoundaryCount - 3, 0)), redoCaret);
         Assert.Equal(expectedAfterBackspace, TextSerializer.Serialize(storage));
 
         // 2. Cross-chunk FormatUnit in FormatBuffer (8,191 -> 8,192) on both RemovedFormat and AppliedFormat.
@@ -542,13 +545,13 @@ public class BufferAndPruningTests
         fmtStorage.ChangeFormat(0, 8, f3);
 
         Assert.True(fmtManager.TryUndo(fmtStorage, out var fmtUndoCaret));
-        Assert.Equal(new Caret(0, 8), fmtUndoCaret);
+        Assert.Equal(new Caret(0, 8), fmtUndoCaret.CaretAfter);
         Assert.Equal(
             new IFormat[] { f1, f1, f2, f2, f1, f1, f2, f2, f1 },
             CollectFormats(fmtStorage));
 
         Assert.True(fmtManager.TryRedo(fmtStorage, out var fmtRedoCaret));
-        Assert.Equal(new Caret(0, 8), fmtRedoCaret);
+        Assert.Equal(new Caret(0, 8), fmtRedoCaret.CaretAfter);
         Assert.Equal(
             new IFormat[] { f3, f3, f3, f3, f3, f3, f3, f3, f1 },
             CollectFormats(fmtStorage));
@@ -574,7 +577,7 @@ public class BufferAndPruningTests
         Assert.True(multiFmtManager.TryUndo(multiFmtSeed, out _));
         Assert.Equal("Z!", TextSerializer.Serialize(multiFmtSeed));
         Assert.True(multiFmtManager.TryRedo(multiFmtSeed, out var multiRedoCaret));
-        Assert.Equal(new Caret(10, 0), multiRedoCaret);
+        Assert.Equal(new Caret(10, 0), multiRedoCaret.CaretAfter);
         Assert.Equal("Z!12345678", TextSerializer.Serialize(multiFmtSeed));
         Assert.Equal(
             new IFormat[] { f1, f1, f1, f1, f2, f2, f3, f3, f1, f1 },
@@ -603,11 +606,11 @@ public class BufferAndPruningTests
         Assert.Equal(beforeHuge + chunkA + chunkB, TextSerializer.Serialize(mergedStorage));
 
         Assert.True(mergedManager.TryUndo(mergedStorage, out var mergedUndoCaret));
-        Assert.Equal(new Caret(8_191, 0), mergedUndoCaret);
+        Assert.Equal(new Caret(8_191, 0), mergedUndoCaret.CaretAfter);
         Assert.Equal(beforeHuge, TextSerializer.Serialize(mergedStorage));
 
         Assert.True(mergedManager.TryRedo(mergedStorage, out var mergedRedoCaret));
-        Assert.Equal(new Caret(8_191 + 80_000, 0), mergedRedoCaret);
+        Assert.Equal(new Caret(8_191 + 80_000, 0), mergedRedoCaret.CaretAfter);
         Assert.Equal(beforeHuge + chunkA + chunkB, TextSerializer.Serialize(mergedStorage));
         Assert.Same(f1, CollectFormats(mergedStorage, 8_191, 1)[0]);
         Assert.Same(f2, CollectFormats(mergedStorage, 8_191 + 40_000, 1)[0]);
@@ -701,10 +704,10 @@ public class BufferAndPruningTests
 
         Assert.Equal(beforeDelete[4..], TextSerializer.Serialize(rmStorage));
         Assert.True(recordManager.TryUndo(rmStorage, out var rmUndoCaret));
-        Assert.Equal(new Caret(0, 0), rmUndoCaret);
+        Assert.Equal(new Caret(0, 0), rmUndoCaret.CaretAfter);
         Assert.Equal(beforeDelete, TextSerializer.Serialize(rmStorage));
         Assert.True(recordManager.TryRedo(rmStorage, out var rmRedoCaret));
-        Assert.Equal(new Caret(0, 0), rmRedoCaret);
+        Assert.Equal(new Caret(0, 0), rmRedoCaret.CaretAfter);
         Assert.Equal(beforeDelete[4..], TextSerializer.Serialize(rmStorage));
     }
 
@@ -833,7 +836,7 @@ public class BufferAndPruningTests
 
         Assert.Equal("DE", TextSerializer.Serialize(buffer));
         Assert.True(rm.TryUndo(buffer, out var undoCaret));
-        Assert.Equal(new Caret(0, 0), undoCaret);
+        Assert.Equal(new Caret(0, 0), undoCaret.CaretAfter);
         Assert.Equal("ABCDE", TextSerializer.Serialize(buffer));
         for (var i = 0; i < formats.Length; i++)
         {
@@ -842,7 +845,7 @@ public class BufferAndPruningTests
         }
 
         Assert.True(rm.TryRedo(buffer, out var redoCaret));
-        Assert.Equal(new Caret(0, 0), redoCaret);
+        Assert.Equal(new Caret(0, 0), redoCaret.CaretAfter);
         Assert.Equal("DE", TextSerializer.Serialize(buffer));
         Assert.True(rm.TryUndo(buffer, out _));
         Assert.Equal("ABCDE", TextSerializer.Serialize(buffer));

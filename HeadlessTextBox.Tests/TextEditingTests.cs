@@ -646,6 +646,73 @@ public class TextEditingTests
     }
 
     [Fact]
+    public void Changed_ReportsCompletedEditsAndLocale()
+    {
+        var manager = new TextManager();
+        var changes = new List<(TextManagerChange Change, string Text, Caret Caret)>();
+        manager.Changed += change =>
+            changes.Add((change, TextSerializer.Serialize(manager.Content), manager.Caret));
+
+        manager.Insert("abcdefg", DefaultTestFormat);
+        manager.UpdateCaret(6, 1, toLeft: false);
+        manager.Insert(ReadOnlySpan<char>.Empty, DefaultTestFormat);
+
+        manager.UpdateCaret(5, 4, toLeft: true);
+        manager.Insert("XY", DefaultTestFormat);
+
+        manager.UpdateCaret(1, 2, toLeft: false);
+        manager.Move(4);
+
+        manager.Format(1, 2, new TestMeasurableFormat(charWidth: 18f));
+
+        var locale = new Icu.Locale("ja_JP");
+        manager.ChangeLocale(locale);
+
+        Assert.Collection(changes,
+            entry => Assert.Equal((new TextManagerChange(InsertedText: new Slice(0, 7)), "abcdefg", new Caret(7, 0)), entry),
+            entry => Assert.Equal((new TextManagerChange(RemovedText: new Slice(6, 1)), "abcdef", new Caret(6, 0)), entry),
+            entry => Assert.Equal((new TextManagerChange(new Slice(1, 4), new Slice(1, 2)), "aXYf", new Caret(3, 0)), entry),
+            entry => Assert.Equal((new TextManagerChange(new Slice(1, 2), new Slice(2, 2)), "afXY", new Caret(2, 2)), entry),
+            entry => Assert.Equal((new TextManagerChange(ChangedFormat: new Slice(1, 2)), "afXY", new Caret(2, 2)), entry),
+            entry => Assert.Equal((new TextManagerChange(Locale: locale), "afXY", new Caret(2, 2)), entry));
+        Assert.Same(locale, manager.Locale);
+    }
+
+    [Fact]
+    public void Changed_ReportsSlicesForReplacementMoveAndFormatReplay()
+    {
+        var manager = new TextManager("abcdef", new FormatTree(new FormatPiece(DefaultTestFormat, 6)));
+        var changes = new List<TextManagerChange>();
+        manager.Changed += changes.Add;
+
+        manager.UpdateCaret(1, 3, toLeft: false);
+        manager.Insert("XY", DefaultTestFormat);
+        manager.Undo();
+        manager.Redo();
+
+        manager.UpdateCaret(1, 2, toLeft: false);
+        manager.Move(5);
+        manager.Undo();
+        manager.Redo();
+
+        manager.Format(1, 2, new TestMeasurableFormat(charWidth: 18f));
+        manager.Undo();
+        manager.Redo();
+
+        var replacement = new TextManagerChange(new Slice(1, 3), new Slice(1, 2));
+        var inverseReplacement = new TextManagerChange(new Slice(1, 2), new Slice(1, 3));
+        var move = new TextManagerChange(new Slice(1, 2), new Slice(3, 2));
+        var inverseMove = new TextManagerChange(new Slice(3, 2), new Slice(1, 2));
+        var format = new TextManagerChange(ChangedFormat: new Slice(1, 2));
+        Assert.Equal(new[]
+        {
+            replacement, inverseReplacement, replacement,
+            move, inverseMove, move,
+            format, format, format
+        }, changes);
+    }
+
+    [Fact]
     public void InsertFormatted_OverSelection_ReplacesAtomicallyAndSupportsUndoRedo()
     {
         var box = CreateFormattedBox("ABCD", 10f, 12f, 14f, 16f);

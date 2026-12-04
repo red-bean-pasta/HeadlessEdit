@@ -25,37 +25,56 @@ public class RecordManager
     }
 
 
-    public bool TryUndo(
-        SourceBuffer storage,
-        out Caret? updatedCaret)
+    public bool TryUndo(SourceBuffer storage, out TextChange change)
     {
         if (!_undoStack.Pop(out var record))
         {
-            updatedCaret = null;
+            change = default;
             return false;
         }
 
-        updatedCaret = UndoRedoHelper.Undo(record, _textRecorder, _formatRecorder, storage);
+        change = DescribeChange(record, undo: true);
+        UndoRedoHelper.Undo(record, _textRecorder, _formatRecorder, storage);
         _redoStack.Add(record);
         return true;
     }
 
-    public bool TryRedo(
-        SourceBuffer storage,
-        out Caret? updatedCaret)
+    public bool TryRedo(SourceBuffer storage, out TextChange change)
     {
         if (!_redoStack.Pop(out var record))
         {
-            updatedCaret = null;
+            change = default;
             return false;
         }
 
-        updatedCaret = UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage);
+        change = DescribeChange(record, undo: false);
+        UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage);
         _undoStack.Add(record);
         return true;
     }
-    
-    
+
+    private TextChange DescribeChange(Record record, bool undo)
+    {
+        var removed = _textRecorder.GetSourceSlice(record.RemovedText, removed: true);
+        var inserted = _textRecorder.GetSourceSlice(record.InsertedText, removed: false);
+        var changedFormat = removed is null && inserted is null ? GetFormatSlice(record.AppliedFormat) : (Slice?)null;
+
+        return undo
+            ? new TextChange(inserted, removed, changedFormat, record.CaretAfter, record.CaretBefore)
+            : new TextChange(removed, inserted, changedFormat, record.CaretBefore, record.CaretAfter);
+    }
+
+    private Slice GetFormatSlice(FormatUnit unit)
+    {
+        // A standalone format edit records one applied format over the whole slice.
+        AssertException.ThrowIf(unit.Count != 1, "A format-only edit must have one applied format.");
+        var chunks = _formatRecorder.EnumeratePieceChunks(unit.Start, unit.Count);
+        AssertException.ThrowIf(!chunks.MoveNext(), "The applied format is missing from the record.");
+        var format = chunks.Current[0];
+        return new Slice(format.Position, format.Length);
+    }
+
+
     public void Insert(
         Caret caretBefore,
         Caret caretAfter,
