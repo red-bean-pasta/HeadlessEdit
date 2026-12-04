@@ -126,6 +126,31 @@ public class TextBoxLayoutTests
         Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
     }
 
+    [Theory]
+    [InlineData("a", 0)]
+    [InlineData("a\n", 2)]
+    public void Scroll_PastDocumentEnd_FillsFromTheLastVisualLine(string text, int expectedTop)
+    {
+        var box = CreateTextBox(text, height: 20f);
+
+        box.Scroll(100f);
+
+        Assert.Equal(expectedTop, box.GetIndexAt(box.X, box.Y));
+    }
+
+    [Fact]
+    public void ChangeSize_WhenFinalParagraphBecomesShorter_FillsViewportFromEarlierText()
+    {
+        var box = CreateTextBox("ab\ncd\nef", width: 10f, height: 40f);
+        box.ScrollToCharacter(6);
+        Assert.Equal(6, box.GetIndexAt(box.X, box.Y));
+
+        box.ChangeSize(100f, box.Height);
+
+        Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y + 20f, box.GetVisibleCharRect(6).Y);
+    }
+
     [Fact]
     public void ChangeSize_WhenEarlierParagraphsRewrap_PreservesAnchoredLine()
     {

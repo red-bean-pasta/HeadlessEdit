@@ -261,8 +261,61 @@ public class Document
     public Slice FindParagraphRange(int charIndex)
     {
         WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
-        var (paragraph, inParaIndex) = WeightedAvl.Find(_root, charIndex);
-        return new Slice(charIndex - inParaIndex, paragraph.Length);
+        var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
+        return new Slice(charIndex - offset, paragraph.Length);
+    }
+
+    /// <summary>Finds the containing line with Y measured from its paragraph top.</summary>
+    public VisualLine FindLineInParagraph(int charIndex)
+    {
+        WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
+        var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
+        var line = paragraph.FindLineWithIndex(offset);
+        return line with { StartIndex = charIndex - offset + line.StartIndex };
+    }
+
+    /// <summary>
+    /// Walks a pixel distance from the containing line's top, clamping at the document ends.
+    /// Returns the reached line's start index, the inset in that line, and whether the distance passed the end.
+    /// </summary>
+    public (int LineStart, float OffsetInLine, bool PastEnd) FindLineAtOffset(int charIndex, double distance)
+    {
+        if (!double.IsFinite(distance))
+            throw new ArgumentOutOfRangeException(nameof(distance));
+
+        var (paragraph, start, hasNext) = FindParagraphForWalk(charIndex);
+        var line = paragraph.FindLineWithIndex(charIndex - start);
+        var y = line.ScaledTopY + distance * LayoutScale.Factor;
+
+        while (y < 0 && start > 0)
+        {
+            (paragraph, start, hasNext) = FindParagraphForWalk(start - 1);
+            y += paragraph.ScaledHeight;
+        }
+
+        while (y >= paragraph.ScaledHeight && hasNext)
+        {
+            y -= paragraph.ScaledHeight;
+            (paragraph, start, hasNext) = FindParagraphForWalk(start + paragraph.Length);
+        }
+
+        var pastEnd = y > paragraph.ScaledHeight;
+        y = Math.Clamp(y, 0, paragraph.ScaledHeight);
+        line = paragraph.FindLineWithScaledHeight((int)y);
+        return (start + line.StartIndex,
+            (float)((y - line.ScaledTopY) / LayoutScale.Factor), pastEnd);
+    }
+
+    private (Paragraph Paragraph, int Start, bool HasNext) FindParagraphForWalk(int charIndex)
+    {
+        WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
+        var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
+        var start = charIndex - offset;
+
+        // A final newline can leave an empty paragraph at the same end index.
+        var hasNext = start + paragraph.Length < Length
+            || (paragraph.Length > 0 && !IsLastParagraph(paragraph));
+        return (paragraph, start, hasNext);
     }
 
     private Document UpdateParagraphInLine(int start, int deltaLength, SourceBuffer doc)

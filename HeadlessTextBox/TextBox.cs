@@ -93,28 +93,24 @@ public class TextBox
 
     private void ResolveViewportAnchor(int index, bool followNextLine = false)
     {
-        var line = _document.FindLineWithIndex(index);
         var offset = _viewportAnchor.OffsetInLine;
-
-        if (followNextLine && line.StartIndex < index)
+        if (followNextLine)
         {
-            // A line starting before the deletion boundary belongs above the anchor.
-            var next = _document.FindLineWithIndex(line.StartIndex + line.CharLength);
-            if (next.StartIndex > line.StartIndex)
-                line = next;
-            else
-                offset = 0f;
+            var line = _document.FindLineInParagraph(index);
+            if (line.StartIndex < index)
+            {
+                // A line starting before the deletion boundary belongs above the anchor.
+                var next = _document.FindLineInParagraph(line.StartIndex + line.CharLength);
+                if (next.StartIndex > line.StartIndex)
+                    line = next;
+                else
+                    offset = 0f;
+            }
+
+            index = line.StartIndex;
         }
 
-        var top = line.TopY + offset;
-        if (offset >= line.Height || top > MaxViewportTop)
-        {
-            SetViewportTop(top);
-            return;
-        }
-
-        // Keep tracking the same character through rewrap, even inside a visual line.
-        _viewportAnchor = new(followNextLine ? line.StartIndex : index, offset);
+        SetViewportTop(new(index, offset));
     }
 
     private void OnBufferChanged(TextManagerChange change)
@@ -180,16 +176,27 @@ public class TextBox
         FloatValidation.ThrowIfNotFinite(offset, nameof(offset));
 
         if (offset != 0f)
-            SetViewportTop(ViewportTop + offset);
+            SetViewportTop(_viewportAnchor, offset);
     }
 
-    private float MaxViewportTop => Math.Max(0f, _document.SubTreeHeightY - Height);
-
-    private void SetViewportTop(float top)
+    private void SetViewportTop(ViewportAnchor anchor, double distance = 0)
     {
-        top = Math.Clamp(top, 0f, MaxViewportTop);
-        var line = _document.FindLineWithHeight(top);
-        _viewportAnchor = new(line.StartIndex, top - line.TopY);
+        // A rewrap can put the tracked character inside a line. Keep tracking it while the inset fits.
+        var top = distance == 0 && anchor.OffsetInLine < _document.FindLineInParagraph(anchor.CharIndex).Height
+            ? anchor
+            : MoveAnchor(anchor, distance, out _);
+        var bottom = MoveAnchor(top, Height, out var pastEnd);
+
+        // At the end, fill the viewport with preceding text as far as the document allows.
+        _viewportAnchor = pastEnd ? MoveAnchor(bottom, -Height, out _) : top;
+    }
+
+    private ViewportAnchor MoveAnchor(ViewportAnchor anchor, double distance, out bool pastEnd)
+    {
+        var (lineStart, offset, pastDocumentEnd) =
+            _document.FindLineAtOffset(anchor.CharIndex, anchor.OffsetInLine + distance);
+        pastEnd = pastDocumentEnd;
+        return new(lineStart, offset);
     }
 
     public int GetIndexAt(float x, float y)
@@ -230,7 +237,7 @@ public class TextBox
 
     /// <summary>Scrolls the containing line to the top, subject to the scroll limits.</summary>
     public void ScrollToCharacter(int charIndex)
-        => SetViewportTop(_document.FindLineWithIndex(charIndex).TopY);
+        => SetViewportTop(new(_document.FindLineInParagraph(charIndex).StartIndex, 0f));
 
     /// <summary>Gets the character bounds in canvas coordinates if its line is visible.</summary>
     /// <remarks>A partly visible line retains its full bounds.</remarks>
