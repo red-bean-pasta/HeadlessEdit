@@ -170,10 +170,11 @@ public class IncrementalEditingBenchmarks
     }
 
     [Benchmark]
-    public float HeadlessTextBox_ResizeWidth_FullRelayout()
+    public float HeadlessTextBox_ResizeWidth_AndEnumerateViewport()
     {
         _textBox.ChangeSize(ResizeWidth, BoxHeight);
+        var checksum = HeadlessTextBox_ViewportEnumerateGlyphs();
         _textBox.ChangeSize(BoxWidth, BoxHeight);
-        return _textBox.Width;
+        return checksum + HeadlessTextBox_ViewportEnumerateGlyphs();
     }
 }

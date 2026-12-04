@@ -2,6 +2,7 @@ using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Serialization;
+using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Tests.Fixtures;
 using HeadlessTextBox.TextSegmentation;
 using Icu;
@@ -97,10 +98,10 @@ public class OwnershipAndSegmentationTests
             var buffer = new SourceBuffer(initial, new FormatTree(new FormatPiece(DefaultFormat, initial.Length)));
             var doc = Document.Build(50f, buffer);
 
-            Assert.Same(doc, doc.Remove(0, 0, buffer));
+            Assert.Same(doc, doc.Remove(0, 0, buffer, 50f, null));
 
             buffer.Remove(start, length);
-            doc = doc.Remove(start, length, buffer);
+            doc = doc.Remove(start, length, buffer, 50f, null);
 
             var expectedText = TextSerializer.Serialize(buffer);
             var fresh = Document.Build(
@@ -118,10 +119,10 @@ public class OwnershipAndSegmentationTests
         // Fail loudly on invalid bounds or drifted SourceBuffer length.
         var checkBuffer = new SourceBuffer("abc", new FormatTree(new FormatPiece(DefaultFormat, 3)));
         var checkDoc = Document.Build(100f, checkBuffer);
-        Assert.Throws<ArgumentNullException>("doc", () => checkDoc.Remove(0, 1, null!));
-        Assert.Throws<ArgumentOutOfRangeException>("start", () => checkDoc.Remove(-1, 1, checkBuffer));
-        Assert.Throws<ArgumentOutOfRangeException>("length", () => checkDoc.Remove(1, 3, checkBuffer));
-        Assert.Throws<Utils.AssertException.AssertFailedException>(() => checkDoc.Remove(0, 1, checkBuffer));
+        Assert.Throws<ArgumentNullException>("doc", () => checkDoc.Remove(0, 1, null!, 100f, null));
+        Assert.Throws<ArgumentOutOfRangeException>("start", () => checkDoc.Remove(-1, 1, checkBuffer, 100f, null));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => checkDoc.Remove(1, 3, checkBuffer, 100f, null));
+        Assert.Throws<Utils.AssertException.AssertFailedException>(() => checkDoc.Remove(0, 1, checkBuffer, 100f, null));
     }
 
     [Fact]
@@ -244,9 +245,9 @@ public class OwnershipAndSegmentationTests
         Assert.Equal(15, box.GetIndexAt(box.X, box.Y));
         Assert.False(box.TryGetCharRect(0, out _));
 
-        // Width ChangeSize rebuilds Document.
+        // Width changes discard layout on the existing Document.
         box.ChangeSize(180f, 100f);
-        Assert.NotSame(docBeforeHeightResize, docField.GetValue(box));
+        Assert.Same(docBeforeHeightResize, docField.GetValue(box));
 
         // Shrinking content below current scroll returns the viewport to the document start.
         box.Buffer.UpdateCaret(0, box.Content.Length, toLeft: false);
@@ -255,11 +256,11 @@ public class OwnershipAndSegmentationTests
         Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
         Assert.Equal("End", TextSerializer.Serialize(box.Content));
 
-        // ChangeLocale rebuilds document and clamps scroll if needed.
+        // Locale changes invalidate layout on the existing document.
         var docBeforeLocale = docField.GetValue(box);
         box.Buffer.ChangeLocale(new Locale("ja_JP"));
         Assert.Equal("ja_JP", box.Locale.Id);
-        Assert.NotSame(docBeforeLocale, docField.GetValue(box));
+        Assert.Same(docBeforeLocale, docField.GetValue(box));
 
         // TextManager(SourceBuffer) rejects null and fails loudly if external mutation drifts caret out of bounds.
         Assert.Throws<ArgumentNullException>("storage", () => new TextManager((SourceBuffer)null!));
@@ -284,4 +285,64 @@ public class OwnershipAndSegmentationTests
         Assert.Throws<InvalidOperationException>(() => default(SourceRef).Slice(0, 0).Length);
         Assert.Throws<InvalidOperationException>(() => default(SourceRef)[..].Length);
     }
+    [Fact]
+    public void Document_HeightStaysUnknownUntilTrailingEmptyParagraphIsMeasured()
+    {
+        const string text = "a\n";
+        var source = new SourceBuffer(text, new FormatTree(new FormatPiece(DefaultFormat, text.Length)));
+        var document = Document.Build(100, source);
+        document.InvalidateLayout();
+
+        Assert.Equal(2, document.Length);
+        Assert.Null(document.Root.Summary.ScaledHeight);
+        document.PrepareParagraphLayout(0, source, 80, null);
+        Assert.Throws<InvalidOperationException>(() => document.SubTreeHeightY);
+
+        document.PrepareParagraphLayout(text.Length, source, 80, null);
+
+        Assert.Equal(40f, document.SubTreeHeightY);
+    }
+
+    [Fact]
+    public void TextBox_WidthAndLocaleChanges_LayOutOnlyParagraphsReachedFromAnchor()
+    {
+        const string paragraph = "abcd\n";
+        var text = string.Concat(Enumerable.Repeat(paragraph, 999)) + "last";
+        var box = new TextBox(0, 0, 100, 30, text, new FormatTree(new FormatPiece(DefaultFormat, text.Length)));
+        var field = typeof(TextBox).GetField("_document", System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance)!;
+        var document = Assert.IsType<Document>(field.GetValue(box));
+        const int anchor = 500 * 5;
+        box.ScrollToCharacter(anchor);
+
+        box.ChangeSize(20, box.Height);
+
+        Assert.Same(document, field.GetValue(box));
+        Assert.False(WeightedAvl.Find(document.Root, 0).Value.HasLayout);
+        Assert.True(WeightedAvl.Find(document.Root, anchor).Value.HasLayout);
+        Assert.False(WeightedAvl.Find(document.Root, text.Length).Value.HasLayout);
+        Assert.Equal(anchor, box.GetIndexAt(box.X, box.Y));
+        Assert.False(box.TryGetCharRect(text.Length, out _));
+
+        using (var glyphs = box.EnumerateInScope().GetEnumerator())
+            Assert.True(glyphs.MoveNext());
+
+        box.Buffer.UpdateCaret(text.Length, 0, toLeft: false);
+        box.Buffer.Insert('z', DefaultFormat);
+        var end = text.Length + 1;
+        Assert.False(WeightedAvl.Find(document.Root, end).Value.HasLayout);
+
+        box.ScrollToCharacter(end);
+
+        Assert.True(WeightedAvl.Find(document.Root, end).Value.HasLayout);
+        Assert.True(box.TryGetCharRect(end - 1, out _));
+        Assert.False(WeightedAvl.Find(document.Root, 0).Value.HasLayout);
+
+        box.Buffer.ChangeLocale(new Locale("ja_JP"));
+
+        Assert.Same(document, field.GetValue(box));
+        Assert.False(WeightedAvl.Find(document.Root, anchor).Value.HasLayout);
+        Assert.True(box.TryGetCharRect(end - 1, out _));
+    }
+
 }

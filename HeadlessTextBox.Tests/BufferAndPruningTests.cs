@@ -177,9 +177,9 @@ public class BufferAndPruningTests
         var f2 = new TestMeasurableFormat(14f);
         var storage = new SourceBuffer();
         var document = Document.Build(400f, storage);
-        storage.TextInserted += (start, len) => document = document.Insert(start, len, storage);
-        storage.TextRemoved += (start, len) => document = document.Remove(start, len, storage);
-        storage.FormatChanged += (start, len) => document = document.UpdateFormat(start, len, storage);
+        storage.TextInserted += (start, len) => document = document.Insert(start, len, storage, 400f, null);
+        storage.TextRemoved += (start, len) => document = document.Remove(start, len, storage, 400f, null);
+        storage.FormatChanged += (start, len) => document = document.UpdateFormat(start, len, storage, 400f, null);
         var manager = new RecordManager(3);
 
         // Exceed 8,192 TextRefBuffer & FormatBuffer entries to force multi-chunk pruning.
@@ -502,7 +502,7 @@ public class BufferAndPruningTests
                 new FormatPiece[] { new(f1, 1) },
                 forceNewRecord: b == 0);
             storage.Remove(pos, 1);
-            document = document.Remove(pos, 1, storage);
+            document = document.Remove(pos, 1, storage, 400f, null);
         }
 
         var expectedAfterBackspace = expectedBeforeBackspace[..^3];

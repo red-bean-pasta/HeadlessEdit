@@ -574,15 +574,16 @@ public class TextFormattingTests
         Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.ChangeFormat(3, int.MaxValue, HighlightFormat));
         buffer.ChangeFormat(5, 0, HighlightFormat); // valid zero-length no-op
 
-        var doc = Document.Build(300f, buffer, new Locale("en_US"));
-        Assert.Throws<ArgumentNullException>("doc", () => doc.UpdateFormat(0, 1, null!));
+        var locale = new Locale("en_US");
+        var doc = Document.Build(300f, buffer, locale);
+        Assert.Throws<ArgumentNullException>("doc", () => doc.UpdateFormat(0, 1, null!, 300f, locale));
 
         var mismatchBuffer = new SourceBuffer("Hi", new FormatTree(new FormatPiece(DefaultFormat, 2)));
-        Assert.Throws<AssertException.AssertFailedException>(() => doc.UpdateFormat(0, 1, mismatchBuffer));
-        Assert.Throws<ArgumentOutOfRangeException>("start", () => doc.UpdateFormat(-1, 1, buffer));
-        Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(doc.Length, 1, buffer));
-        Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(2, int.MaxValue, buffer));
-        Assert.Same(doc, doc.UpdateFormat(0, 0, buffer));
+        Assert.Throws<AssertException.AssertFailedException>(() => doc.UpdateFormat(0, 1, mismatchBuffer, 300f, locale));
+        Assert.Throws<ArgumentOutOfRangeException>("start", () => doc.UpdateFormat(-1, 1, buffer, 300f, locale));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(doc.Length, 1, buffer, 300f, locale));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(2, int.MaxValue, buffer, 300f, locale));
+        Assert.Same(doc, doc.UpdateFormat(0, 0, buffer, 300f, locale));
 
         var textRecorder = new TextRecorder();
         var formatRecorder = new FormatRecorder();

@@ -12,7 +12,22 @@ public class Paragraph : IWeighted
 {
     public int CharCount { get; private set; }
     
-    private readonly LineManager _lineManager = new();
+    private LineManager? _lineManager = new();
+
+    public bool HasLayout => _lineManager is not null;
+
+    private LineManager Layout => _lineManager
+        ?? throw new InvalidOperationException("The paragraph needs layout before its geometry can be read.");
+
+    public void ClearLayout() => _lineManager = null;
+
+    public void UpdateSource(float width, in SourceRef source, int changeIndex, Locale? locale)
+    {
+        if (HasLayout)
+            Update(width, source, changeIndex, locale);
+        else
+            CharCount = source.Length;
+    }
     
     
     public int Length => CharCount;
@@ -20,7 +35,7 @@ public class Paragraph : IWeighted
     /// <summary>
     /// Total height of the paragraph in <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) fixed-point units.
     /// </summary>
-    public int ScaledHeight => _lineManager.Height;
+    public int ScaledHeight => Layout.Height;
     public float Height => LayoutScale.ToFloat(ScaledHeight);
     
     
@@ -51,52 +66,54 @@ public class Paragraph : IWeighted
         var text = paragraph.GetTextSpan();
         Debug.Assert(text[..^text.TrailingNewLineLength()].IndexNewLine() < 0);
         
-        var updateIndex = InvalidateLinesFromPrevious(changeIndex);
+        var layout = _lineManager ?? new LineManager();
+        var updateIndex = InvalidateLinesFromPrevious(layout, changeIndex);
         
         var updateRef = paragraph[updateIndex..];
-        LinePositionHelper.ShapeSourceAndAppendToLine(lineWidth, updateRef, _lineManager, locale, LayoutScale.Factor);
+        LinePositionHelper.ShapeSourceAndAppendToLine(lineWidth, updateRef, layout, locale, LayoutScale.Factor);
         
+        _lineManager = layout;
         CharCount = paragraph.Length;
     }
 
-    private int InvalidateLinesFromPrevious(int changeIndex)
+    private static int InvalidateLinesFromPrevious(LineManager layout, int changeIndex)
     {
-        if (_lineManager.Lines.Count == 0)
+        if (layout.Lines.Count == 0)
             return 0;
 
-        var (lineIndex, inLineIndex) = _lineManager.FindIndex(changeIndex);
+        var (lineIndex, inLineIndex) = layout.FindIndex(changeIndex);
         if (lineIndex == 0)
         {
-            _lineManager.RemoveLinesFrom(0);
+            layout.RemoveLinesFrom(0);
             return 0;
         }
 
         // Rewrap to the start of previous line
-        var updateIndex = changeIndex - inLineIndex - _lineManager.Lines[lineIndex - 1].CharLength;
-        _lineManager.RemoveLinesFrom(lineIndex - 1);
+        var updateIndex = changeIndex - inLineIndex - layout.Lines[lineIndex - 1].CharLength;
+        layout.RemoveLinesFrom(lineIndex - 1);
         return updateIndex;
     }
     
     
-    public int LineCount => _lineManager.Lines.Count;
+    public int LineCount => Layout.Lines.Count;
 
-    public LineView GetLine(int lineIndex) => _lineManager.GetLine(lineIndex);
+    public LineView GetLine(int lineIndex) => Layout.GetLine(lineIndex);
 
     /// <summary>
     /// Locates the line containing <paramref name="charIndex"/>, returning its line index,
     /// offset within the line, and top Y in <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) units.
     /// </summary>
     public (int LineIndex, int InLineIndex, int TopScaledY) FindLineLocationWithIndex(int charIndex)
-        => _lineManager.FindLineWithIndex(charIndex);
+        => Layout.FindLineWithIndex(charIndex);
 
-    public VisualGlyphEnumerator GetEnumerator() => new(_lineManager.LinesAsSpan, _lineManager.GlyphsAsSpan);
+    public VisualGlyphEnumerator GetEnumerator() => new(Layout.LinesAsSpan, Layout.GlyphsAsSpan);
 
     /// <summary>
     /// Returns a glyph enumerator starting at <paramref name="baseScaledY"/> in
     /// <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) units.
     /// </summary>
     public VisualGlyphEnumerator GetEnumerator(int baseScaledY)
-        => new(_lineManager.LinesAsSpan, _lineManager.GlyphsAsSpan, baseScaledY);
+        => new(Layout.LinesAsSpan, Layout.GlyphsAsSpan, baseScaledY);
 
     public VisualLine FindLineWithHeight(float y)
     {
@@ -114,9 +131,9 @@ public class Paragraph : IWeighted
     /// </summary>
     public VisualLine FindLineWithScaledHeight(int scaledY)
     {
-        var (lineIndex, startIndex, rawTopY) = _lineManager.FindLineWithHeight(scaledY);
+        var (lineIndex, startIndex, rawTopY) = Layout.FindLineWithHeight(scaledY);
         return new VisualLine(
-            _lineManager.GetLine(lineIndex),
+            Layout.GetLine(lineIndex),
             startIndex,
             rawTopY,
             LayoutScale.Factor);
@@ -124,9 +141,9 @@ public class Paragraph : IWeighted
 
     public VisualLine FindLineWithIndex(int charIndex)
     {
-        var (lineIndex, inLineIndex, rawTopY) = _lineManager.FindLineWithIndex(charIndex);
+        var (lineIndex, inLineIndex, rawTopY) = Layout.FindLineWithIndex(charIndex);
         return new VisualLine(
-            _lineManager.GetLine(lineIndex),
+            Layout.GetLine(lineIndex),
             charIndex - inLineIndex,
             rawTopY,
             LayoutScale.Factor);

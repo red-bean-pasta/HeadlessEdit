@@ -17,7 +17,7 @@ namespace HeadlessTextBox;
 public class TextBox
 {
     private readonly SourceBuffer _storage;
-    private Document _document;
+    private readonly Document _document;
     private ViewportAnchor _viewportAnchor;
 
     private readonly record struct ViewportAnchor(int CharIndex, float OffsetInLine);
@@ -80,24 +80,27 @@ public class TextBox
 
 
     private void OnTextInserted(int start, int length)
-        => _document = _document.Insert(start, length, _storage);
+        => _document.Insert(start, length, _storage, Width, Locale);
 
     private void OnTextRemoved(int start, int length)
-        => _document = _document.Remove(start, length, _storage);
+        => _document.Remove(start, length, _storage, Width, Locale);
 
     private void OnFormatChanged(int start, int length)
-        => _document = _document.UpdateFormat(start, length, _storage);
+        => _document.UpdateFormat(start, length, _storage, Width, Locale);
 
     private void ResolveViewportAnchor(int index, bool followNextLine = false)
     {
         var offset = _viewportAnchor.OffsetInLine;
         if (followNextLine)
         {
+            _document.PrepareParagraphLayout(index, _storage, Width, Locale);
             var line = _document.FindLineInParagraph(index);
             if (line.StartIndex < index)
             {
                 // A line starting before the deletion boundary belongs above the anchor.
-                var next = _document.FindLineInParagraph(line.StartIndex + line.CharLength);
+                var nextIndex = line.StartIndex + line.CharLength;
+                _document.PrepareParagraphLayout(nextIndex, _storage, Width, Locale);
+                var next = _document.FindLineInParagraph(nextIndex);
                 if (next.StartIndex > line.StartIndex)
                     line = next;
                 else
@@ -112,8 +115,8 @@ public class TextBox
 
     private void OnBufferChanged(TextManagerChange change)
     {
-        if (change.Locale is { } locale)
-            _document = Document.Build(Width, _storage, locale);
+        if (change.Locale is not null)
+            _document.InvalidateLayout();
 
         var index = _viewportAnchor.CharIndex;
         var followNextLine = false;
@@ -159,7 +162,7 @@ public class TextBox
         Width = newWidth;
         Height = newHeight;
         if (widthChanged)
-            _document = Document.Build(newWidth, _storage, Buffer.Locale);
+            _document.InvalidateLayout();
         ResolveViewportAnchor(_viewportAnchor.CharIndex);
     }
 
@@ -184,8 +187,7 @@ public class TextBox
 
     private void SetViewportTop(ViewportAnchor anchor, double distance = 0)
     {
-        // A rewrap can put the tracked character inside a line. Keep tracking it while the inset fits.
-        var top = distance == 0 && anchor.OffsetInLine < _document.FindLineInParagraph(anchor.CharIndex).Height
+        var top = distance == 0 && CanKeepAnchor(anchor)
             ? anchor
             : MoveAnchor(anchor, distance, out _);
         var bottom = MoveAnchor(top, Height, out var pastEnd);
@@ -194,10 +196,17 @@ public class TextBox
         _viewportAnchor = pastEnd ? MoveAnchor(bottom, -Height, out _) : top;
     }
 
+    private bool CanKeepAnchor(ViewportAnchor anchor)
+    {
+        // A rewrap can put the tracked character inside a line. Keep tracking it while the inset fits.
+        _document.PrepareParagraphLayout(anchor.CharIndex, _storage, Width, Locale);
+        return anchor.OffsetInLine < _document.FindLineInParagraph(anchor.CharIndex).Height;
+    }
+
     private ViewportAnchor MoveAnchor(ViewportAnchor anchor, double distance, out bool pastEnd)
     {
         var (lineStart, offset, pastDocumentEnd) =
-            _document.FindLineAtOffset(anchor.CharIndex, anchor.OffsetInLine + distance);
+            _document.FindLineAtOffset(anchor.CharIndex, anchor.OffsetInLine + distance, _storage, Width, Locale);
         pastEnd = pastDocumentEnd;
         return new(lineStart, offset);
     }
@@ -211,10 +220,13 @@ public class TextBox
 
         var distance = (double)y - Y + _viewportAnchor.OffsetInLine;
         var index = double.IsNegativeInfinity(distance)
-            ? _document.FindLineAtOffset(0, 0).LineStart
+            ? _document.FindLineAtOffset(0, 0, _storage, Width, Locale).LineStart
             : double.IsPositiveInfinity(distance)
                 ? _document.Length
-                : _document.FindLineAtOffset(_viewportAnchor.CharIndex, distance).LineStart;
+                : _document.FindLineAtOffset(_viewportAnchor.CharIndex, distance, _storage, Width, Locale).LineStart;
+        if (double.IsPositiveInfinity(distance))
+            _document.PrepareParagraphLayout(index, _storage, Width, Locale);
+
         return VisualGlyphQuery.GetIndexAt(_document.FindLineInParagraph(index), _storage, Buffer.Locale, x - X);
     }
 
@@ -253,7 +265,10 @@ public class TextBox
 
     /// <summary>Scrolls the containing line to the top, subject to the scroll limits.</summary>
     public void ScrollToCharacter(int charIndex)
-        => SetViewportTop(new(_document.FindLineInParagraph(charIndex).StartIndex, 0f));
+    {
+        _document.PrepareParagraphLayout(charIndex, _storage, Width, Locale);
+        SetViewportTop(new(_document.FindLineInParagraph(charIndex).StartIndex, 0f));
+    }
 
     /// <summary>Gets the character bounds in canvas coordinates if its line is visible.</summary>
     /// <remarks>A partly visible line retains its full bounds.</remarks>
@@ -262,8 +277,7 @@ public class TextBox
         WeightedTreeBounds.ValidateIndex(charIndex, _document.Length, nameof(charIndex));
 
         var (first, last) = GetViewportLineStarts();
-        var target = _document.FindLineInParagraph(charIndex);
-        if (target.StartIndex < first || target.StartIndex > last)
+        if (!IsInViewportLines(charIndex, first, _document.FindLineInParagraph(last)))
         {
             rect = default;
             return false;
@@ -302,22 +316,25 @@ public class TextBox
                 return default;
             length = end - start;
         }
-        else
+        else if (!IsInViewportLines(start, first, last))
         {
-            var caretLine = _document.FindLineInParagraph(start);
-            if (caretLine.StartIndex < first || caretLine.StartIndex > lastStart)
-                return default;
+            return default;
         }
 
         var rects = new VisualGlyphQuery.SelectionRectEnumerable(_document, start, length, _viewportAnchor.CharIndex);
         return new(X, Y, _viewportAnchor.OffsetInLine, Height, rects);
     }
 
+    private bool IsInViewportLines(int index, int first, in VisualLine last)
+        => index >= first && (index < last.StartIndex + last.CharLength
+            || index == _document.Length && last.StartIndex + last.CharLength == index
+                && _document.FindParagraphRange(index) == _document.FindParagraphRange(last.StartIndex));
+
     private (int First, int Last) GetViewportLineStarts()
     {
         var index = _viewportAnchor.CharIndex;
         var inset = _viewportAnchor.OffsetInLine;
-        return (_document.FindLineAtOffset(index, inset).LineStart,
-            _document.FindLineAtOffset(index, (double)inset + Height).LineStart);
+        return (_document.FindLineAtOffset(index, inset, _storage, Width, Locale).LineStart,
+            _document.FindLineAtOffset(index, (double)inset + Height, _storage, Width, Locale).LineStart);
     }
 }

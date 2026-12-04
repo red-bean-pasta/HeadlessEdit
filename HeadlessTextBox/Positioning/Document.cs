@@ -9,40 +9,42 @@ using JetBrains.Annotations;
 namespace HeadlessTextBox.Positioning;
 
 // Internal AVL node summary used by Document's balanced paragraph tree and white-box tests.
-internal readonly record struct ParagraphSummary(int Length, int ScaledHeight) : IWeighted;
+internal readonly record struct ParagraphSummary(int? Length, int? ScaledHeight) : IWeighted
+{
+    int IWeighted.Length => Length.GetValueOrDefault();
 
-// Changing locale and width is effectively the same as calculating a new Document,
-// therefore not implemented
+    // A missing child contributes zero. An unmeasured child makes the sum unknown.
+    public int? HeightContribution => Length is null ? 0 : ScaledHeight;
+
+    public int RequireLength() => Length
+        ?? throw new InvalidOperationException("An existing subtree must have a character length.");
+
+    public int RequireHeight() => ScaledHeight
+        ?? throw new InvalidOperationException("Document-wide coordinates require layout for every paragraph.");
+}
+
 public class Document
 {
     private static readonly SummarizeNode<Paragraph, ParagraphSummary> SummarizeParagraph =
         static (paragraph, left, right) => new ParagraphSummary(
-            paragraph.Length + left.Length + right.Length,
-            paragraph.ScaledHeight + left.ScaledHeight + right.ScaledHeight);
+            paragraph.Length + left.Length.GetValueOrDefault() + right.Length.GetValueOrDefault(),
+            paragraph.HasLayout
+                ? checked(paragraph.ScaledHeight + left.HeightContribution + right.HeightContribution)
+                : null);
 
     private static readonly WeightedNodeUpdater<Paragraph, InLineUpdateState, int> UpdateParagraphInLineDelegate =
         UpdateParagraphInLine;
 
     private AvlNode<Paragraph, ParagraphSummary> _root;
-    private readonly float _width;
-    private readonly Locale? _locale;
 
     // White-box test seam exposing the internal paragraph AVL tree root.
     internal AvlNode<Paragraph, ParagraphSummary> Root => _root;
-    private int TotalScaledHeight => _root.Summary.ScaledHeight;
+    private int TotalScaledHeight => _root.Summary.RequireHeight();
 
     public float SubTreeHeightY => LayoutScale.ToFloat(TotalScaledHeight);
-    public int Length => _root.Summary.Length;
+    public int Length => _root.Summary.RequireLength();
 
-    private Document(
-        AvlNode<Paragraph, ParagraphSummary> root,
-        float width,
-        Locale? locale)
-    {
-        _root = root;
-        _width = width;
-        _locale = locale;
-    }
+    private Document(AvlNode<Paragraph, ParagraphSummary> root) => _root = root;
 
     public static Document Build(
         float width,
@@ -62,7 +64,43 @@ public class Document
             root is null,
             "Document.Build expected at least one paragraph.");
 
-        return new Document(root!, width, locale);
+        return new Document(root!);
+    }
+
+    /// <summary>Discards paragraph layout while keeping the document's paragraph boundaries.</summary>
+    /// <remarks>Pass the current source, wrapping width, and locale when preparing layout or walking a distance.</remarks>
+    public void InvalidateLayout() => ClearLayout(_root);
+
+    private static void ClearLayout(AvlNode<Paragraph, ParagraphSummary> node)
+    {
+        if (node.Left is { } left)
+            ClearLayout(left);
+        if (node.Right is { } right)
+            ClearLayout(right);
+
+        node.Value.ClearLayout();
+        node.Recalculate(SummarizeParagraph);
+    }
+
+    private (Paragraph Paragraph, int Offset) FindParagraph(int charIndex, (SourceBuffer Source, float Width, Locale? Locale)? layout)
+    {
+        var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
+        if (paragraph.HasLayout)
+            return (paragraph, offset);
+
+        if (layout is not { } settings)
+            throw new InvalidOperationException("SourceBuffer and wrapping width are required to lay out this paragraph.");
+        AssertException.ThrowIf(settings.Source.Length != Length, "Document length does not match SourceBuffer length.");
+
+        WeightedAvl.UpdateAt(_root, charIndex, (Source: settings.Source, Width: settings.Width, Locale: settings.Locale, Index: charIndex),
+            static (item, relativeIndex, state) =>
+            {
+                var text = state.Source.Slice(state.Index - relativeIndex, item.Length);
+                item.Update(state.Width, text, 0, state.Locale);
+                return (item, 0);
+            },
+            SummarizeParagraph);
+        return (paragraph, offset);
     }
 
     public DocumentGlyphEnumerable SliceEnumerateVisualGlyphs(float startHeight, float spanHeight)
@@ -120,7 +158,7 @@ public class Document
 
         var (startPara, inParaIndex, paraTopScaledY) = originIndex is { } origin
             ? FindParagraphRelativeTo(origin, start)
-            : FindParagraphWithIndex(_root, start);
+            : FindParagraphWithGlobalIndex(start);
         var paraStart = start - inParaIndex;
         var (startLineIndex, inLineIndex, lineTopInParaScaledY) = startPara.FindLineLocationWithIndex(inParaIndex);
         var endIndex = start + length;
@@ -175,7 +213,7 @@ public class Document
         if (charIndex < 0 || charIndex > Length)
             throw new ArgumentOutOfRangeException(nameof(charIndex));
 
-        var (paragraph, inParaIndex, paraTopScaledY) = FindParagraphWithIndex(_root, charIndex);
+        var (paragraph, inParaIndex, paraTopScaledY) = FindParagraphWithGlobalIndex(charIndex);
         var line = paragraph.FindLineWithIndex(inParaIndex);
         return line with
         {
@@ -184,8 +222,15 @@ public class Document
         };
     }
 
-    public Document Insert(int start, int length, SourceBuffer doc)
+    private (Paragraph Paragraph, int RelativeIndex, int ParaTopScaledY) FindParagraphWithGlobalIndex(int charIndex)
     {
+        _ = TotalScaledHeight;
+        return FindParagraphWithIndex(_root, charIndex);
+    }
+
+    public Document Insert(int start, int length, SourceBuffer doc, float width, Locale? locale)
+    {
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
         ArgumentNullException.ThrowIfNull(doc);
         WeightedTreeBounds.ValidateIndex(start, Length, nameof(start));
         if (length < 0)
@@ -198,16 +243,19 @@ public class Document
             return this;
 
         if (SplitsCrLf(start, start + length, doc) || HasNewLine(doc, start, length))
-            return RebuildParagraphRange(start, removedLength: 0, insertedLength: length, doc);
+            return RebuildParagraphRange(start, removedLength: 0, insertedLength: length, doc, width, locale);
 
-        return UpdateParagraphInLine(start, length, doc);
+        return UpdateParagraphInLine(start, length, doc, width, locale);
     }
 
     public Document Remove(
         int start,
         int length,
-        SourceBuffer doc)
+        SourceBuffer doc,
+        float width,
+        Locale? locale)
     {
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
         ArgumentNullException.ThrowIfNull(doc);
         WeightedTreeBounds.ValidateRange(start, length, Length, nameof(start), nameof(length));
         AssertException.ThrowIf(
@@ -218,9 +266,9 @@ public class Document
             return this;
 
         if (!CanUpdateRemoveInLine(start, length, doc))
-            return RebuildParagraphRange(start, removedLength: length, insertedLength: 0, doc);
+            return RebuildParagraphRange(start, removedLength: length, insertedLength: 0, doc, width, locale);
 
-        return UpdateParagraphInLine(start, -length, doc);
+        return UpdateParagraphInLine(start, -length, doc, width, locale);
     }
 
     private bool CanUpdateRemoveInLine(int start, int length, SourceBuffer doc)
@@ -261,8 +309,9 @@ public class Document
         return ReferenceEquals(node.Value, paragraph);
     }
 
-    public Document UpdateFormat(int start, int length, SourceBuffer doc)
+    public Document UpdateFormat(int start, int length, SourceBuffer doc, float width, Locale? locale)
     {
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
         ArgumentNullException.ThrowIfNull(doc);
         AssertException.ThrowIf(
             doc.Length != Length,
@@ -272,10 +321,10 @@ public class Document
         if (length == 0)
             return this;
 
-        UpdateFormatRange(_root, start, length, nodeDocOffset: 0, doc);
+        UpdateFormatRange(_root, start, length, nodeDocOffset: 0, doc, width, locale);
 
         if (start + length == Length)
-            RefreshTrailingEmptyParagraph(_root, doc);
+            RefreshTrailingEmptyParagraph(_root, doc, width, locale);
 
         return this;
     }
@@ -330,11 +379,20 @@ public class Document
         return top;
     }
 
-    /// <summary>Finds the containing line with Y measured from its paragraph top.</summary>
+    /// <summary>Builds layout for the paragraph containing the character if needed.</summary>
+    public void PrepareParagraphLayout(int charIndex, SourceBuffer source, float width, Locale? locale)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
+        WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
+        FindParagraph(charIndex, (source, width, locale));
+    }
+
+    /// <summary>Reads a laid-out line with Y measured from its paragraph top.</summary>
     public VisualLine FindLineInParagraph(int charIndex)
     {
         WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
-        var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
+        var (paragraph, offset) = FindParagraph(charIndex, null);
         var line = paragraph.FindLineWithIndex(offset);
         return line with { StartIndex = charIndex - offset + line.StartIndex };
     }
@@ -344,24 +402,37 @@ public class Document
     /// Returns the reached line's start index, the inset in that line, and whether the distance passed the end.
     /// </summary>
     public (int LineStart, float OffsetInLine, bool PastEnd) FindLineAtOffset(int charIndex, double distance)
+        => FindLineAtOffset(charIndex, distance, null);
+
+    /// <summary>Walks a pixel distance and lays out each paragraph the walk visits as needed.</summary>
+    public (int LineStart, float OffsetInLine, bool PastEnd) FindLineAtOffset(
+        int charIndex, double distance, SourceBuffer source, float width, Locale? locale)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
+        return FindLineAtOffset(charIndex, distance, (source, width, locale));
+    }
+
+    private (int LineStart, float OffsetInLine, bool PastEnd) FindLineAtOffset(
+        int charIndex, double distance, (SourceBuffer Source, float Width, Locale? Locale)? layout)
     {
         if (!double.IsFinite(distance))
             throw new ArgumentOutOfRangeException(nameof(distance));
 
-        var (paragraph, start, hasNext) = FindParagraphForWalk(charIndex);
+        var (paragraph, start, hasNext) = FindParagraphForWalk(charIndex, layout);
         var line = paragraph.FindLineWithIndex(charIndex - start);
         var y = line.ScaledTopY + distance * LayoutScale.Factor;
 
         while (y < 0 && start > 0)
         {
-            (paragraph, start, hasNext) = FindParagraphForWalk(start - 1);
+            (paragraph, start, hasNext) = FindParagraphForWalk(start - 1, layout);
             y += paragraph.ScaledHeight;
         }
 
         while (y >= paragraph.ScaledHeight && hasNext)
         {
             y -= paragraph.ScaledHeight;
-            (paragraph, start, hasNext) = FindParagraphForWalk(start + paragraph.Length);
+            (paragraph, start, hasNext) = FindParagraphForWalk(start + paragraph.Length, layout);
         }
 
         var pastEnd = y > paragraph.ScaledHeight;
@@ -371,10 +442,10 @@ public class Document
             (float)((y - line.ScaledTopY) / LayoutScale.Factor), pastEnd);
     }
 
-    private (Paragraph Paragraph, int Start, bool HasNext) FindParagraphForWalk(int charIndex)
+    private (Paragraph Paragraph, int Start, bool HasNext) FindParagraphForWalk(int charIndex, (SourceBuffer Source, float Width, Locale? Locale)? layout)
     {
         WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
-        var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
+        var (paragraph, offset) = FindParagraph(charIndex, layout);
         var start = charIndex - offset;
 
         // A final newline can leave an empty paragraph at the same end index.
@@ -383,12 +454,12 @@ public class Document
         return (paragraph, start, hasNext);
     }
 
-    private Document UpdateParagraphInLine(int start, int deltaLength, SourceBuffer doc)
+    private Document UpdateParagraphInLine(int start, int deltaLength, SourceBuffer doc, float width, Locale? locale)
     {
         WeightedAvl.UpdateAt(
             _root,
             start,
-            new InLineUpdateState(_width, start, deltaLength, doc, _locale),
+            new InLineUpdateState(width, start, deltaLength, doc, locale),
             UpdateParagraphInLineDelegate,
             SummarizeParagraph);
         return this;
@@ -402,7 +473,7 @@ public class Document
         var paraStart = state.Start - inParagraphIndex;
         var paraLength = paragraph.Length + state.DeltaLength;
         var updatedParagraph = state.Doc.Slice(paraStart, paraLength);
-        paragraph.Update(state.Width, updatedParagraph, inParagraphIndex, state.Locale);
+        paragraph.UpdateSource(state.Width, updatedParagraph, inParagraphIndex, state.Locale);
         return (paragraph, 0);
     }
 
@@ -411,7 +482,9 @@ public class Document
         int start,
         int length,
         int nodeDocOffset,
-        SourceBuffer doc)
+        SourceBuffer doc,
+        float width,
+        Locale? locale)
     {
         var (leftSlice, middleSlice, rightSlice) = WeightedAvl.DivideRange(node, start, length);
         var leftLength = WeightedAvl.LeftLength(node);
@@ -420,7 +493,7 @@ public class Document
         if (leftSlice.Length > 0)
         {
             AssertException.ThrowIf(node.Left is null, "UpdateFormatRange expected non-null left child.");
-            UpdateFormatRange(node.Left!, leftSlice.Start, leftSlice.Length, nodeDocOffset, doc);
+            UpdateFormatRange(node.Left!, leftSlice.Start, leftSlice.Length, nodeDocOffset, doc, width, locale);
         }
 
         if (middleSlice.Length > 0)
@@ -428,7 +501,7 @@ public class Document
             var paraStart = nodeDocOffset + leftLength;
             var inParaIndex = middleSlice.Start - leftLength;
             var previousLength = node.Value.Length;
-            node.Value.Update(_width, doc.Slice(paraStart, node.Value.Length), inParaIndex, _locale);
+            node.Value.UpdateSource(width, doc.Slice(paraStart, node.Value.Length), inParaIndex, locale);
             AssertException.ThrowIf(
                 node.Value.Length != previousLength,
                 "Document.UpdateFormat must not change paragraph length.");
@@ -442,7 +515,9 @@ public class Document
                 rightSlice.Start - beforeRightLength,
                 rightSlice.Length,
                 nodeDocOffset + beforeRightLength,
-                doc);
+                doc,
+                width,
+                locale);
         }
 
         node.Recalculate(SummarizeParagraph);
@@ -450,25 +525,25 @@ public class Document
 
     private void RefreshTrailingEmptyParagraph(
         AvlNode<Paragraph, ParagraphSummary> node,
-        SourceBuffer doc)
+        SourceBuffer doc, float width, Locale? locale)
     {
         // A trailing empty paragraph after a final newline has length 0, so UpdateFormatRange stops
         // before visiting it; refresh it because its line height comes from TryGetFormatAt(Length).
         if (node.Right is not null)
         {
-            RefreshTrailingEmptyParagraph(node.Right, doc);
+            RefreshTrailingEmptyParagraph(node.Right, doc, width, locale);
             node.Recalculate(SummarizeParagraph);
             return;
         }
 
         if (node.Value.Length == 0)
         {
-            node.Value.Update(_width, doc.Slice(doc.Length, 0), 0, _locale);
+            node.Value.UpdateSource(width, doc.Slice(doc.Length, 0), 0, locale);
             node.Recalculate(SummarizeParagraph);
         }
     }
 
-    private Document RebuildParagraphRange(int editStart, int removedLength, int insertedLength, SourceBuffer doc)
+    private Document RebuildParagraphRange(int editStart, int removedLength, int insertedLength, SourceBuffer doc, float width, Locale? locale)
     {
         AvlNode<Paragraph, ParagraphSummary>? root = _root;
         var (rangeStart, rangeEndNew) = PopAffectedParagraphSpan(
@@ -477,10 +552,10 @@ public class Document
             removedLength,
             insertedLength,
             doc);
-        InsertRebuiltParagraphs(ref root, rangeStart, rangeEndNew, doc);
+        InsertRebuiltParagraphs(ref root, rangeStart, rangeEndNew, doc, width, locale);
 
         AssertException.ThrowIf(
-            root is null || root.Summary.Length != doc.Length,
+            root is null || root.Summary.RequireLength() != doc.Length,
             "Document length drifted from SourceBuffer after rebuilding paragraph range.");
 
         _root = root!;
@@ -553,7 +628,9 @@ public class Document
         ref AvlNode<Paragraph, ParagraphSummary>? root,
         int rangeStart,
         int rangeEndNew,
-        SourceBuffer doc)
+        SourceBuffer doc,
+        float width,
+        Locale? locale)
     {
         var rebuiltLength = rangeEndNew - rangeStart;
         var isAtEndOfDocument = rangeEndNew == doc.Length;
@@ -568,7 +645,7 @@ public class Document
             if (!isAtEndOfDocument && slice.Length == 0)
                 continue;
 
-            var paragraph = Paragraph.Build(_width, rebuiltRef.Slice(slice), _locale);
+            var paragraph = Paragraph.Build(width, rebuiltRef.Slice(slice), locale);
             root = root is null
                 ? new AvlNode<Paragraph, ParagraphSummary>(paragraph, SummarizeParagraph)
                 : WeightedAvl.InsertAtBoundary(root, insertOffset, paragraph, SummarizeParagraph);
@@ -581,7 +658,7 @@ public class Document
         int index,
         out int poppedLength)
     {
-        if (root is null || index > root.Summary.Length)
+        if (root is null || index > root.Summary.RequireLength())
         {
             poppedLength = 0;
             return false;
@@ -639,7 +716,7 @@ public class Document
         int scaledY)
     {
         var left = node.Left;
-        var leftScaledHeight = left is not null ? left.Summary.ScaledHeight : 0;
+        var leftScaledHeight = left is null ? 0 : left.Summary.RequireHeight();
         if (scaledY < leftScaledHeight)
         {
             AssertException.ThrowIf(left is null, "FindParagraphWithHeight expected non-null left child.");
@@ -666,7 +743,7 @@ public class Document
         AvlNode<Paragraph, ParagraphSummary> node,
         int absoluteIndex)
     {
-        var leftScaledHeight = node.Left is not null ? node.Left.Summary.ScaledHeight : 0;
+        var leftScaledHeight = node.Left is { } left ? left.Summary.RequireHeight() : 0;
         switch (WeightedAvl.CheckLeftRight(node, absoluteIndex))
         {
             case < 0:

@@ -1108,13 +1108,13 @@ public class TextBoxLayoutTests
 
         var largeNoNewline = new string('x', 70_000);
         chunkBuffer.Insert(1, largeNoNewline.AsSpan(), small);
-        chunkDoc = chunkDoc.Insert(1, largeNoNewline.Length, chunkBuffer);
+        chunkDoc = chunkDoc.Insert(1, largeNoNewline.Length, chunkBuffer, float.MaxValue, null);
         Assert.Equal(70_002, chunkDoc.Length);
         Assert.Equal(10f, chunkDoc.SubTreeHeightY);
 
         var largeWithNewline = new string('y', 35_000) + "\n" + new string('z', 35_000);
         chunkBuffer.Insert(35_001, largeWithNewline.AsSpan(), small);
-        chunkDoc = chunkDoc.Insert(35_001, largeWithNewline.Length, chunkBuffer);
+        chunkDoc = chunkDoc.Insert(35_001, largeWithNewline.Length, chunkBuffer, float.MaxValue, null);
         Assert.Equal(70_002 + largeWithNewline.Length, chunkDoc.Length);
         Assert.Equal(20f, chunkDoc.SubTreeHeightY);
         Assert.Equal(10f, chunkDoc.FindLineWithIndex(70_003).TopY);
@@ -1127,7 +1127,7 @@ public class TextBoxLayoutTests
         Assert.Equal(10f, VisualGlyphQuery.GetCharRect(trailingDoc, trailingText.Length).Height);
 
         trailingBuffer.ChangeFormat(3, trailingText.Length - 3, tall);
-        trailingDoc = trailingDoc.UpdateFormat(3, trailingText.Length - 3, trailingBuffer);
+        trailingDoc = trailingDoc.UpdateFormat(3, trailingText.Length - 3, trailingBuffer, 300f, null);
         Assert.Equal(10f + 30f + 30f + 30f, trailingDoc.SubTreeHeightY);
         var trailingCaretRect = VisualGlyphQuery.GetCharRect(trailingDoc, trailingText.Length);
         Assert.Equal(70f, trailingCaretRect.Y);

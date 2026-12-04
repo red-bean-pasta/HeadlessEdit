@@ -864,7 +864,7 @@ public class DocumentBoundsRegressionTests
 
         // Inline insert inside paragraph 5 updates summary in place without breaking balance.
         buffer.Insert(21, "XYZ".AsSpan(), DefaultFormat);
-        doc = doc.Insert(21, 3, buffer);
+        doc = doc.Insert(21, 3, buffer, 200f, null);
         AssertDocumentBalanced(doc.Root);
         Assert.Equal(buffer.Length, doc.Length);
         Assert.Equal(240f, doc.SubTreeHeightY);
@@ -872,7 +872,7 @@ public class DocumentBoundsRegressionTests
         // Multi-paragraph removal collapsing paragraphs 2..9 exercises Pop + Join rebalancing.
         var removedSpan = "2\nP03\nP04\nP05XYZ\nP06\nP07\nP08\nP09\nP1".AsSpan();
         buffer.Remove(9, removedSpan.Length);
-        doc = doc.Remove(9, removedSpan.Length, buffer);
+        doc = doc.Remove(9, removedSpan.Length, buffer, 200f, null);
         AssertDocumentBalanced(doc.Root);
         Assert.Equal(buffer.Length, doc.Length);
         Assert.Equal(80f, doc.SubTreeHeightY);
