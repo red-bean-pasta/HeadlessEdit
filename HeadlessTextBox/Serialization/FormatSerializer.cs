@@ -56,14 +56,13 @@ public static class FormatSerializer
     }
 
     public static string SerializeV1(
-        TextManager manager,
+        in SourceRef source,
         FormatRegistry registry,
         JsonSerializerOptions? options = null)
     {
-        ArgumentNullException.ThrowIfNull(manager);
         ArgumentNullException.ThrowIfNull(registry);
 
-        return SerializeV1(manager.Storage, registry, options);
+        return SerializeV1(source.EnumerateFormatPieces(), registry, options);
     }
 
     private static string SerializeV1(

@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing.Recording;
 using HeadlessTextBox.Formatting;
-using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Storage;
 using HeadlessTextBox.Utils;
 
@@ -28,36 +27,30 @@ public class RecordManager
 
     public bool TryUndo(
         SourceBuffer storage,
-        Document document,
-        out Document updatedDocument,
         out Caret? updatedCaret)
     {
         if (!_undoStack.Pop(out var record))
         {
-            updatedDocument = document;
             updatedCaret = null;
             return false;
         }
 
-        (updatedDocument, updatedCaret) = UndoRedoHelper.Undo(record, _textRecorder, _formatRecorder, storage, document);
+        updatedCaret = UndoRedoHelper.Undo(record, _textRecorder, _formatRecorder, storage);
         _redoStack.Add(record);
         return true;
     }
 
     public bool TryRedo(
         SourceBuffer storage,
-        Document document,
-        out Document updatedDocument,
         out Caret? updatedCaret)
     {
         if (!_redoStack.Pop(out var record))
         {
-            updatedDocument = document;
             updatedCaret = null;
             return false;
         }
 
-        (updatedDocument, updatedCaret) = UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage, document);
+        updatedCaret = UndoRedoHelper.Redo(record, _textRecorder, _formatRecorder, storage);
         _undoStack.Add(record);
         return true;
     }

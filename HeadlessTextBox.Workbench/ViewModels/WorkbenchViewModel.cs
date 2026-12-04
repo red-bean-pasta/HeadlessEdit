@@ -93,7 +93,7 @@ public sealed class WorkbenchViewModel : INotifyPropertyChanged
         BoxWidth = box.Width;
         BoxHeight = box.Height;
         Scrolled = box.Scrolled;
-        BufferHeight = box.Buffer.Height;
+        BufferHeight = box.ContentHeight;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

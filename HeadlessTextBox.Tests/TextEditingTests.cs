@@ -1,3 +1,4 @@
+using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Serialization;
@@ -26,7 +27,7 @@ public class TextEditingTests
         box.UpdateCaret(30f, 0f); // end of text
         box.Buffer.InsertInherit("D".AsSpan(), DefaultTestFormat);
 
-        var text = TextSerializer.Serialize(box.Buffer);
+        var text = TextSerializer.Serialize(box.Content);
         Assert.Equal("ABCD", text);
     }
 
@@ -37,7 +38,7 @@ public class TextEditingTests
         box.UpdateCaret(10f, 0f); // position at 'B'
         box.Buffer.Delete();
 
-        var text = TextSerializer.Serialize(box.Buffer);
+        var text = TextSerializer.Serialize(box.Content);
         Assert.DoesNotContain("B", text);
     }
 
@@ -48,7 +49,7 @@ public class TextEditingTests
         box.UpdateCaret(20f, 0f); // after 'B'
         box.Buffer.Backspace();
 
-        var text = TextSerializer.Serialize(box.Buffer);
+        var text = TextSerializer.Serialize(box.Content);
         Assert.Equal("ACD", text);
     }
 
@@ -58,15 +59,15 @@ public class TextEditingTests
         var box = CreateTextBox("Original");
         box.Buffer.InsertInherit(" Added".AsSpan(), DefaultTestFormat);
 
-        var afterInsert = TextSerializer.Serialize(box.Buffer);
+        var afterInsert = TextSerializer.Serialize(box.Content);
         Assert.Equal("Original Added", afterInsert);
 
         box.Buffer.Undo();
-        var afterUndo = TextSerializer.Serialize(box.Buffer);
+        var afterUndo = TextSerializer.Serialize(box.Content);
         Assert.Equal("Original", afterUndo);
 
         box.Buffer.Redo();
-        var afterRedo = TextSerializer.Serialize(box.Buffer);
+        var afterRedo = TextSerializer.Serialize(box.Content);
         Assert.Equal("Original Added", afterRedo);
     }
 
@@ -74,20 +75,20 @@ public class TextEditingTests
     public void InsertAndBackspace_InTrailingEmptyParagraph_PreservesTwoLineHeight()
     {
         var box = CreateTextBox("a\n");
-        Assert.Equal(40f, box.Buffer.Height);
+        Assert.Equal(40f, box.ContentHeight);
 
         box.UpdateCaret(0f, 25f);
         box.Buffer.InsertInherit("b".AsSpan(), DefaultTestFormat);
 
-        var afterInsert = TextSerializer.Serialize(box.Buffer);
+        var afterInsert = TextSerializer.Serialize(box.Content);
         Assert.Equal("a\nb", afterInsert);
-        Assert.Equal(40f, box.Buffer.Height);
+        Assert.Equal(40f, box.ContentHeight);
 
         box.Buffer.Backspace();
 
-        var afterBackspace = TextSerializer.Serialize(box.Buffer);
+        var afterBackspace = TextSerializer.Serialize(box.Content);
         Assert.Equal("a\n", afterBackspace);
-        Assert.Equal(40f, box.Buffer.Height);
+        Assert.Equal(40f, box.ContentHeight);
 
         var trailingRect = box.GetCharRect(2);
         Assert.Equal(0f, trailingRect.X);
@@ -95,7 +96,7 @@ public class TextEditingTests
         Assert.Equal(20f, trailingRect.Height);
     }
 
-    private static TextManager CreateFormattedManager(string text, params float[] charWidths)
+    private static TextBox CreateFormattedBox(string text, params float[] charWidths)
     {
         Assert.Equal(text.Length, charWidths.Length);
 
@@ -106,21 +107,21 @@ public class TextEditingTests
             formatTree = formatTree.Insert(i, new FormatPiece(format, 1));
         }
 
-        return new TextManager(text, formatTree, width: 300f);
+        return new TextBox(0f, 0f, width: 300f, height: 400f, text, formatTree);
     }
 
-    private static void AssertCharWidths(TextManager manager, params float[] expectedWidths)
+    private static void AssertCharWidths(TextBox box, params float[] expectedWidths)
     {
-        var text = TextSerializer.Serialize(manager);
+        var text = TextSerializer.Serialize(box.Content);
         Assert.Equal(expectedWidths.Length, text.Length);
         for (var i = 0; i < expectedWidths.Length; i++)
-            Assert.Equal(expectedWidths[i], manager.GetCharRect(i).Width);
+            Assert.Equal(expectedWidths[i], box.GetCharRect(i).Width);
     }
 
-    private static List<TextRect> CollectSelectionRects(TextManager manager)
+    private static List<TextRect> CollectSelectionRects(TextBox box)
     {
         var rects = new List<TextRect>();
-        foreach (var rect in manager.GetSelectionRects())
+        foreach (var rect in box.GetSelectionRects())
             rects.Add(rect);
         return rects;
     }
@@ -128,7 +129,7 @@ public class TextEditingTests
     [Fact]
     public void Insert_WithFormatSpans_PreservesPerSpanFormattingAndRoundTripsUndoRedo()
     {
-        var manager = CreateFormattedManager("AD", 10f, 10f);
+        var box = CreateFormattedBox("AD", 10f, 10f);
         var f15 = new TestMeasurableFormat(charWidth: 15f);
         var f25 = new TestMeasurableFormat(charWidth: 25f);
         var formats = new FormatPiece[]
@@ -137,24 +138,24 @@ public class TextEditingTests
             new(f25, 1)
         };
 
-        manager.UpdateCaret(1, 0, toLeft: false);
-        manager.Insert("BC".AsSpan(), formats);
+        box.Buffer.UpdateCaret(1, 0, toLeft: false);
+        box.Buffer.Insert("BC".AsSpan(), formats);
 
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 15f, 25f, 10f);
-        Assert.Equal(50f, manager.GetCharRect(3).X);
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 15f, 25f, 10f);
+        Assert.Equal(50f, box.GetCharRect(3).X);
 
-        manager.Undo();
-        Assert.Equal("AD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 10f);
-        var undoRect = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Undo();
+        Assert.Equal("AD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 10f);
+        var undoRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, undoRect.X);
         Assert.Equal(0f, undoRect.Width);
 
-        manager.Redo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 15f, 25f, 10f);
-        var redoRect = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Redo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 15f, 25f, 10f);
+        var redoRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(50f, redoRect.X);
         Assert.Equal(0f, redoRect.Width);
     }
@@ -170,52 +171,52 @@ public class TextEditingTests
             new(f20, 1)
         };
 
-        var empty = new TextManager(300f);
-        empty.Insert("AB".AsSpan(), formats);
-        Assert.Equal("AB", TextSerializer.Serialize(empty));
-        AssertCharWidths(empty, 12f, 20f);
-        empty.Undo();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(empty));
-        empty.Redo();
-        Assert.Equal("AB", TextSerializer.Serialize(empty));
-        AssertCharWidths(empty, 12f, 20f);
+        var emptyBox = new TextBox(0f, 0f, 300f, 400f);
+        emptyBox.Buffer.Insert("AB".AsSpan(), formats);
+        Assert.Equal("AB", TextSerializer.Serialize(emptyBox.Content));
+        AssertCharWidths(emptyBox, 12f, 20f);
+        emptyBox.Buffer.Undo();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(emptyBox.Content));
+        emptyBox.Buffer.Redo();
+        Assert.Equal("AB", TextSerializer.Serialize(emptyBox.Content));
+        AssertCharWidths(emptyBox, 12f, 20f);
 
-        var manager = CreateFormattedManager("WXYZ", 10f, 10f, 10f, 10f);
-        manager.UpdateCaret(1, 2, toLeft: false);
-        manager.Insert("PQ".AsSpan(), formats);
-        Assert.Equal("WPQZ", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 20f, 10f);
+        var box = CreateFormattedBox("WXYZ", 10f, 10f, 10f, 10f);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false);
+        box.Buffer.Insert("PQ".AsSpan(), formats);
+        Assert.Equal("WPQZ", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 20f, 10f);
 
-        manager.Undo();
-        Assert.Equal("WXYZ", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 10f, 10f, 10f);
+        box.Buffer.Undo();
+        Assert.Equal("WXYZ", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 10f, 10f, 10f);
 
-        manager.Redo();
-        Assert.Equal("WPQZ", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 20f, 10f);
+        box.Buffer.Redo();
+        Assert.Equal("WPQZ", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 20f, 10f);
     }
 
     [Fact]
     public void Insert_WithInvalidFormatPieces_ThrowsWithoutMutatingSelectionOrDocument()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 10f, 10f, 10f);
+        var box = CreateFormattedBox("ABCD", 10f, 10f, 10f, 10f);
         var f15 = new TestMeasurableFormat(charWidth: 15f);
-        manager.UpdateCaret(1, 2, toLeft: false);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false);
 
         Assert.Throws<AssertException.AssertFailedException>(() =>
         {
             var shortFormats = new FormatPiece[] { new(f15, 1) };
-            manager.Insert("XY".AsSpan(), shortFormats);
+            box.Buffer.Insert("XY".AsSpan(), shortFormats);
         });
 
         Assert.Throws<AssertException.AssertFailedException>(() =>
         {
             var negativeFormats = new FormatPiece[] { new(f15, -1), new(f15, 3) };
-            manager.Insert("XY".AsSpan(), negativeFormats);
+            box.Buffer.Insert("XY".AsSpan(), negativeFormats);
         });
 
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        var selRect = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        var selRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, selRect.X);
         Assert.Equal(20f, selRect.Width);
     }
@@ -223,36 +224,36 @@ public class TextEditingTests
     [Fact]
     public void Move_LeftToRight_ForwardAndBackward_PreservesTextFormatsAndLtrSelection()
     {
-        var manager = CreateFormattedManager("ABCDEF", 10f, 12f, 14f, 16f, 18f, 20f);
+        var box = CreateFormattedBox("ABCDEF", 10f, 12f, 14f, 16f, 18f, 20f);
 
         // Select "BC" [1, 3) LTR and move forward to dest 5 -> "ADEBCF"
-        manager.UpdateCaret(1, 2, toLeft: false);
-        manager.Move(5);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false);
+        box.Buffer.Move(5);
 
-        Assert.Equal("ADEBCF", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 16f, 18f, 12f, 14f, 20f);
-        var forwardSel = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal("ADEBCF", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 16f, 18f, 12f, 14f, 20f);
+        var forwardSel = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(44f, forwardSel.X);
         Assert.Equal(26f, forwardSel.Width);
 
         // LTR End is at 5; ExtendCaretRight extends [3, 5) -> [3, 6)
-        manager.ExtendCaretRight();
-        var expandedSel = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.ExtendCaretRight();
+        var expandedSel = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(44f, expandedSel.X);
         Assert.Equal(46f, expandedSel.Width);
 
         // Select "CF" [4, 6) LTR and move backward to dest 1 -> "ACFDEB"
-        manager.UpdateCaret(4, 2, toLeft: false);
-        manager.Move(1);
+        box.Buffer.UpdateCaret(4, 2, toLeft: false);
+        box.Buffer.Move(1);
 
-        Assert.Equal("ACFDEB", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 14f, 20f, 16f, 18f, 12f);
-        var backwardSel = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal("ACFDEB", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 14f, 20f, 16f, 18f, 12f);
+        var backwardSel = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, backwardSel.X);
         Assert.Equal(34f, backwardSel.Width);
 
-        manager.ExtendCaretRight();
-        var backwardExpanded = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.ExtendCaretRight();
+        var backwardExpanded = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, backwardExpanded.X);
         Assert.Equal(50f, backwardExpanded.Width);
     }
@@ -260,36 +261,36 @@ public class TextEditingTests
     [Fact]
     public void Move_RightToLeft_ForwardAndBackward_PreservesTextFormatsAndRtlSelection()
     {
-        var manager = CreateFormattedManager("ABCDEF", 10f, 12f, 14f, 16f, 18f, 20f);
+        var box = CreateFormattedBox("ABCDEF", 10f, 12f, 14f, 16f, 18f, 20f);
 
         // Select "BC" RTL (Start=3, Selection=-2) and move forward to dest 5 -> "ADEBCF"
-        manager.UpdateCaret(3, 2, toLeft: true);
-        manager.Move(5);
+        box.Buffer.UpdateCaret(3, 2, toLeft: true);
+        box.Buffer.Move(5);
 
-        Assert.Equal("ADEBCF", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 16f, 18f, 12f, 14f, 20f);
-        var forwardSel = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal("ADEBCF", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 16f, 18f, 12f, 14f, 20f);
+        var forwardSel = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(44f, forwardSel.X);
         Assert.Equal(26f, forwardSel.Width);
 
         // RTL End is at Left (3); ExtendCaretRight moves End 3 -> 4, shrinking selection to "C" [4, 5)
-        manager.ExtendCaretRight();
-        var shrunkForward = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.ExtendCaretRight();
+        var shrunkForward = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(56f, shrunkForward.X);
         Assert.Equal(14f, shrunkForward.Width);
 
         // Select "CF" RTL (Start=6, Selection=-2) and move backward to dest 0 -> "CFADEB"
-        manager.UpdateCaret(6, 2, toLeft: true);
-        manager.Move(0);
+        box.Buffer.UpdateCaret(6, 2, toLeft: true);
+        box.Buffer.Move(0);
 
-        Assert.Equal("CFADEB", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 14f, 20f, 10f, 16f, 18f, 12f);
-        var backwardSel = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal("CFADEB", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 14f, 20f, 10f, 16f, 18f, 12f);
+        var backwardSel = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(0f, backwardSel.X);
         Assert.Equal(34f, backwardSel.Width);
 
-        manager.ExtendCaretRight();
-        var shrunkBackward = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.ExtendCaretRight();
+        var shrunkBackward = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(14f, shrunkBackward.X);
         Assert.Equal(20f, shrunkBackward.Width);
     }
@@ -297,39 +298,39 @@ public class TextEditingTests
     [Fact]
     public void Move_DestinationInsideSelection_IsStrictNoOp()
     {
-        var manager = CreateFormattedManager("ABCDEF", 10f, 10f, 10f, 10f, 10f, 10f);
-        manager.UpdateCaret(6, 0, toLeft: false);
-        manager.InsertInherit("Z".AsSpan(), DefaultTestFormat); // "ABCDEFZ" - prior undo entry
+        var box = CreateFormattedBox("ABCDEF", 10f, 10f, 10f, 10f, 10f, 10f);
+        box.Buffer.UpdateCaret(6, 0, toLeft: false);
+        box.Buffer.InsertInherit("Z".AsSpan(), DefaultTestFormat); // "ABCDEFZ" - prior undo entry
 
-        manager.UpdateCaret(1, 3, toLeft: false); // "BCD" [1, 4)
-        manager.Move(1);
-        manager.Move(2);
-        manager.Move(4);
+        box.Buffer.UpdateCaret(1, 3, toLeft: false); // "BCD" [1, 4)
+        box.Buffer.Move(1);
+        box.Buffer.Move(2);
+        box.Buffer.Move(4);
 
-        Assert.Equal("ABCDEFZ", TextSerializer.Serialize(manager));
-        var selRect = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal("ABCDEFZ", TextSerializer.Serialize(box.Content));
+        var selRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, selRect.X);
         Assert.Equal(30f, selRect.Width);
 
         // Undo reverts the earlier Insert("Z"), proving Move pushed no undo entries.
-        manager.Undo();
-        Assert.Equal("ABCDEF", TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal("ABCDEF", TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
     public void Move_InvalidSelectionOrDestination_ThrowsWithoutMutating()
     {
-        var manager = CreateFormattedManager("ABCDEF", 10f, 10f, 10f, 10f, 10f, 10f);
-        manager.UpdateCaret(2, 0, toLeft: false);
+        var box = CreateFormattedBox("ABCDEF", 10f, 10f, 10f, 10f, 10f, 10f);
+        box.Buffer.UpdateCaret(2, 0, toLeft: false);
 
-        Assert.Throws<AssertException.AssertFailedException>(() => manager.Move(4));
+        Assert.Throws<AssertException.AssertFailedException>(() => box.Buffer.Move(4));
 
-        manager.UpdateCaret(1, 2, toLeft: false);
-        Assert.Throws<ArgumentOutOfRangeException>(() => manager.Move(-1));
-        Assert.Throws<ArgumentOutOfRangeException>(() => manager.Move(7));
+        box.Buffer.UpdateCaret(1, 2, toLeft: false);
+        Assert.Throws<ArgumentOutOfRangeException>(() => box.Buffer.Move(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => box.Buffer.Move(7));
 
-        Assert.Equal("ABCDEF", TextSerializer.Serialize(manager));
-        var selRect = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal("ABCDEF", TextSerializer.Serialize(box.Content));
+        var selRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, selRect.X);
         Assert.Equal(20f, selRect.Width);
     }
@@ -337,41 +338,41 @@ public class TextEditingTests
     [Fact]
     public void Move_UndoAndRedo_RestoreTextFormatsAndCarets()
     {
-        var manager = CreateFormattedManager("ABCDEF", 10f, 12f, 14f, 16f, 18f, 20f);
-        manager.UpdateCaret(1, 2, toLeft: false); // "BC"
-        manager.Move(5);                          // "ADEBCF"
+        var box = CreateFormattedBox("ABCDEF", 10f, 12f, 14f, 16f, 18f, 20f);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false); // "BC"
+        box.Buffer.Move(5);                          // "ADEBCF"
 
-        manager.Undo(); // undo Move("BC") in one step
-        Assert.Equal("ABCDEF", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 14f, 16f, 18f, 20f);
-        var afterUndo = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Undo(); // undo Move("BC") in one step
+        Assert.Equal("ABCDEF", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 14f, 16f, 18f, 20f);
+        var afterUndo = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, afterUndo.X);
         Assert.Equal(26f, afterUndo.Width);
 
-        manager.Redo(); // redo Move("BC") in one step
-        Assert.Equal("ADEBCF", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 16f, 18f, 12f, 14f, 20f);
-        Assert.Equal(new Caret(3, 2), manager.Caret);
-        var afterRedo = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Redo(); // redo Move("BC") in one step
+        Assert.Equal("ADEBCF", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 16f, 18f, 12f, 14f, 20f);
+        Assert.Equal(new Caret(3, 2), box.Caret);
+        var afterRedo = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(44f, afterRedo.X);
         Assert.Equal(26f, afterRedo.Width);
 
         // Backward move with RTL selection also undoes/redoes in one step.
-        manager.UpdateCaret(5, 2, toLeft: true); // "BC" at [3, 5)
-        manager.Move(0);                         // "BCADEF"
+        box.Buffer.UpdateCaret(5, 2, toLeft: true); // "BC" at [3, 5)
+        box.Buffer.Move(0);                         // "BCADEF"
 
-        manager.Undo();
-        Assert.Equal("ADEBCF", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 16f, 18f, 12f, 14f, 20f);
-        var afterBackwardUndo = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Undo();
+        Assert.Equal("ADEBCF", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 16f, 18f, 12f, 14f, 20f);
+        var afterBackwardUndo = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(44f, afterBackwardUndo.X);
         Assert.Equal(26f, afterBackwardUndo.Width);
 
-        manager.Redo();
-        Assert.Equal("BCADEF", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 12f, 14f, 10f, 16f, 18f, 20f);
-        Assert.Equal(new Caret(2, -2), manager.Caret);
-        var afterBackwardRedo = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Redo();
+        Assert.Equal("BCADEF", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 12f, 14f, 10f, 16f, 18f, 20f);
+        Assert.Equal(new Caret(2, -2), box.Caret);
+        var afterBackwardRedo = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(0f, afterBackwardRedo.X);
         Assert.Equal(26f, afterBackwardRedo.Width);
     }
@@ -379,141 +380,141 @@ public class TextEditingTests
     [Fact]
     public void Undo_InsertAtEnd_RestoresCaretForImmediateEditAndCharRect()
     {
-        var manager = CreateFormattedManager("AB", 10f, 10f);
-        manager.UpdateCaret(2, 0, toLeft: false);
-        manager.InsertInherit("CDE".AsSpan(), DefaultTestFormat);
-        Assert.Equal("ABCDE", TextSerializer.Serialize(manager));
+        var box = CreateFormattedBox("AB", 10f, 10f);
+        box.Buffer.UpdateCaret(2, 0, toLeft: false);
+        box.Buffer.InsertInherit("CDE".AsSpan(), DefaultTestFormat);
+        Assert.Equal("ABCDE", TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal("AB", TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal("AB", TextSerializer.Serialize(box.Content));
 
-        var endRect = manager.GetCharRect(2);
+        var endRect = box.GetCharRect(2);
         Assert.Equal(20f, endRect.X);
         Assert.Equal(0f, endRect.Width);
 
-        manager.InsertInherit("X".AsSpan(), DefaultTestFormat);
-        Assert.Equal("ABX", TextSerializer.Serialize(manager));
+        box.Buffer.InsertInherit("X".AsSpan(), DefaultTestFormat);
+        Assert.Equal("ABX", TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
     public void UndoAndRedo_OnEmptyStack_PreserveCaret()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 10f, 10f, 10f);
-        manager.UpdateCaret(2, 0, toLeft: false);
+        var box = CreateFormattedBox("ABCD", 10f, 10f, 10f, 10f);
+        box.Buffer.UpdateCaret(2, 0, toLeft: false);
 
-        manager.Undo();
-        manager.InsertInherit("X".AsSpan(), DefaultTestFormat);
-        Assert.Equal("ABXCD", TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        box.Buffer.InsertInherit("X".AsSpan(), DefaultTestFormat);
+        Assert.Equal("ABXCD", TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
 
-        manager.Redo();
-        Assert.Equal("ABXCD", TextSerializer.Serialize(manager));
+        box.Buffer.Redo();
+        Assert.Equal("ABXCD", TextSerializer.Serialize(box.Content));
 
-        manager.Redo();
-        manager.InsertInherit("Y".AsSpan(), DefaultTestFormat);
-        Assert.Equal("ABXYCD", TextSerializer.Serialize(manager));
+        box.Buffer.Redo();
+        box.Buffer.InsertInherit("Y".AsSpan(), DefaultTestFormat);
+        Assert.Equal("ABXYCD", TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
     public void Redo_AfterBackspaceAtEnd_RestoresValidEndCaret()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 10f, 10f, 10f);
-        manager.UpdateCaret(4, 0, toLeft: false);
-        manager.Backspace();
-        Assert.Equal("ABC", TextSerializer.Serialize(manager));
+        var box = CreateFormattedBox("ABCD", 10f, 10f, 10f, 10f);
+        box.Buffer.UpdateCaret(4, 0, toLeft: false);
+        box.Buffer.Backspace();
+        Assert.Equal("ABC", TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
 
-        manager.Redo();
-        Assert.Equal("ABC", TextSerializer.Serialize(manager));
+        box.Buffer.Redo();
+        Assert.Equal("ABC", TextSerializer.Serialize(box.Content));
 
-        var endRect = manager.GetCharRect(3);
+        var endRect = box.GetCharRect(3);
         Assert.Equal(30f, endRect.X);
         Assert.Equal(0f, endRect.Width);
 
-        manager.InsertInherit("Z".AsSpan(), DefaultTestFormat);
-        Assert.Equal("ABCZ", TextSerializer.Serialize(manager));
+        box.Buffer.InsertInherit("Z".AsSpan(), DefaultTestFormat);
+        Assert.Equal("ABCZ", TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
     public void Insert_ImmediatelyAfterUndo_WithPriorHistory_StartsCleanRecord()
     {
-        var manager = CreateFormattedManager("ABC", 10f, 10f, 10f);
-        manager.UpdateCaret(3, 0, toLeft: false);
-        manager.InsertInherit("D".AsSpan(), DefaultTestFormat);
-        manager.PasteInherit("E".AsSpan(), DefaultTestFormat);
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
+        var box = CreateFormattedBox("ABC", 10f, 10f, 10f);
+        box.Buffer.UpdateCaret(3, 0, toLeft: false);
+        box.Buffer.InsertInherit("D".AsSpan(), DefaultTestFormat);
+        box.Buffer.PasteInherit("E".AsSpan(), DefaultTestFormat);
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
 
-        manager.InsertInherit("X".AsSpan(), DefaultTestFormat);
-        Assert.Equal("ABCDX", TextSerializer.Serialize(manager));
+        box.Buffer.InsertInherit("X".AsSpan(), DefaultTestFormat);
+        Assert.Equal("ABCDX", TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
     public void UndoAndRedo_MergedBackspacesAcrossDistinctFormats_PreserveOrderAndFormats()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
-        manager.UpdateCaret(4, 0, toLeft: false);
-        manager.Backspace();
-        manager.Backspace();
-        manager.Backspace();
-        Assert.Equal("A", TextSerializer.Serialize(manager));
+        var box = CreateFormattedBox("ABCD", 10f, 12f, 14f, 16f);
+        box.Buffer.UpdateCaret(4, 0, toLeft: false);
+        box.Buffer.Backspace();
+        box.Buffer.Backspace();
+        box.Buffer.Backspace();
+        Assert.Equal("A", TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
-        Assert.Equal(52f, manager.GetCharRect(4).X);
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 14f, 16f);
+        Assert.Equal(52f, box.GetCharRect(4).X);
 
-        manager.Redo();
-        Assert.Equal("A", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f);
+        box.Buffer.Redo();
+        Assert.Equal("A", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f);
 
-        manager.InsertInherit("W".AsSpan(), DefaultTestFormat);
-        Assert.Equal("AW", TextSerializer.Serialize(manager));
+        box.Buffer.InsertInherit("W".AsSpan(), DefaultTestFormat);
+        Assert.Equal("AW", TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        Assert.Equal(52f, manager.GetCharRect(4).X);
-        manager.InsertInherit("Z".AsSpan(), DefaultTestFormat);
-        Assert.Equal("ABCDZ", TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        Assert.Equal(52f, box.GetCharRect(4).X);
+        box.Buffer.InsertInherit("Z".AsSpan(), DefaultTestFormat);
+        Assert.Equal("ABCDZ", TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
     public void UndoAndRedo_MergedDeletesAcrossDistinctFormats_PreserveOrderAndFormats()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
-        manager.UpdateCaret(1, 0, toLeft: false);
-        manager.Delete();
-        manager.Delete();
-        manager.Delete();
-        Assert.Equal("A", TextSerializer.Serialize(manager));
+        var box = CreateFormattedBox("ABCD", 10f, 12f, 14f, 16f);
+        box.Buffer.UpdateCaret(1, 0, toLeft: false);
+        box.Buffer.Delete();
+        box.Buffer.Delete();
+        box.Buffer.Delete();
+        Assert.Equal("A", TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
-        var undoCaretRect = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 14f, 16f);
+        var undoCaretRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, undoCaretRect.X);
         Assert.Equal(0f, undoCaretRect.Width);
 
-        manager.Redo();
-        Assert.Equal("A", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f);
+        box.Buffer.Redo();
+        Assert.Equal("A", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f);
 
-        manager.InsertInherit("W".AsSpan(), DefaultTestFormat);
-        Assert.Equal("AW", TextSerializer.Serialize(manager));
+        box.Buffer.InsertInherit("W".AsSpan(), DefaultTestFormat);
+        Assert.Equal("AW", TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
     public void UndoAndRedo_SelectionReplaceThenType_PreservesTextFormatsAndCaret()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
+        var box = CreateFormattedBox("ABCD", 10f, 12f, 14f, 16f);
         var f20 = new TestMeasurableFormat(charWidth: 20f);
         var f22 = new TestMeasurableFormat(charWidth: 22f);
         var replacementFormats = new FormatPiece[]
@@ -522,24 +523,24 @@ public class TextEditingTests
             new(f22, 1)
         };
 
-        manager.UpdateCaret(1, 2, toLeft: false); // "BC"
-        manager.Insert("XY".AsSpan(), replacementFormats);
-        manager.InsertInherit("Z".AsSpan(), DefaultTestFormat);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false); // "BC"
+        box.Buffer.Insert("XY".AsSpan(), replacementFormats);
+        box.Buffer.InsertInherit("Z".AsSpan(), DefaultTestFormat);
 
-        Assert.Equal("AXYZD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 20f, 22f, 22f, 16f);
+        Assert.Equal("AXYZD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 20f, 22f, 22f, 16f);
 
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
-        var undoSel = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 14f, 16f);
+        var undoSel = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, undoSel.X);
         Assert.Equal(26f, undoSel.Width);
 
-        manager.Redo();
-        Assert.Equal("AXYZD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 20f, 22f, 22f, 16f);
-        var redoRect = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Redo();
+        Assert.Equal("AXYZD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 20f, 22f, 22f, 16f);
+        var redoRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(74f, redoRect.X);
         Assert.Equal(0f, redoRect.Width);
     }
@@ -547,85 +548,86 @@ public class TextEditingTests
     [Fact]
     public void UndoAndRedo_FullDocumentDeleteWithMultipleFormats_RestoresFormats()
     {
-        var manager = CreateFormattedManager("AB", 12f, 18f);
-        manager.UpdateCaret(0, 2, toLeft: false);
-        manager.Delete();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        var box = CreateFormattedBox("AB", 12f, 18f);
+        box.Buffer.UpdateCaret(0, 2, toLeft: false);
+        box.Buffer.Delete();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal("AB", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 12f, 18f);
-        var selRect = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Undo();
+        Assert.Equal("AB", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 12f, 18f);
+        var selRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(0f, selRect.X);
         Assert.Equal(30f, selRect.Width);
 
-        manager.Redo();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        box.Buffer.Redo();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
         var f12 = new TestMeasurableFormat(charWidth: 12f);
-        manager.Insert("Q".AsSpan(), new FormatPiece[] { new(f12, 1) });
-        Assert.Equal("Q", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 12f);
+        box.Buffer.Insert("Q".AsSpan(), new FormatPiece[] { new(f12, 1) });
+        Assert.Equal("Q", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 12f);
     }
 
     [Fact]
     public void UndoAndRedo_WhenStackWrapsPastCapacity_PreservesRecentHistory()
     {
         var formatTree = new FormatTree(new FormatPiece(new TestMeasurableFormat(10f), 1));
-        var manager = new TextManager("0", formatTree, width: 300f, undoStackSize: 3);
+        var storage = new SourceBuffer("0", formatTree);
+        var manager = new TextManager(storage, undoStackSize: 3);
         manager.PasteInherit("A".AsSpan(), DefaultTestFormat);
         manager.PasteInherit("B".AsSpan(), DefaultTestFormat);
         manager.PasteInherit("C".AsSpan(), DefaultTestFormat);
         manager.PasteInherit("D".AsSpan(), DefaultTestFormat);
         manager.PasteInherit("E".AsSpan(), DefaultTestFormat);
-        Assert.Equal("0ABCDE", TextSerializer.Serialize(manager));
+        Assert.Equal("0ABCDE", TextSerializer.Serialize(storage));
 
         manager.Undo();
         manager.Undo();
         manager.Undo();
-        Assert.Equal("0AB", TextSerializer.Serialize(manager));
+        Assert.Equal("0AB", TextSerializer.Serialize(storage));
 
         // Capacity is 3, so a 4th Undo must be a no-op.
         manager.Undo();
-        Assert.Equal("0AB", TextSerializer.Serialize(manager));
+        Assert.Equal("0AB", TextSerializer.Serialize(storage));
 
         manager.Redo();
         manager.Redo();
         manager.Redo();
-        Assert.Equal("0ABCDE", TextSerializer.Serialize(manager));
+        Assert.Equal("0ABCDE", TextSerializer.Serialize(storage));
 
         manager.Undo();
         manager.Undo();
-        Assert.Equal("0ABC", TextSerializer.Serialize(manager));
+        Assert.Equal("0ABC", TextSerializer.Serialize(storage));
 
         manager.PasteInherit("X".AsSpan(), DefaultTestFormat);
-        Assert.Equal("0ABCX", TextSerializer.Serialize(manager));
+        Assert.Equal("0ABCX", TextSerializer.Serialize(storage));
 
         manager.Undo();
         manager.Undo();
-        Assert.Equal("0AB", TextSerializer.Serialize(manager));
+        Assert.Equal("0AB", TextSerializer.Serialize(storage));
     }
 
     [Fact]
     public void Insert_BeforeRecentlyInsertedText_PreservesDocumentOrder()
     {
-        var manager = CreateFormattedManager("AD", 10f, 10f);
-        manager.UpdateCaret(1, 0, toLeft: false);
-        manager.InsertInherit("C".AsSpan(), DefaultTestFormat);
-        manager.MoveCaretLeft();
-        manager.InsertInherit("B".AsSpan(), DefaultTestFormat);
+        var box = CreateFormattedBox("AD", 10f, 10f);
+        box.Buffer.UpdateCaret(1, 0, toLeft: false);
+        box.Buffer.InsertInherit("C".AsSpan(), DefaultTestFormat);
+        box.Buffer.MoveCaretLeft();
+        box.Buffer.InsertInherit("B".AsSpan(), DefaultTestFormat);
 
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
     public void InsertFormatted_WithInvalidFormatsOverSelection_ThrowsWithoutMutatingState()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
-        manager.UpdateCaret(1, 2, toLeft: false); // "BC" selected
+        var box = CreateFormattedBox("ABCD", 10f, 12f, 14f, 16f);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false); // "BC" selected
 
         var mismatchedFormats = new[] { new FormatPiece(new TestMeasurableFormat(20f), 1) };
         Assert.Throws<AssertException.AssertFailedException>(() =>
-            manager.Insert("XY".AsSpan(), mismatchedFormats));
+            box.Buffer.Insert("XY".AsSpan(), mismatchedFormats));
 
         var negativeFormats = new[]
         {
@@ -633,12 +635,12 @@ public class TextEditingTests
             new FormatPiece(new TestMeasurableFormat(20f), 3)
         };
         Assert.Throws<AssertException.AssertFailedException>(() =>
-            manager.Insert("XY".AsSpan(), negativeFormats));
+            box.Buffer.Insert("XY".AsSpan(), negativeFormats));
 
         // Selection, text, formats, and undo stack must all remain intact.
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
-        var selRect = Assert.Single(CollectSelectionRects(manager));
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 14f, 16f);
+        var selRect = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, selRect.X);
         Assert.Equal(26f, selRect.Width);
     }
@@ -646,110 +648,110 @@ public class TextEditingTests
     [Fact]
     public void InsertFormatted_OverSelection_ReplacesAtomicallyAndSupportsUndoRedo()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
-        manager.UpdateCaret(1, 2, toLeft: false); // "BC" selected
+        var box = CreateFormattedBox("ABCD", 10f, 12f, 14f, 16f);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false); // "BC" selected
 
         var newFormats = new[]
         {
             new FormatPiece(new TestMeasurableFormat(20f), 1),
             new FormatPiece(new TestMeasurableFormat(22f), 2)
         };
-        manager.Insert("XYZ".AsSpan(), newFormats);
+        box.Buffer.Insert("XYZ".AsSpan(), newFormats);
 
-        Assert.Equal("AXYZD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 20f, 22f, 22f, 16f);
+        Assert.Equal("AXYZD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 20f, 22f, 22f, 16f);
 
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
-        var restoredSel = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 14f, 16f);
+        var restoredSel = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, restoredSel.X);
         Assert.Equal(26f, restoredSel.Width);
 
-        manager.Redo();
-        Assert.Equal("AXYZD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 20f, 22f, 22f, 16f);
+        box.Buffer.Redo();
+        Assert.Equal("AXYZD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 20f, 22f, 22f, 16f);
     }
 
     [Fact]
     public void InsertFormatted_EmptyTextOverSelection_DeletesSelectionAndSupportsUndoRedo()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 12f, 14f, 16f);
-        manager.UpdateCaret(1, 2, toLeft: false); // "BC" selected
+        var box = CreateFormattedBox("ABCD", 10f, 12f, 14f, 16f);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false); // "BC" selected
 
-        manager.Insert(ReadOnlySpan<char>.Empty, ReadOnlySpan<FormatPiece>.Empty);
+        box.Buffer.Insert(ReadOnlySpan<char>.Empty, ReadOnlySpan<FormatPiece>.Empty);
 
-        Assert.Equal("AD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 16f);
+        Assert.Equal("AD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 16f);
 
-        manager.Undo();
-        Assert.Equal("ABCD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 12f, 14f, 16f);
+        box.Buffer.Undo();
+        Assert.Equal("ABCD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 12f, 14f, 16f);
 
-        manager.Redo();
-        Assert.Equal("AD", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 10f, 16f);
+        box.Buffer.Redo();
+        Assert.Equal("AD", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 10f, 16f);
     }
 
     [Fact]
     public void DeleteSelection_AcrossTwoParagraphs_MergesParagraphsAndSupportsUndoRedo()
     {
         var box = CreateTextBox("abcde\nf");
-        Assert.Equal(40f, box.Buffer.Height);
+        Assert.Equal(40f, box.ContentHeight);
 
         box.Buffer.UpdateCaret(5, 2, toLeft: false); // "\nf"
         box.Buffer.Delete();
 
-        Assert.Equal("abcde", TextSerializer.Serialize(box.Buffer));
-        Assert.Equal(20f, box.Buffer.Height);
+        Assert.Equal("abcde", TextSerializer.Serialize(box.Content));
+        Assert.Equal(20f, box.ContentHeight);
 
         box.Buffer.Undo();
-        Assert.Equal("abcde\nf", TextSerializer.Serialize(box.Buffer));
-        Assert.Equal(40f, box.Buffer.Height);
+        Assert.Equal("abcde\nf", TextSerializer.Serialize(box.Content));
+        Assert.Equal(40f, box.ContentHeight);
 
         box.Buffer.Redo();
-        Assert.Equal("abcde", TextSerializer.Serialize(box.Buffer));
-        Assert.Equal(20f, box.Buffer.Height);
+        Assert.Equal("abcde", TextSerializer.Serialize(box.Content));
+        Assert.Equal(20f, box.ContentHeight);
     }
 
     [Fact]
     public void DeleteSelection_AcrossThreeParagraphs_MergesFirstAndLastAndSupportsUndoRedo()
     {
         var box = CreateTextBox("abcde\nfg\nhij");
-        Assert.Equal(60f, box.Buffer.Height);
+        Assert.Equal(60f, box.ContentHeight);
 
         box.Buffer.UpdateCaret(3, 7, toLeft: false); // "de\nfg\nh"
         box.Buffer.Delete();
 
-        Assert.Equal("abcij", TextSerializer.Serialize(box.Buffer));
-        Assert.Equal(20f, box.Buffer.Height);
+        Assert.Equal("abcij", TextSerializer.Serialize(box.Content));
+        Assert.Equal(20f, box.ContentHeight);
 
         box.Buffer.Undo();
-        Assert.Equal("abcde\nfg\nhij", TextSerializer.Serialize(box.Buffer));
-        Assert.Equal(60f, box.Buffer.Height);
+        Assert.Equal("abcde\nfg\nhij", TextSerializer.Serialize(box.Content));
+        Assert.Equal(60f, box.ContentHeight);
 
         box.Buffer.Redo();
-        Assert.Equal("abcij", TextSerializer.Serialize(box.Buffer));
-        Assert.Equal(20f, box.Buffer.Height);
+        Assert.Equal("abcij", TextSerializer.Serialize(box.Content));
+        Assert.Equal(20f, box.ContentHeight);
     }
 
     [Fact]
     public void Insert_AtIndexZeroOnFormattedDocument_ExtendsFirstFormatAndSupportsUndoRedo()
     {
-        var manager = CreateFormattedManager("Hello", 12f, 10f, 10f, 10f, 10f);
-        manager.UpdateCaret(0, 0, toLeft: false);
-        manager.InsertInherit("XY".AsSpan(), DefaultTestFormat);
+        var box = CreateFormattedBox("Hello", 12f, 10f, 10f, 10f, 10f);
+        box.Buffer.UpdateCaret(0, 0, toLeft: false);
+        box.Buffer.InsertInherit("XY".AsSpan(), DefaultTestFormat);
 
-        Assert.Equal("XYHello", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 12f, 12f, 12f, 10f, 10f, 10f, 10f);
+        Assert.Equal("XYHello", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 12f, 12f, 12f, 10f, 10f, 10f, 10f);
 
-        manager.Undo();
-        Assert.Equal("Hello", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 12f, 10f, 10f, 10f, 10f);
+        box.Buffer.Undo();
+        Assert.Equal("Hello", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 12f, 10f, 10f, 10f, 10f);
 
-        manager.Redo();
-        Assert.Equal("XYHello", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 12f, 12f, 12f, 10f, 10f, 10f, 10f);
+        box.Buffer.Redo();
+        Assert.Equal("XYHello", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 12f, 12f, 12f, 10f, 10f, 10f, 10f);
     }
 
     [Fact]
@@ -759,113 +761,113 @@ public class TextEditingTests
         var f18 = new TestMeasurableFormat(charWidth: 18f);
         var f99 = new TestMeasurableFormat(charWidth: 99f);
 
-        var manager = new TextManager(300f);
-        manager.InsertInherit('a', f14);
-        manager.InsertInherit("bc".AsSpan(), f99);
+        var box = new TextBox(0f, 0f, 300f, 400f);
+        box.Buffer.InsertInherit('a', f14);
+        box.Buffer.InsertInherit("bc".AsSpan(), f99);
 
-        Assert.Equal("abc", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 14f, 14f, 14f);
+        Assert.Equal("abc", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 14f, 14f, 14f);
 
-        manager.Undo();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
 
-        manager.Redo();
-        Assert.Equal("abc", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 14f, 14f, 14f);
+        box.Buffer.Redo();
+        Assert.Equal("abc", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 14f, 14f, 14f);
 
-        manager.Backspace();
-        manager.Backspace();
-        manager.Backspace();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        box.Buffer.Backspace();
+        box.Buffer.Backspace();
+        box.Buffer.Backspace();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
 
-        manager.InsertInherit("xy".AsSpan(), f18);
-        Assert.Equal("xy", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 18f, 18f);
+        box.Buffer.InsertInherit("xy".AsSpan(), f18);
+        Assert.Equal("xy", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 18f, 18f);
 
-        manager.Undo();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal("abc", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 14f, 14f, 14f);
+        box.Buffer.Undo();
+        Assert.Equal("abc", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 14f, 14f, 14f);
 
-        manager.Redo();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        box.Buffer.Redo();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
 
-        manager.Redo();
-        Assert.Equal("xy", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 18f, 18f);
+        box.Buffer.Redo();
+        Assert.Equal("xy", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 18f, 18f);
     }
 
     [Fact]
     public void InsertInherit_And_PasteInherit_WithNullFallback_ThrowsOnEmptyAndSucceedsOnNonEmpty()
     {
-        var empty = new TextManager(300f);
+        var emptyBox = new TextBox(0f, 0f, 300f, 400f);
 
-        var charEx = Assert.Throws<InvalidOperationException>(() => empty.InsertInherit('a', null!));
+        var charEx = Assert.Throws<InvalidOperationException>(() => emptyBox.Buffer.InsertInherit('a', null!));
         Assert.Contains("fallbackFormat", charEx.Message);
-        var spanEx = Assert.Throws<InvalidOperationException>(() => empty.InsertInherit("abc".AsSpan(), null!));
+        var spanEx = Assert.Throws<InvalidOperationException>(() => emptyBox.Buffer.InsertInherit("abc".AsSpan(), null!));
         Assert.Contains("fallbackFormat", spanEx.Message);
-        var pasteEx = Assert.Throws<InvalidOperationException>(() => empty.PasteInherit("abc".AsSpan(), null!));
+        var pasteEx = Assert.Throws<InvalidOperationException>(() => emptyBox.Buffer.PasteInherit("abc".AsSpan(), null!));
         Assert.Contains("fallbackFormat", pasteEx.Message);
 
-        Assert.Equal(string.Empty, TextSerializer.Serialize(empty));
-        Assert.Equal(0f, empty.Height);
+        Assert.Equal(string.Empty, TextSerializer.Serialize(emptyBox.Content));
+        Assert.Equal(0f, emptyBox.ContentHeight);
 
-        empty.InsertInherit(ReadOnlySpan<char>.Empty, null!);
-        empty.PasteInherit(ReadOnlySpan<char>.Empty, null!);
-        Assert.Equal(string.Empty, TextSerializer.Serialize(empty));
+        emptyBox.Buffer.InsertInherit(ReadOnlySpan<char>.Empty, null!);
+        emptyBox.Buffer.PasteInherit(ReadOnlySpan<char>.Empty, null!);
+        Assert.Equal(string.Empty, TextSerializer.Serialize(emptyBox.Content));
 
-        var nonEmpty = CreateFormattedManager("AB", 12f, 16f);
-        nonEmpty.InsertInherit("C".AsSpan(), null!);
-        nonEmpty.PasteInherit("D".AsSpan(), null!);
+        var nonEmptyBox = CreateFormattedBox("AB", 12f, 16f);
+        nonEmptyBox.Buffer.InsertInherit("C".AsSpan(), null!);
+        nonEmptyBox.Buffer.PasteInherit("D".AsSpan(), null!);
 
-        Assert.Equal("ABCD", TextSerializer.Serialize(nonEmpty));
-        AssertCharWidths(nonEmpty, 12f, 16f, 16f, 16f);
+        Assert.Equal("ABCD", TextSerializer.Serialize(nonEmptyBox.Content));
+        AssertCharWidths(nonEmptyBox, 12f, 16f, 16f, 16f);
     }
 
     [Fact]
     public void InsertInherit_OverPartialAndFullSelection_PreservesLeadingFormatAtomically()
     {
-        var partial = CreateFormattedManager(
+        var partialBox = CreateFormattedBox(
             "Hello World",
             10f, 10f, 10f, 10f, 10f, 10f, 20f, 20f, 20f, 20f, 20f);
-        partial.UpdateCaret(6, 5, toLeft: false); // "World"
-        partial.InsertInherit("X".AsSpan(), null!);
+        partialBox.Buffer.UpdateCaret(6, 5, toLeft: false); // "World"
+        partialBox.Buffer.InsertInherit("X".AsSpan(), null!);
 
-        Assert.Equal("Hello X", TextSerializer.Serialize(partial));
-        AssertCharWidths(partial, 10f, 10f, 10f, 10f, 10f, 10f, 20f);
+        Assert.Equal("Hello X", TextSerializer.Serialize(partialBox.Content));
+        AssertCharWidths(partialBox, 10f, 10f, 10f, 10f, 10f, 10f, 20f);
 
-        partial.Undo();
-        Assert.Equal("Hello World", TextSerializer.Serialize(partial));
-        AssertCharWidths(partial, 10f, 10f, 10f, 10f, 10f, 10f, 20f, 20f, 20f, 20f, 20f);
+        partialBox.Buffer.Undo();
+        Assert.Equal("Hello World", TextSerializer.Serialize(partialBox.Content));
+        AssertCharWidths(partialBox, 10f, 10f, 10f, 10f, 10f, 10f, 20f, 20f, 20f, 20f, 20f);
 
-        partial.Redo();
-        Assert.Equal("Hello X", TextSerializer.Serialize(partial));
-        AssertCharWidths(partial, 10f, 10f, 10f, 10f, 10f, 10f, 20f);
+        partialBox.Buffer.Redo();
+        Assert.Equal("Hello X", TextSerializer.Serialize(partialBox.Content));
+        AssertCharWidths(partialBox, 10f, 10f, 10f, 10f, 10f, 10f, 20f);
 
-        var full = CreateFormattedManager("AB", 20f, 12f);
-        full.UpdateCaret(0, 2, toLeft: false);
-        full.InsertInherit("XY".AsSpan(), null!);
+        var fullBox = CreateFormattedBox("AB", 20f, 12f);
+        fullBox.Buffer.UpdateCaret(0, 2, toLeft: false);
+        fullBox.Buffer.InsertInherit("XY".AsSpan(), null!);
 
-        Assert.Equal("XY", TextSerializer.Serialize(full));
-        AssertCharWidths(full, 20f, 20f);
+        Assert.Equal("XY", TextSerializer.Serialize(fullBox.Content));
+        AssertCharWidths(fullBox, 20f, 20f);
 
-        full.Undo();
-        Assert.Equal("AB", TextSerializer.Serialize(full));
-        AssertCharWidths(full, 20f, 12f);
+        fullBox.Buffer.Undo();
+        Assert.Equal("AB", TextSerializer.Serialize(fullBox.Content));
+        AssertCharWidths(fullBox, 20f, 12f);
 
-        full.Redo();
-        Assert.Equal("XY", TextSerializer.Serialize(full));
-        AssertCharWidths(full, 20f, 20f);
+        fullBox.Buffer.Redo();
+        Assert.Equal("XY", TextSerializer.Serialize(fullBox.Content));
+        AssertCharWidths(fullBox, 20f, 20f);
 
-        full.UpdateCaret(0, 2, toLeft: false);
-        full.InsertInherit(ReadOnlySpan<char>.Empty, null!);
-        Assert.Equal(string.Empty, TextSerializer.Serialize(full));
+        fullBox.Buffer.UpdateCaret(0, 2, toLeft: false);
+        fullBox.Buffer.InsertInherit(ReadOnlySpan<char>.Empty, null!);
+        Assert.Equal(string.Empty, TextSerializer.Serialize(fullBox.Content));
 
-        full.Undo();
-        Assert.Equal("XY", TextSerializer.Serialize(full));
-        AssertCharWidths(full, 20f, 20f);
+        fullBox.Buffer.Undo();
+        Assert.Equal("XY", TextSerializer.Serialize(fullBox.Content));
+        AssertCharWidths(fullBox, 20f, 20f);
     }
 
     [Fact]
@@ -873,38 +875,38 @@ public class TextEditingTests
     {
         var f16 = new TestMeasurableFormat(charWidth: 16f);
         var f24 = new TestMeasurableFormat(charWidth: 24f);
-        var manager = new TextManager(300f);
+        var box = new TextBox(0f, 0f, 300f, 400f);
 
-        Assert.Throws<ArgumentNullException>(() => manager.Insert('a', null!));
-        Assert.Throws<ArgumentNullException>(() => manager.Insert(ReadOnlySpan<char>.Empty, (IFormat)null!));
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        Assert.Throws<ArgumentNullException>(() => box.Buffer.Insert('a', null!));
+        Assert.Throws<ArgumentNullException>(() => box.Buffer.Insert(ReadOnlySpan<char>.Empty, (IFormat)null!));
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
 
-        manager.Insert('a', f16);
-        manager.Insert("bc".AsSpan(), f24);
-        Assert.Equal("abc", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f, 24f, 24f);
+        box.Buffer.Insert('a', f16);
+        box.Buffer.Insert("bc".AsSpan(), f24);
+        Assert.Equal("abc", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f, 24f, 24f);
 
-        manager.UpdateCaret(1, 2, toLeft: false); // "bc"
-        manager.Insert("XY".AsSpan(), f16);
-        Assert.Equal("aXY", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f, 16f, 16f);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false); // "bc"
+        box.Buffer.Insert("XY".AsSpan(), f16);
+        Assert.Equal("aXY", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f, 16f, 16f);
 
-        manager.Undo();
-        Assert.Equal("abc", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f, 24f, 24f);
+        box.Buffer.Undo();
+        Assert.Equal("abc", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f, 24f, 24f);
 
-        manager.Redo();
-        Assert.Equal("aXY", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f, 16f, 16f);
+        box.Buffer.Redo();
+        Assert.Equal("aXY", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f, 16f, 16f);
 
-        manager.UpdateCaret(1, 1, toLeft: false); // "X"
-        manager.Insert(ReadOnlySpan<char>.Empty, f24);
-        Assert.Equal("aY", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f, 16f);
+        box.Buffer.UpdateCaret(1, 1, toLeft: false); // "X"
+        box.Buffer.Insert(ReadOnlySpan<char>.Empty, f24);
+        Assert.Equal("aY", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f, 16f);
 
-        manager.Undo();
-        Assert.Equal("aXY", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f, 16f, 16f);
+        box.Buffer.Undo();
+        Assert.Equal("aXY", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f, 16f, 16f);
     }
 
     [Fact]
@@ -912,140 +914,140 @@ public class TextEditingTests
     {
         var f16 = new TestMeasurableFormat(charWidth: 16f);
         var f24 = new TestMeasurableFormat(charWidth: 24f);
-        var manager = new TextManager(300f);
+        var box = new TextBox(0f, 0f, 300f, 400f);
 
-        manager.Paste("A".AsSpan(), f16);
-        manager.Paste("BC".AsSpan(), new FormatPiece[] { new(f16, 1), new(f24, 1) });
-        Assert.Equal("ABC", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f, 16f, 24f);
+        box.Buffer.Paste("A".AsSpan(), f16);
+        box.Buffer.Paste("BC".AsSpan(), new FormatPiece[] { new(f16, 1), new(f24, 1) });
+        Assert.Equal("ABC", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f, 16f, 24f);
 
-        manager.Undo();
-        Assert.Equal("A", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f);
+        box.Buffer.Undo();
+        Assert.Equal("A", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f);
 
-        manager.Undo();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
 
-        manager.Redo();
-        Assert.Equal("A", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f);
+        box.Buffer.Redo();
+        Assert.Equal("A", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f);
 
-        manager.Redo();
-        Assert.Equal("ABC", TextSerializer.Serialize(manager));
-        AssertCharWidths(manager, 16f, 16f, 24f);
+        box.Buffer.Redo();
+        Assert.Equal("ABC", TextSerializer.Serialize(box.Content));
+        AssertCharWidths(box, 16f, 16f, 24f);
     }
 
     [Fact]
     public void Insert_ReplacingSelectionWithMultilineText_UpdatesDocumentAndSupportsUndoRedo()
     {
-        var single = CreateFormattedManager("ABCDE", 10f, 10f, 10f, 10f, 10f);
-        single.UpdateCaret(1, 2, toLeft: false); // "BC"
-        single.Insert("\n".AsSpan(), new TestMeasurableFormat(charWidth: 12f));
+        var singleBox = CreateFormattedBox("ABCDE", 10f, 10f, 10f, 10f, 10f);
+        singleBox.Buffer.UpdateCaret(1, 2, toLeft: false); // "BC"
+        singleBox.Buffer.Insert("\n".AsSpan(), new TestMeasurableFormat(charWidth: 12f));
 
-        Assert.Equal("A\nDE", TextSerializer.Serialize(single));
-        Assert.Equal(40f, single.Height);
-        Assert.Equal(0f, single.GetCharRect(0).Y);
-        Assert.Equal(20f, single.GetCharRect(2).Y);
-        Assert.Equal(0f, single.GetCharRect(2).X);
+        Assert.Equal("A\nDE", TextSerializer.Serialize(singleBox.Content));
+        Assert.Equal(40f, singleBox.ContentHeight);
+        Assert.Equal(0f, singleBox.GetCharRect(0).Y);
+        Assert.Equal(20f, singleBox.GetCharRect(2).Y);
+        Assert.Equal(0f, singleBox.GetCharRect(2).X);
 
-        single.Undo();
-        Assert.Equal("ABCDE", TextSerializer.Serialize(single));
-        Assert.Equal(20f, single.Height);
+        singleBox.Buffer.Undo();
+        Assert.Equal("ABCDE", TextSerializer.Serialize(singleBox.Content));
+        Assert.Equal(20f, singleBox.ContentHeight);
 
-        single.Redo();
-        Assert.Equal("A\nDE", TextSerializer.Serialize(single));
-        Assert.Equal(40f, single.Height);
+        singleBox.Buffer.Redo();
+        Assert.Equal("A\nDE", TextSerializer.Serialize(singleBox.Content));
+        Assert.Equal(40f, singleBox.ContentHeight);
 
-        var multi = CreateFormattedManager("AB\nCD", 10f, 10f, 10f, 10f, 10f);
-        multi.UpdateCaret(1, 3, toLeft: false); // "B\nC"
-        multi.Insert("X\nY\nZ".AsSpan(), new TestMeasurableFormat(charWidth: 10f));
+        var multiBox = CreateFormattedBox("AB\nCD", 10f, 10f, 10f, 10f, 10f);
+        multiBox.Buffer.UpdateCaret(1, 3, toLeft: false); // "B\nC"
+        multiBox.Buffer.Insert("X\nY\nZ".AsSpan(), new TestMeasurableFormat(charWidth: 10f));
 
-        Assert.Equal("AX\nY\nZD", TextSerializer.Serialize(multi));
-        Assert.Equal(60f, multi.Height);
+        Assert.Equal("AX\nY\nZD", TextSerializer.Serialize(multiBox.Content));
+        Assert.Equal(60f, multiBox.ContentHeight);
 
-        multi.Undo();
-        Assert.Equal("AB\nCD", TextSerializer.Serialize(multi));
-        Assert.Equal(40f, multi.Height);
+        multiBox.Buffer.Undo();
+        Assert.Equal("AB\nCD", TextSerializer.Serialize(multiBox.Content));
+        Assert.Equal(40f, multiBox.ContentHeight);
 
-        multi.Redo();
-        Assert.Equal("AX\nY\nZD", TextSerializer.Serialize(multi));
-        Assert.Equal(60f, multi.Height);
+        multiBox.Buffer.Redo();
+        Assert.Equal("AX\nY\nZD", TextSerializer.Serialize(multiBox.Content));
+        Assert.Equal(60f, multiBox.ContentHeight);
 
-        var inheritMulti = CreateFormattedManager("ABCDE", 10f, 15f, 15f, 10f, 10f);
-        inheritMulti.UpdateCaret(1, 2, toLeft: false); // "BC"
-        inheritMulti.InsertInherit("X\nY".AsSpan(), null!);
+        var inheritMultiBox = CreateFormattedBox("ABCDE", 10f, 15f, 15f, 10f, 10f);
+        inheritMultiBox.Buffer.UpdateCaret(1, 2, toLeft: false); // "BC"
+        inheritMultiBox.Buffer.InsertInherit("X\nY".AsSpan(), null!);
 
-        Assert.Equal("AX\nYDE", TextSerializer.Serialize(inheritMulti));
-        Assert.Equal(40f, inheritMulti.Height);
-        Assert.Equal(15f, inheritMulti.GetCharRect(1).Width);
-        Assert.Equal(15f, inheritMulti.GetCharRect(3).Width);
+        Assert.Equal("AX\nYDE", TextSerializer.Serialize(inheritMultiBox.Content));
+        Assert.Equal(40f, inheritMultiBox.ContentHeight);
+        Assert.Equal(15f, inheritMultiBox.GetCharRect(1).Width);
+        Assert.Equal(15f, inheritMultiBox.GetCharRect(3).Width);
 
-        inheritMulti.Undo();
-        Assert.Equal("ABCDE", TextSerializer.Serialize(inheritMulti));
-        Assert.Equal(20f, inheritMulti.Height);
-        AssertCharWidths(inheritMulti, 10f, 15f, 15f, 10f, 10f);
+        inheritMultiBox.Buffer.Undo();
+        Assert.Equal("ABCDE", TextSerializer.Serialize(inheritMultiBox.Content));
+        Assert.Equal(20f, inheritMultiBox.ContentHeight);
+        AssertCharWidths(inheritMultiBox, 10f, 15f, 15f, 10f, 10f);
 
-        inheritMulti.Redo();
-        Assert.Equal("AX\nYDE", TextSerializer.Serialize(inheritMulti));
-        Assert.Equal(40f, inheritMulti.Height);
-        Assert.Equal(15f, inheritMulti.GetCharRect(1).Width);
-        Assert.Equal(15f, inheritMulti.GetCharRect(3).Width);
+        inheritMultiBox.Buffer.Redo();
+        Assert.Equal("AX\nYDE", TextSerializer.Serialize(inheritMultiBox.Content));
+        Assert.Equal(40f, inheritMultiBox.ContentHeight);
+        Assert.Equal(15f, inheritMultiBox.GetCharRect(1).Width);
+        Assert.Equal(15f, inheritMultiBox.GetCharRect(3).Width);
     }
 
     [Fact]
     public void UpdateCaret_ValidBoundaryRanges_UpdatesPositionAndDirection()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 10f, 10f, 10f);
+        var box = CreateFormattedBox("ABCD", 10f, 10f, 10f, 10f);
 
-        manager.UpdateCaret(0, 0, toLeft: false);
-        var startLtr = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.UpdateCaret(0, 0, toLeft: false);
+        var startLtr = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(0f, startLtr.X);
         Assert.Equal(0f, startLtr.Width);
 
-        manager.UpdateCaret(0, 0, toLeft: true);
-        var startRtl = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.UpdateCaret(0, 0, toLeft: true);
+        var startRtl = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(0f, startRtl.X);
         Assert.Equal(0f, startRtl.Width);
 
-        manager.UpdateCaret(4, 0, toLeft: false);
-        var endLtr = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.UpdateCaret(4, 0, toLeft: false);
+        var endLtr = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(40f, endLtr.X);
         Assert.Equal(0f, endLtr.Width);
 
-        manager.UpdateCaret(4, 0, toLeft: true);
-        var endRtl = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.UpdateCaret(4, 0, toLeft: true);
+        var endRtl = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(40f, endRtl.X);
         Assert.Equal(0f, endRtl.Width);
 
-        manager.UpdateCaret(0, 4, toLeft: false);
-        var fullLtr = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.UpdateCaret(0, 4, toLeft: false);
+        var fullLtr = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(0f, fullLtr.X);
         Assert.Equal(40f, fullLtr.Width);
 
-        manager.ExtendCaretLeft();
-        var shrunkLtr = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.ExtendCaretLeft();
+        var shrunkLtr = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(0f, shrunkLtr.X);
         Assert.Equal(30f, shrunkLtr.Width);
 
-        manager.UpdateCaret(4, 4, toLeft: true);
-        var fullRtl = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.UpdateCaret(4, 4, toLeft: true);
+        var fullRtl = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(0f, fullRtl.X);
         Assert.Equal(40f, fullRtl.Width);
 
-        manager.ExtendCaretRight();
-        var shrunkRtl = Assert.Single(CollectSelectionRects(manager));
+        box.Buffer.ExtendCaretRight();
+        var shrunkRtl = Assert.Single(CollectSelectionRects(box));
         Assert.Equal(10f, shrunkRtl.X);
         Assert.Equal(30f, shrunkRtl.Width);
 
-        var empty = new TextManager(300f);
+        var emptyBox = new TextBox(0f, 0f, 300f, 400f);
 
-        empty.UpdateCaret(0, 0, toLeft: false);
-        var emptyLtr = Assert.Single(CollectSelectionRects(empty));
+        emptyBox.Buffer.UpdateCaret(0, 0, toLeft: false);
+        var emptyLtr = Assert.Single(CollectSelectionRects(emptyBox));
         Assert.Equal(0f, emptyLtr.X);
         Assert.Equal(0f, emptyLtr.Width);
 
-        empty.UpdateCaret(0, 0, toLeft: true);
-        var emptyRtl = Assert.Single(CollectSelectionRects(empty));
+        emptyBox.Buffer.UpdateCaret(0, 0, toLeft: true);
+        var emptyRtl = Assert.Single(CollectSelectionRects(emptyBox));
         Assert.Equal(0f, emptyRtl.X);
         Assert.Equal(0f, emptyRtl.Width);
     }
@@ -1053,67 +1055,82 @@ public class TextEditingTests
     [Fact]
     public void UpdateCaret_OutOfRangeArguments_ThrowWithoutMutatingCaretOrUndoCoalescing()
     {
-        var manager = CreateFormattedManager("ABCD", 10f, 10f, 10f, 10f);
+        var box = CreateFormattedBox("ABCD", 10f, 10f, 10f, 10f);
 
-        AssertStartOutOfRange(manager, -1, 0, toLeft: false);
-        AssertStartOutOfRange(manager, -1, 0, toLeft: true);
-        AssertStartOutOfRange(manager, 5, 0, toLeft: false);
-        AssertStartOutOfRange(manager, 5, 0, toLeft: true);
-        AssertStartOutOfRange(manager, int.MinValue, 0, toLeft: false);
-        AssertStartOutOfRange(manager, int.MaxValue, 0, toLeft: false);
-        AssertStartOutOfRange(manager, -1, -1, toLeft: false);
+        AssertStartOutOfRange(box, -1, 0, toLeft: false);
+        AssertStartOutOfRange(box, -1, 0, toLeft: true);
+        AssertStartOutOfRange(box, 5, 0, toLeft: false);
+        AssertStartOutOfRange(box, 5, 0, toLeft: true);
+        AssertStartOutOfRange(box, int.MinValue, 0, toLeft: false);
+        AssertStartOutOfRange(box, int.MaxValue, 0, toLeft: false);
+        AssertStartOutOfRange(box, -1, -1, toLeft: false);
 
-        AssertLengthOutOfRange(manager, 2, -1, toLeft: false);
-        AssertLengthOutOfRange(manager, 2, -1, toLeft: true);
-        AssertLengthOutOfRange(manager, 2, int.MinValue, toLeft: false);
-        AssertLengthOutOfRange(manager, 2, int.MinValue, toLeft: true);
-        AssertLengthOutOfRange(manager, 2, 3, toLeft: false);
-        AssertLengthOutOfRange(manager, 4, 1, toLeft: false);
-        AssertLengthOutOfRange(manager, 2, 3, toLeft: true);
-        AssertLengthOutOfRange(manager, 0, 1, toLeft: true);
-        AssertLengthOutOfRange(manager, 0, int.MaxValue, toLeft: false);
-        AssertLengthOutOfRange(manager, 2, int.MaxValue, toLeft: false);
-        AssertLengthOutOfRange(manager, 4, int.MaxValue, toLeft: true);
-        AssertLengthOutOfRange(manager, 2, int.MaxValue, toLeft: true);
+        AssertLengthOutOfRange(box, 2, -1, toLeft: false);
+        AssertLengthOutOfRange(box, 2, -1, toLeft: true);
+        AssertLengthOutOfRange(box, 2, int.MinValue, toLeft: false);
+        AssertLengthOutOfRange(box, 2, int.MinValue, toLeft: true);
+        AssertLengthOutOfRange(box, 2, 3, toLeft: false);
+        AssertLengthOutOfRange(box, 4, 1, toLeft: false);
+        AssertLengthOutOfRange(box, 2, 3, toLeft: true);
+        AssertLengthOutOfRange(box, 0, 1, toLeft: true);
+        AssertLengthOutOfRange(box, 0, int.MaxValue, toLeft: false);
+        AssertLengthOutOfRange(box, 2, int.MaxValue, toLeft: false);
+        AssertLengthOutOfRange(box, 4, int.MaxValue, toLeft: true);
+        AssertLengthOutOfRange(box, 2, int.MaxValue, toLeft: true);
 
-        var empty = new TextManager(300f);
-        AssertStartOutOfRange(empty, -1, 0, toLeft: false);
-        AssertStartOutOfRange(empty, 1, 0, toLeft: false);
-        AssertLengthOutOfRange(empty, 0, 1, toLeft: false);
-        AssertLengthOutOfRange(empty, 0, 1, toLeft: true);
-        AssertLengthOutOfRange(empty, 0, -1, toLeft: false);
-        AssertLengthOutOfRange(empty, 0, int.MaxValue, toLeft: false);
-        AssertLengthOutOfRange(empty, 0, int.MinValue, toLeft: true);
+        var emptyStorage = new SourceBuffer();
+        var empty = new TextManager(emptyStorage);
+        AssertStartOutOfRange((emptyStorage, empty), -1, 0, toLeft: false);
+        AssertStartOutOfRange((emptyStorage, empty), 1, 0, toLeft: false);
+        AssertLengthOutOfRange((emptyStorage, empty), 0, 1, toLeft: false);
+        AssertLengthOutOfRange((emptyStorage, empty), 0, 1, toLeft: true);
+        AssertLengthOutOfRange((emptyStorage, empty), 0, -1, toLeft: false);
+        AssertLengthOutOfRange((emptyStorage, empty), 0, int.MaxValue, toLeft: false);
+        AssertLengthOutOfRange((emptyStorage, empty), 0, int.MinValue, toLeft: true);
 
-        var preserved = CreateFormattedManager("AB", 10f, 10f);
-        preserved.UpdateCaret(1, 1, toLeft: false);
-        Assert.Throws<ArgumentOutOfRangeException>(() => preserved.UpdateCaret(99, 0, toLeft: false));
-        Assert.Throws<ArgumentOutOfRangeException>(() => preserved.UpdateCaret(1, -1, toLeft: true));
-        var preservedRect = Assert.Single(CollectSelectionRects(preserved));
+        var preservedBox = CreateFormattedBox("AB", 10f, 10f);
+        preservedBox.Buffer.UpdateCaret(1, 1, toLeft: false);
+        Assert.Throws<ArgumentOutOfRangeException>(() => preservedBox.Buffer.UpdateCaret(99, 0, toLeft: false));
+        Assert.Throws<ArgumentOutOfRangeException>(() => preservedBox.Buffer.UpdateCaret(1, -1, toLeft: true));
+        var preservedRect = Assert.Single(CollectSelectionRects(preservedBox));
         Assert.Equal(10f, preservedRect.X);
         Assert.Equal(10f, preservedRect.Width);
 
-        var coalescing = new TextManager(300f);
+        var coalescingStorage = new SourceBuffer();
+        var coalescing = new TextManager(coalescingStorage);
         coalescing.Insert('A', DefaultTestFormat);
         Assert.Throws<ArgumentOutOfRangeException>(() => coalescing.UpdateCaret(-1, 0, toLeft: false));
         Assert.Throws<ArgumentOutOfRangeException>(() => coalescing.UpdateCaret(1, 1, toLeft: false));
         Assert.Throws<ArgumentOutOfRangeException>(() => coalescing.UpdateCaret(1, -1, toLeft: true));
         coalescing.Insert('B', DefaultTestFormat);
 
-        Assert.Equal("AB", TextSerializer.Serialize(coalescing));
+        Assert.Equal("AB", TextSerializer.Serialize(coalescingStorage));
         coalescing.Undo();
-        Assert.Equal(string.Empty, TextSerializer.Serialize(coalescing));
+        Assert.Equal(string.Empty, TextSerializer.Serialize(coalescingStorage));
 
-        static void AssertStartOutOfRange(TextManager target, int start, int length, bool toLeft)
+        static void AssertStartOutOfRange(object target, int start, int length, bool toLeft)
         {
-            var ex = Assert.Throws<ArgumentOutOfRangeException>(() => target.UpdateCaret(start, length, toLeft));
+            var ex = Assert.Throws<ArgumentOutOfRangeException>(() => InvokeUpdateCaret(target, start, length, toLeft));
             Assert.Equal("start", ex.ParamName);
         }
 
-        static void AssertLengthOutOfRange(TextManager target, int start, int length, bool toLeft)
+        static void AssertLengthOutOfRange(object target, int start, int length, bool toLeft)
         {
-            var ex = Assert.Throws<ArgumentOutOfRangeException>(() => target.UpdateCaret(start, length, toLeft));
+            var ex = Assert.Throws<ArgumentOutOfRangeException>(() => InvokeUpdateCaret(target, start, length, toLeft));
             Assert.Equal("length", ex.ParamName);
+        }
+
+        static void InvokeUpdateCaret(object target, int start, int length, bool toLeft)
+        {
+            switch (target)
+            {
+                case TextBox tb:
+                    tb.Buffer.UpdateCaret(start, length, toLeft);
+                    break;
+                case ValueTuple<SourceBuffer, TextManager> pair:
+                    pair.Item2.UpdateCaret(start, length, toLeft);
+                    break;
+            }
         }
     }
 
@@ -1153,40 +1170,40 @@ public class TextEditingTests
         void VerifyEdit(string initial, int caretStart, int deleteLength, string insert, string expected)
         {
             var tree = new FormatTree(new FormatPiece(format, initial.Length));
-            var manager = new TextManager(initial, tree, width: 50f);
-            manager.UpdateCaret(caretStart, deleteLength, toLeft: false, snapToGrapheme: false);
+            var box = new TextBox(0f, 0f, width: 50f, height: 400f, initial, tree);
+            box.Buffer.UpdateCaret(caretStart, deleteLength, toLeft: false, snapToGrapheme: false);
 
             if (insert.Length == 0)
             {
-                manager.Delete();
+                box.Buffer.Delete();
             }
             else
             {
-                manager.Insert(insert.AsSpan(), format);
+                box.Buffer.Insert(insert.AsSpan(), format);
             }
 
-            Assert.Equal(expected, TextSerializer.Serialize(manager));
-            AssertMatchesFreshBuild(manager);
+            Assert.Equal(expected, TextSerializer.Serialize(box.Content));
+            AssertMatchesFreshBuild(box);
 
-            manager.Undo();
-            Assert.Equal(initial, TextSerializer.Serialize(manager));
-            AssertMatchesFreshBuild(manager);
+            box.Buffer.Undo();
+            Assert.Equal(initial, TextSerializer.Serialize(box.Content));
+            AssertMatchesFreshBuild(box);
 
-            manager.Redo();
-            Assert.Equal(expected, TextSerializer.Serialize(manager));
-            AssertMatchesFreshBuild(manager);
+            box.Buffer.Redo();
+            Assert.Equal(expected, TextSerializer.Serialize(box.Content));
+            AssertMatchesFreshBuild(box);
         }
 
-        static void AssertMatchesFreshBuild(TextManager manager)
+        static void AssertMatchesFreshBuild(TextBox box)
         {
-            var expectedText = TextSerializer.Serialize(manager);
+            var expectedText = TextSerializer.Serialize(box.Content);
             var freshTree = new FormatTree(new FormatPiece(new TestMeasurableFormat(charWidth: 10f), expectedText.Length));
-            var fresh = new TextManager(expectedText, freshTree, width: 50f);
+            var fresh = new TextBox(0f, 0f, width: 50f, height: 400f, expectedText, freshTree);
 
-            Assert.Equal(fresh.Height, manager.Height);
+            Assert.Equal(fresh.ContentHeight, box.ContentHeight);
             for (var i = 0; i <= expectedText.Length; i++)
             {
-                var actualRect = manager.GetCharRect(i);
+                var actualRect = box.GetCharRect(i);
                 var expectedRect = fresh.GetCharRect(i);
                 Assert.Equal(expectedRect.X, actualRect.X);
                 Assert.Equal(expectedRect.Y, actualRect.Y);
@@ -1201,22 +1218,22 @@ public class TextEditingTests
     {
         var format = new TestMeasurableFormat(charWidth: 10f);
         var initial = "A\tB\0C\u0085D";
-        var manager = new TextManager(initial, new FormatTree(new FormatPiece(format, initial.Length)), width: 200f);
+        var box = new TextBox(0f, 0f, width: 200f, height: 400f, initial, new FormatTree(new FormatPiece(format, initial.Length)));
 
-        Assert.Equal(initial, TextSerializer.Serialize(manager));
-        Assert.Equal(70f, manager.GetCharRect(7).X);
+        Assert.Equal(initial, TextSerializer.Serialize(box.Content));
+        Assert.Equal(70f, box.GetCharRect(7).X);
 
-        manager.UpdateCaret(1, 2, toLeft: false); // "\tB"
-        var rects = CollectSelectionRects(manager);
+        box.Buffer.UpdateCaret(1, 2, toLeft: false); // "\tB"
+        var rects = CollectSelectionRects(box);
         var selRect = Assert.Single(rects);
         Assert.Equal(10f, selRect.X);
         Assert.Equal(20f, selRect.Width);
 
-        manager.Insert("\t".AsSpan(), format);
-        Assert.Equal("A\t\0C\u0085D", TextSerializer.Serialize(manager));
+        box.Buffer.Insert("\t".AsSpan(), format);
+        Assert.Equal("A\t\0C\u0085D", TextSerializer.Serialize(box.Content));
 
-        manager.Undo();
-        Assert.Equal(initial, TextSerializer.Serialize(manager));
+        box.Buffer.Undo();
+        Assert.Equal(initial, TextSerializer.Serialize(box.Content));
     }
 
     [Fact]
@@ -1224,37 +1241,47 @@ public class TextEditingTests
     {
         var format = new TestMeasurableFormat(charWidth: 10f);
         var box = new TextBox(0f, 0f, 200f, 100f, "ABCD", new FormatTree(new FormatPiece(format, 4)));
-        var manager = box.Buffer;
 
-        Assert.Equal(new Caret(4, 0), manager.Caret);
-        Assert.Equal(manager.Caret, box.Caret);
+        Assert.Equal(new Caret(4, 0), box.Caret);
 
         // Pointer selection (right-to-left)
         box.UpdateCaret(35f, 5f, 12f, 5f);
         Assert.Equal(new Caret(3, -2), box.Caret);
 
         // Move + Undo + Redo preserve Caret state
-        manager.Move(0);
-        Assert.Equal(new Caret(2, -2), manager.Caret);
-        Assert.Equal(manager.Caret, box.Caret);
+        box.Buffer.Move(0);
+        Assert.Equal(new Caret(2, -2), box.Caret);
 
-        manager.Undo();
+        box.Buffer.Undo();
         Assert.Equal(new Caret(3, -2), box.Caret);
 
-        manager.Redo();
+        box.Buffer.Redo();
         Assert.Equal(new Caret(2, -2), box.Caret);
 
         // Edit collapses Caret at post-insert index
-        manager.Insert("Z".AsSpan(), format);
-        Assert.Equal(new Caret(1, 0), manager.Caret);
-        Assert.Equal("ZAD", TextSerializer.Serialize(manager));
+        box.Buffer.Insert("Z".AsSpan(), format);
+        Assert.Equal(new Caret(1, 0), box.Caret);
+        Assert.Equal("ZAD", TextSerializer.Serialize(box.Content));
+
+        // Standalone TextManager tracks Caret identically
+        var storage = new SourceBuffer("ABCD", new FormatTree(new FormatPiece(format, 4)));
+        var manager = new TextManager(storage);
+        Assert.Equal(new Caret(4, 0), manager.Caret);
+        manager.UpdateCaret(3, 2, toLeft: true);
+        manager.Move(0);
+        Assert.Equal(new Caret(2, -2), manager.Caret);
+        manager.Undo();
+        Assert.Equal(new Caret(3, -2), manager.Caret);
+        manager.Redo();
+        Assert.Equal(new Caret(2, -2), manager.Caret);
     }
 
     [Fact]
     public void MergedEdits_AndMoveFollowedByInsert_RestoreCaretAfterOnRedo()
     {
         var format = new TestMeasurableFormat(charWidth: 10f);
-        var manager = new TextManager(200f);
+        var storage = new SourceBuffer();
+        var manager = new TextManager(storage);
 
         // Merged Insert: "a" + "b" + "c" -> Undo to 0, Redo to 3
         manager.Insert('a', format);
@@ -1263,23 +1290,23 @@ public class TextEditingTests
         Assert.Equal(new Caret(3, 0), manager.Caret);
         manager.Undo();
         Assert.Equal(new Caret(0, 0), manager.Caret);
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        Assert.Equal(string.Empty, TextSerializer.Serialize(storage));
         manager.Redo();
         Assert.Equal(new Caret(3, 0), manager.Caret);
-        Assert.Equal("abc", TextSerializer.Serialize(manager));
+        Assert.Equal("abc", TextSerializer.Serialize(storage));
 
         // Merged Backspace: remove 'c', then 'b' -> Undo to 3, Redo to 1
         manager.UpdateCaret(3, 0, toLeft: false);
         manager.Backspace();
         manager.Backspace();
         Assert.Equal(new Caret(1, 0), manager.Caret);
-        Assert.Equal("a", TextSerializer.Serialize(manager));
+        Assert.Equal("a", TextSerializer.Serialize(storage));
         manager.Undo();
         Assert.Equal(new Caret(3, 0), manager.Caret);
-        Assert.Equal("abc", TextSerializer.Serialize(manager));
+        Assert.Equal("abc", TextSerializer.Serialize(storage));
         manager.Redo();
         Assert.Equal(new Caret(1, 0), manager.Caret);
-        Assert.Equal("a", TextSerializer.Serialize(manager));
+        Assert.Equal("a", TextSerializer.Serialize(storage));
 
         // Merged Delete: from index 0, delete 'a', then 'b' -> Undo to 0, Redo to 0
         manager.UpdateCaret(0, 0, toLeft: false);
@@ -1288,13 +1315,13 @@ public class TextEditingTests
         manager.Delete();
         manager.Delete();
         Assert.Equal(new Caret(0, 0), manager.Caret);
-        Assert.Equal("a", TextSerializer.Serialize(manager));
+        Assert.Equal("a", TextSerializer.Serialize(storage));
         manager.Undo();
         Assert.Equal(new Caret(0, 0), manager.Caret);
-        Assert.Equal("bca", TextSerializer.Serialize(manager));
+        Assert.Equal("bca", TextSerializer.Serialize(storage));
         manager.Redo();
         Assert.Equal(new Caret(0, 0), manager.Caret);
-        Assert.Equal("a", TextSerializer.Serialize(manager));
+        Assert.Equal("a", TextSerializer.Serialize(storage));
 
         // Move followed by Insert does not coalesce
         manager.UpdateCaret(1, 0, toLeft: false);
@@ -1304,22 +1331,22 @@ public class TextEditingTests
         Assert.Equal(new Caret(2, 2), manager.Caret);
         manager.Insert("!".AsSpan(), format); // replaces "XY" -> "aZ!", caret at 3
         Assert.Equal(new Caret(3, 0), manager.Caret);
-        Assert.Equal("aZ!", TextSerializer.Serialize(manager));
+        Assert.Equal("aZ!", TextSerializer.Serialize(storage));
 
         manager.Undo();
         Assert.Equal(new Caret(2, 2), manager.Caret);
-        Assert.Equal("aZXY", TextSerializer.Serialize(manager));
+        Assert.Equal("aZXY", TextSerializer.Serialize(storage));
 
         manager.Undo();
         Assert.Equal(new Caret(1, 2), manager.Caret);
-        Assert.Equal("aXYZ", TextSerializer.Serialize(manager));
+        Assert.Equal("aXYZ", TextSerializer.Serialize(storage));
 
         manager.Redo();
         Assert.Equal(new Caret(2, 2), manager.Caret);
-        Assert.Equal("aZXY", TextSerializer.Serialize(manager));
+        Assert.Equal("aZXY", TextSerializer.Serialize(storage));
 
         manager.Redo();
         Assert.Equal(new Caret(3, 0), manager.Caret);
-        Assert.Equal("aZ!", TextSerializer.Serialize(manager));
+        Assert.Equal("aZ!", TextSerializer.Serialize(storage));
     }
 }

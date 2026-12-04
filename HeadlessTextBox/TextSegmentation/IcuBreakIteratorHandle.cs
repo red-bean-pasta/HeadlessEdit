@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Utils;
 
-namespace HeadlessTextBox.Positioning.WordBreaking;
+namespace HeadlessTextBox.TextSegmentation;
 
 internal sealed unsafe class IcuBreakIteratorHandle : SafeHandle
 {

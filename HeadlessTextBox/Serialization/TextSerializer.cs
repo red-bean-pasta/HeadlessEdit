@@ -26,9 +26,6 @@ public static class TextSerializer
             static (dest, source) => source.CopyTextTo(0, source.Length, dest));
     }
 
-    public static string Serialize(TextManager manager)
-    {
-        ArgumentNullException.ThrowIfNull(manager);
-        return Serialize(manager.Storage);
-    }
+    public static string Serialize(in SourceRef source)
+        => new(source.GetTextSpan());
 }

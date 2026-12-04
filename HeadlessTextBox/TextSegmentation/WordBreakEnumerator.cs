@@ -1,6 +1,6 @@
 using HeadlessTextBox.Utils;
 
-namespace HeadlessTextBox.Positioning.WordBreaking;
+namespace HeadlessTextBox.TextSegmentation;
 
 public readonly record struct WordBreakSegment(Slice Slice, int RuleStatus)
 {

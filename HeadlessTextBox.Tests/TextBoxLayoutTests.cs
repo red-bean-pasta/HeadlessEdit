@@ -45,10 +45,10 @@ public class TextBoxLayoutTests
         // at width 120px, it wraps into multiple lines
         var text = "Hello World Testing Wrapping";
         var box = CreateTextBox(text, width: 350f, height: 200f);
-        var singleLineHeight = box.Buffer.Height;
+        var singleLineHeight = box.ContentHeight;
 
         box.ChangeSize(120f, 200f);
-        var wrappedHeight = box.Buffer.Height;
+        var wrappedHeight = box.ContentHeight;
 
         Assert.True(wrappedHeight > singleLineHeight,
             $"Expected wrapped height ({wrappedHeight}) to exceed single-line height ({singleLineHeight}).");
@@ -90,7 +90,7 @@ public class TextBoxLayoutTests
     public void Scroll_ContentShorterThanViewport_ClampsToZeroWithoutThrowing()
     {
         var box = CreateTextBox("Single line", width: 200f, height: 100f, x: 0f, y: 0f);
-        Assert.True(box.Buffer.Height < box.Height);
+        Assert.True(box.ContentHeight < box.Height);
 
         box.Scroll(10f);
         Assert.Equal(0f, box.Scrolled);
@@ -178,7 +178,7 @@ public class TextBoxLayoutTests
     {
         var box = CreateTextBox("Header\n\nBody", width: 200f, height: 100f, x: 0f, y: 0f);
 
-        Assert.Equal(60f, box.Buffer.Height);
+        Assert.Equal(60f, box.ContentHeight);
 
         var glyphCount = 0;
         foreach (var _ in box.EnumerateInScope())
@@ -206,7 +206,7 @@ public class TextBoxLayoutTests
     {
         var box = CreateTextBox("Line 1\r\n\r\nLine 2", width: 200f, height: 100f, x: 0f, y: 0f);
 
-        Assert.Equal(60f, box.Buffer.Height);
+        Assert.Equal(60f, box.ContentHeight);
 
         var crRect = box.GetCharRect(6);
         Assert.Equal(60f, crRect.X);
@@ -243,7 +243,7 @@ public class TextBoxLayoutTests
         const string singleNewLine = "Line 1\n";
         var singleBox = CreateTextBox(singleNewLine, width: 200f, height: 100f, x: 0f, y: 0f);
 
-        Assert.Equal(40f, singleBox.Buffer.Height);
+        Assert.Equal(40f, singleBox.ContentHeight);
         var singleEndRect = singleBox.GetCharRect(singleNewLine.Length);
         Assert.Equal(0f, singleEndRect.X);
         Assert.Equal(20f, singleEndRect.Y);
@@ -253,7 +253,7 @@ public class TextBoxLayoutTests
         const string multiNewLine = "Line 1\nLine 2\n";
         var multiBox = CreateTextBox(multiNewLine, width: 200f, height: 100f, x: 0f, y: 0f);
 
-        Assert.Equal(60f, multiBox.Buffer.Height);
+        Assert.Equal(60f, multiBox.ContentHeight);
         var glyphCount = 0;
         foreach (var _ in multiBox.EnumerateInScope())
             glyphCount++;
@@ -270,7 +270,7 @@ public class TextBoxLayoutTests
     public void EmptyAndWhitespaceOnlyDocuments_SupportLayoutAndQueries()
     {
         var emptyBox = CreateTextBox(string.Empty, width: 200f, height: 100f, x: 0f, y: 0f);
-        Assert.Equal(0f, emptyBox.Buffer.Height);
+        Assert.Equal(0f, emptyBox.ContentHeight);
         Assert.False(TryGetFirstGlyph(emptyBox, out _));
 
         var emptyRect = emptyBox.GetCharRect(0);
@@ -286,7 +286,7 @@ public class TextBoxLayoutTests
         Assert.Equal(1, emptySelectionCount);
 
         var defaultEmptyBox = new TextBox(0f, 0f, 200f, 100f);
-        Assert.Equal(0f, defaultEmptyBox.Buffer.Height);
+        Assert.Equal(0f, defaultEmptyBox.ContentHeight);
         Assert.Equal(0f, defaultEmptyBox.GetCharRect(0).Height);
 
         var spaceBox = CreateTextBox("   ", width: 200f, height: 100f, x: 0f, y: 0f);
@@ -331,7 +331,10 @@ public class TextBoxLayoutTests
         Assert.Equal(40f, ys[1] - ys[0]);
 
         // Starting enumeration mid-document preserves the starting paragraph's document Y offset.
-        Assert.True(TryGetFirstGlyph(box.Buffer, startHeight: 40f, spanHeight: 20f, out var sliceGlyph));
+        var doc = Document.Build(
+            200f,
+            new SourceBuffer("A\n\nB", new FormatTree(new FormatPiece(new TestMeasurableFormat(10f), 4))));
+        Assert.True(TryGetFirstGlyph(doc, startHeight: 40f, spanHeight: 20f, out var sliceGlyph));
         Assert.Equal(ys[1], sliceGlyph.Y);
     }
 
@@ -439,34 +442,36 @@ public class TextBoxLayoutTests
     [Fact]
     public void EnumerateVisualGlyphs_HandlesFractionalStarts_OutOfBoundsStarts_LargeSpans_AndInvalidArgs()
     {
-        var box = CreateTextBox("A\n\nB", width: 200f, height: 100f, x: 0f, y: 0f);
+        var doc = Document.Build(
+            200f,
+            new SourceBuffer("A\n\nB", new FormatTree(new FormatPiece(new TestMeasurableFormat(10f), 4))));
 
-        Assert.True(TryGetFirstGlyph(box.Buffer, startHeight: 40f, spanHeight: 20f, out var exactGlyph));
+        Assert.True(TryGetFirstGlyph(doc, startHeight: 40f, spanHeight: 20f, out var exactGlyph));
         var exactY = exactGlyph.Y;
 
-        Assert.True(TryGetFirstGlyph(box.Buffer, startHeight: 40.3f, spanHeight: 20f, out var fractionalGlyph));
+        Assert.True(TryGetFirstGlyph(doc, startHeight: 40.3f, spanHeight: 20f, out var fractionalGlyph));
         Assert.Equal(exactY, fractionalGlyph.Y);
 
-        Assert.False(TryGetFirstGlyph(box.Buffer, startHeight: box.Buffer.Height + 10f, spanHeight: 20f, out _));
+        Assert.False(TryGetFirstGlyph(doc, startHeight: doc.SubTreeHeightY + 10f, spanHeight: 20f, out _));
 
-        Assert.Equal(2, CountVisualGlyphs(box.Buffer, 0f, float.MaxValue));
-        Assert.Equal(2, CountVisualGlyphs(box.Buffer, 0f, float.PositiveInfinity));
+        Assert.Equal(2, CountVisualGlyphs(doc, 0f, float.MaxValue));
+        Assert.Equal(2, CountVisualGlyphs(doc, 0f, float.PositiveInfinity));
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            _ = box.Buffer.EnumerateVisualGlyphs(startHeight: -1f, spanHeight: 10f);
+            _ = doc.SliceEnumerateVisualGlyphs(startHeight: -1f, spanHeight: 10f);
         });
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            _ = box.Buffer.EnumerateVisualGlyphs(startHeight: 0f, spanHeight: -1f);
+            _ = doc.SliceEnumerateVisualGlyphs(startHeight: 0f, spanHeight: -1f);
         });
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            _ = box.Buffer.EnumerateVisualGlyphs(startHeight: float.NaN, spanHeight: 10f);
+            _ = doc.SliceEnumerateVisualGlyphs(startHeight: float.NaN, spanHeight: 10f);
         });
         Assert.Throws<ArgumentOutOfRangeException>(() =>
         {
-            _ = box.Buffer.EnumerateVisualGlyphs(startHeight: 0f, spanHeight: float.NaN);
+            _ = doc.SliceEnumerateVisualGlyphs(startHeight: 0f, spanHeight: float.NaN);
         });
     }
 
@@ -573,12 +578,6 @@ public class TextBoxLayoutTests
                 _ = target.GetSelectionRects(start, length);
             });
             Assert.Equal("start", boxEx.ParamName);
-
-            var managerEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
-            {
-                _ = target.Buffer.GetSelectionRects(start, length);
-            });
-            Assert.Equal("start", managerEx.ParamName);
         }
 
         static void AssertLengthOutOfRange(TextBox target, int start, int length)
@@ -588,12 +587,6 @@ public class TextBoxLayoutTests
                 _ = target.GetSelectionRects(start, length);
             });
             Assert.Equal("length", boxEx.ParamName);
-
-            var managerEx = Assert.Throws<ArgumentOutOfRangeException>(() =>
-            {
-                _ = target.Buffer.GetSelectionRects(start, length);
-            });
-            Assert.Equal("length", managerEx.ParamName);
         }
 
         static void AssertDirectLengthOutOfRange(Document target, int start, int length)
@@ -614,10 +607,10 @@ public class TextBoxLayoutTests
         return rects;
     }
 
-    private static int CountVisualGlyphs(TextManager manager, float startHeight, float spanHeight)
+    private static int CountVisualGlyphs(Document document, float startHeight, float spanHeight)
     {
         var count = 0;
-        foreach (var _ in manager.EnumerateVisualGlyphs(startHeight, spanHeight))
+        foreach (var _ in document.SliceEnumerateVisualGlyphs(startHeight, spanHeight))
             count++;
         return count;
     }
@@ -634,9 +627,9 @@ public class TextBoxLayoutTests
         return false;
     }
 
-    private static bool TryGetFirstGlyph(TextManager manager, float startHeight, float spanHeight, out VisualGlyph firstGlyph)
+    private static bool TryGetFirstGlyph(Document document, float startHeight, float spanHeight, out VisualGlyph firstGlyph)
     {
-        foreach (var glyph in manager.EnumerateVisualGlyphs(startHeight, spanHeight))
+        foreach (var glyph in document.SliceEnumerateVisualGlyphs(startHeight, spanHeight))
         {
             firstGlyph = glyph;
             return true;
@@ -750,8 +743,6 @@ public class TextBoxLayoutTests
 
         foreach (var invalid in invalidFloats)
         {
-            Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextManager(invalid));
-            Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextManager("AB", tree, invalid));
             Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextBox(0f, 0f, invalid, 100f));
             Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextBox(0f, 0f, invalid, 100f, "AB", tree));
             Assert.Throws<ArgumentOutOfRangeException>("height", () => new TextBox(0f, 0f, 100f, invalid));
@@ -767,16 +758,13 @@ public class TextBoxLayoutTests
 
         Assert.Throws<ArgumentNullException>("doc", () => Document.Build(100f, null!));
 
-        var manager = new TextManager("AB", tree, width: 100f);
+        var box = new TextBox(0f, 0f, 100f, 50f, "AB", tree);
         foreach (var invalid in invalidFloats)
         {
-            Assert.Throws<ArgumentOutOfRangeException>("newWidth", () => manager.Resize(invalid));
+            Assert.Throws<ArgumentOutOfRangeException>("newWidth", () => box.ChangeSize(invalid, 50f));
         }
 
-        Assert.Equal(100f, manager.Width);
-        Assert.Throws<ArgumentNullException>("newLocale", () => manager.ChangeLocale(null!));
-
-        var box = new TextBox(0f, 0f, 100f, 50f, "AB", tree);
+        Assert.Throws<ArgumentNullException>("newLocale", () => box.Buffer.ChangeLocale(null!));
         Assert.Throws<ArgumentOutOfRangeException>("newHeight", () => box.ChangeSize(80f, -1f));
         Assert.Equal(100f, box.Width);
         Assert.Equal(50f, box.Height);
@@ -793,16 +781,19 @@ public class TextBoxLayoutTests
         box.ChangeSize(0f, 0f);
         Assert.Equal(0f, box.Width);
         Assert.Equal(0f, box.Height);
-        Assert.Equal(40f, box.Buffer.Height); // "A" and "B" wrap onto separate lines at width 0f.
+        Assert.Equal(40f, box.ContentHeight); // "A" and "B" wrap onto separate lines at width 0f.
 
         // Large finite width (float.MaxValue) must saturate scaled width without int overflow.
         var wideText = "hello world";
-        var wideManager = new TextManager(
+        var wideBox = new TextBox(
+            0f,
+            0f,
+            width: float.MaxValue,
+            height: 100f,
             wideText,
-            new FormatTree(new FormatPiece(format, wideText.Length)),
-            width: float.MaxValue);
-        Assert.Equal(20f, wideManager.Height);
-        Assert.Equal(100f, wideManager.GetCharRect(10).X);
+            new FormatTree(new FormatPiece(format, wideText.Length)));
+        Assert.Equal(20f, wideBox.ContentHeight);
+        Assert.Equal(100f, wideBox.GetCharRect(10).X);
     }
 
     [Fact]

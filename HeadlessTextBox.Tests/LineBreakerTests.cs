@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning.WordBreaking;
+using HeadlessTextBox.TextSegmentation;
 using HeadlessTextBox.Tests.Fixtures;
 using HeadlessTextBox.Utils;
 using Icu;
@@ -426,7 +427,7 @@ public class LineBreakerTests
         for (var i = 0; i <= text.Length; i++)
             rects[i] = box.GetCharRect(i);
 
-        return (box.Buffer.Height, rects);
+        return (box.ContentHeight, rects);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

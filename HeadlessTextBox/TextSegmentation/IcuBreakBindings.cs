@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using HeadlessTextBox.Utils;
 using Icu;
 
-namespace HeadlessTextBox.Positioning.WordBreaking;
+namespace HeadlessTextBox.TextSegmentation;
 
 internal sealed unsafe class IcuBreakBindings
 {

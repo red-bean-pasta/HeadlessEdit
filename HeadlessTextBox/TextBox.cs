@@ -1,4 +1,5 @@
 using System.Numerics;
+using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
@@ -7,40 +8,35 @@ using Icu;
 
 namespace HeadlessTextBox;
 
-// A thin wrapper around TextManager for more convenient consuming
-// by handling position and scroll offset
+/// <summary>
+/// Owns viewport geometry, text storage (<see cref="SourceBuffer"/>), editing state (<see cref="TextManager"/>),
+/// and layout tree (<see cref="Document"/>), synchronizing layout with primitive storage mutations and clamping
+/// scroll after each editing transaction.
+/// </summary>
 public class TextBox
 {
+    private readonly SourceBuffer _storage;
+    private Document _document;
+
+    public TextManager Buffer { get; }
+
     public float X { get; private set; }
     public float Y { get; private set; }
+    public float Width { get; private set; }
     public float Height { get; private set; }
+    public float ContentHeight => _document.SubTreeHeightY;
 
     public float Scrolled { get; private set; }
-    
-    public TextManager Buffer { get; }
-    
-    
-    public float Width => Buffer.Width;
+
+    /// <summary>
+    /// Returns a read-only snapshot view of the stored text and formatting for inspection and serialization.
+    /// </summary>
+    public SourceRef Content => _storage[..];
+
     public Locale Locale => Buffer.Locale;
     public Caret Caret => Buffer.Caret;
 
 
-    private TextBox(
-        float x,
-        float y,
-        float height,
-        TextManager textManager)
-    {
-        FloatValidation.ThrowIfNotFinite(x, nameof(x));
-        FloatValidation.ThrowIfNotFinite(y, nameof(y));
-        FloatValidation.ThrowIfNegativeOrNotFinite(height, nameof(height));
-
-        X = x;
-        Y = y;
-        Height = height;
-        Buffer = textManager;
-    }
-    
     public TextBox(
         float x,
         float y,
@@ -48,7 +44,7 @@ public class TextBox
         float height,
         int undoStackSize = 256,
         Locale? locale = null
-    ) : this(x, y, height, new TextManager(width, undoStackSize, locale))
+    ) : this(x, y, width, height, string.Empty, new FormatTree(), undoStackSize, locale)
     { }
 
     public TextBox(
@@ -59,13 +55,48 @@ public class TextBox
         string text,
         FormatTree format,
         int undoStackSize = 256,
-        Locale? locale = null
-    ) : this(x, y, height, new TextManager(text, format, width, undoStackSize, locale))
-    { }
-    
-    
+        Locale? locale = null)
+    {
+        FloatValidation.ThrowIfNotFinite(x, nameof(x));
+        FloatValidation.ThrowIfNotFinite(y, nameof(y));
+        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
+        FloatValidation.ThrowIfNegativeOrNotFinite(height, nameof(height));
+
+        X = x;
+        Y = y;
+        Width = width;
+        Height = height;
+
+        _storage = new SourceBuffer(text, format);
+        Buffer = new TextManager(_storage, undoStackSize, locale);
+        _document = Document.Build(width, _storage, Buffer.Locale);
+
+        _storage.TextInserted += OnTextInserted;
+        _storage.TextRemoved += OnTextRemoved;
+        _storage.FormatChanged += OnFormatChanged;
+        Buffer.Changed += ClampScroll;
+        Buffer.LocaleChanged += OnLocaleChanged;
+    }
+
+
+    private void OnTextInserted(int start, int length)
+        => _document = _document.Insert(start, length, _storage);
+
+    private void OnTextRemoved(int start, int length)
+        => _document = _document.Remove(start, length, _storage);
+
+    private void OnFormatChanged(int start, int length)
+        => _document = _document.UpdateFormat(start, length, _storage);
+
+    private void OnLocaleChanged(Locale newLocale)
+    {
+        _document = Document.Build(Width, _storage, newLocale);
+        ClampScroll();
+    }
+
+
     public TextBoxGlyphEnumerable EnumerateInScope()
-        => new(X, Y, Scrolled, Buffer.EnumerateVisualGlyphs(Scrolled, Height));
+        => new(X, Y, Scrolled, _document.SliceEnumerateVisualGlyphs(Scrolled, Height));
 
 
     public void ChangeSize(float newWidth, float newHeight)
@@ -73,8 +104,11 @@ public class TextBox
         FloatValidation.ThrowIfNegativeOrNotFinite(newWidth, nameof(newWidth));
         FloatValidation.ThrowIfNegativeOrNotFinite(newHeight, nameof(newHeight));
 
-        Buffer.Resize(newWidth);
+        var widthChanged = newWidth != Width;
+        Width = newWidth;
         Height = newHeight;
+        if (widthChanged)
+            _document = Document.Build(newWidth, _storage, Buffer.Locale);
         ClampScroll();
     }
 
@@ -99,43 +133,50 @@ public class TextBox
 
     private void ClampScroll()
     {
-        var maxScroll = Math.Max(0f, Buffer.Height - Height);
+        var maxScroll = Math.Max(0f, ContentHeight - Height);
         Scrolled = Math.Clamp(Scrolled, 0f, maxScroll);
     }
 
-    public int GetIndexAt(float x, float y) 
-        => Buffer.GetIndexAt(x - X, y - Y + Scrolled);
+    public int GetIndexAt(float x, float y)
+        => VisualGlyphQuery.GetIndexAt(_document, _storage, Buffer.Locale, x - X, y - Y + Scrolled);
 
     public int GetIndexAt(Vector2 position)
         => GetIndexAt(position.X, position.Y);
 
-    public void UpdateCaret(float x, float y) 
-        => Buffer.UpdateCaret(x - X, y - Y + Scrolled);
+    public void UpdateCaret(float x, float y)
+    {
+        var index = GetIndexAt(x, y);
+        Buffer.UpdateCaret(index, 0, toLeft: false, snapToGrapheme: false);
+    }
 
     public void UpdateCaret(Vector2 position)
         => UpdateCaret(position.X, position.Y);
 
     public void UpdateCaret(float startX, float startY, float endX, float endY)
-        => Buffer.UpdateCaret(
-            startX - X, startY - Y + Scrolled,
-            endX - X, endY - Y + Scrolled);
+    {
+        var start = GetIndexAt(startX, startY);
+        var end = GetIndexAt(endX, endY);
+        Buffer.UpdateCaret(start, Math.Abs(end - start), toLeft: end < start, snapToGrapheme: false);
+    }
 
     public void UpdateCaret(Vector2 startPosition, Vector2 endPosition)
         => UpdateCaret(startPosition.X, startPosition.Y, endPosition.X, endPosition.Y);
 
     public void ExtendCaret(float x, float y)
-        => Buffer.ExtendCaret(x - X, y - Y + Scrolled);
+    {
+        var end = GetIndexAt(x, y);
+        var start = Buffer.Caret.Start;
+        Buffer.UpdateCaret(start, Math.Abs(end - start), toLeft: end < start, snapToGrapheme: false);
+    }
 
     public void ExtendCaret(Vector2 position)
         => ExtendCaret(position.X, position.Y);
 
-    public void ExtendCaretLeft() => Buffer.ExtendCaretLeft();
 
-    public void ExtendCaretRight() => Buffer.ExtendCaretRight();
-
+    // Visual queries
     public TextRect GetCharRect(int charIndex)
     {
-        var rect = Buffer.GetCharRect(charIndex);
+        var rect = VisualGlyphQuery.GetCharRect(_document, charIndex);
         return rect with
         {
             X = rect.X + X,
@@ -144,8 +185,8 @@ public class TextBox
     }
 
     public TextBoxSelectionRectEnumerable GetSelectionRects()
-        => new(X, Y, Scrolled, Buffer.GetSelectionRects());
+        => new(X, Y, Scrolled, VisualGlyphQuery.GetSelectionRects(_document, Caret.Left, Caret.Length));
 
     public TextBoxSelectionRectEnumerable GetSelectionRects(int start, int length)
-        => new(X, Y, Scrolled, Buffer.GetSelectionRects(start, length));
+        => new(X, Y, Scrolled, VisualGlyphQuery.GetSelectionRects(_document, start, length));
 }

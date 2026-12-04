@@ -15,6 +15,24 @@ public class SourceBuffer
 
     
     public int Length => _text.Length;
+
+    /// <summary>
+    /// Raised immediately after text and format pieces are inserted at <c>(start, length)</c>
+    /// when <c>length &gt; 0</c>.
+    /// </summary>
+    public event Action<int, int>? TextInserted;
+
+    /// <summary>
+    /// Raised immediately after text and format pieces are removed from <c>(start, length)</c>
+    /// when <c>length &gt; 0</c>; subscribers observe the post-remove buffer state.
+    /// </summary>
+    public event Action<int, int>? TextRemoved;
+
+    /// <summary>
+    /// Raised immediately after formatting changes across <c>(start, length)</c>
+    /// when <c>length &gt; 0</c>.
+    /// </summary>
+    public event Action<int, int>? FormatChanged;
     
     
     public SourceBuffer()
@@ -53,6 +71,8 @@ public class SourceBuffer
         // Extend format first so an empty FormatTree fails before mutating _text.
         var format = _format.Extend(index, text.Length);
         _text.Insert(index, text);
+        if (!text.IsEmpty)
+            TextInserted?.Invoke(index, text.Length);
         return format;
     }
     
@@ -70,6 +90,7 @@ public class SourceBuffer
 
         _text.Insert(index, text);
         _format.Insert(index, text.Length, format);
+        TextInserted?.Invoke(index, text.Length);
     }
     
     public void Insert(
@@ -88,6 +109,8 @@ public class SourceBuffer
     /// Atomically validates <paramref name="format"/> and replaces the range
     /// [<paramref name="index"/>, <paramref name="index"/> + <paramref name="removeLength"/>)
     /// with <paramref name="text"/>, preventing partial mutation on invalid input.
+    /// Emits <see cref="TextRemoved"/> (if <paramref name="removeLength"/> &gt; 0) in the
+    /// exact post-remove, pre-insert state, followed by <see cref="TextInserted"/> (if <paramref name="text"/> is non-empty).
     /// </summary>
     public void Replace(
         int index,
@@ -95,46 +118,13 @@ public class SourceBuffer
         ReadOnlySpan<char> text,
         ReadOnlySpan<FormatPiece> format)
     {
-        ReplaceCore<byte>(index, removeLength, text, format, default, onAfterRemove: null);
-    }
-
-    /// <summary>
-    /// Atomically validates <paramref name="format"/> and replaces the range
-    /// [<paramref name="index"/>, <paramref name="index"/> + <paramref name="removeLength"/>)
-    /// with <paramref name="text"/>, invoking <paramref name="onAfterRemove"/> after removal
-    /// and before insertion when <paramref name="removeLength"/> is positive so callers (e.g.,
-    /// layout trees) observe the exact post-remove, pre-insert buffer state.
-    /// </summary>
-    public void Replace<TState>(
-        int index,
-        int removeLength,
-        ReadOnlySpan<char> text,
-        ReadOnlySpan<FormatPiece> format,
-        TState state,
-        Action<TState> onAfterRemove)
-    {
-        ArgumentNullException.ThrowIfNull(onAfterRemove);
-        ReplaceCore(index, removeLength, text, format, state, onAfterRemove);
-    }
-
-    private void ReplaceCore<TState>(
-        int index,
-        int removeLength,
-        ReadOnlySpan<char> text,
-        ReadOnlySpan<FormatPiece> format,
-        TState state,
-        Action<TState>? onAfterRemove)
-    {
         if (index < 0 || removeLength < 0 || index + removeLength > Length)
             throw new ArgumentOutOfRangeException(nameof(index));
 
         FormatPiece.ValidateSpan(format, text.Length, nameof(format));
 
         if (removeLength > 0)
-        {
             Remove(index, removeLength);
-            onAfterRemove?.Invoke(state);
-        }
 
         InsertValidated(index, text, format);
     }
@@ -158,6 +148,8 @@ public class SourceBuffer
             _format.Insert(pos, piece.Length, piece.Format);
             pos += piece.Length;
         }
+
+        TextInserted?.Invoke(index, text.Length);
     }
 
     public void Insert(
@@ -194,8 +186,13 @@ public class SourceBuffer
 
     public void Remove(int index, int length)
     {
+        WeightedTreeBounds.ValidateRange(index, length, Length, nameof(index), nameof(length));
+        if (length == 0)
+            return;
+
         _text.Remove(index, length);
         _format.Remove(index, length);
+        TextRemoved?.Invoke(index, length);
     }
 
     public void ChangeFormat(int index, int length, IFormat format)
@@ -203,6 +200,8 @@ public class SourceBuffer
         ArgumentNullException.ThrowIfNull(format);
         WeightedTreeBounds.ValidateRange(index, length, Length, nameof(index), nameof(length));
         _format.Change(index, length, format);
+        if (length > 0)
+            FormatChanged?.Invoke(index, length);
     }
     
 

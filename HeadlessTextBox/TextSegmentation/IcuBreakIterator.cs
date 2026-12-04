@@ -1,7 +1,7 @@
 using HeadlessTextBox.Utils;
 using Icu;
 
-namespace HeadlessTextBox.Positioning.WordBreaking;
+namespace HeadlessTextBox.TextSegmentation;
 
 internal enum IcuBreakIteratorType
 {

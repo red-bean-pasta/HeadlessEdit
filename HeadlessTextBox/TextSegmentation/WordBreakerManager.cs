@@ -1,6 +1,6 @@
 using Icu;
 
-namespace HeadlessTextBox.Positioning.WordBreaking;
+namespace HeadlessTextBox.TextSegmentation;
 
 /// <summary>
 /// Provides physical-thread-local ICU word-break enumeration for word and clause range resolution.

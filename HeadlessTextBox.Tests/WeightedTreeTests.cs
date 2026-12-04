@@ -796,27 +796,27 @@ public class DocumentBoundsRegressionTests
     [Fact]
     public void Document_EmptyAndTrailingNewlineEdits_SucceedWithStrictNodeGuards()
     {
-        var emptyManager = new TextManager(width: 200f);
-        emptyManager.Insert("\n".AsSpan(), DefaultFormat);
-        Assert.Equal("\n", TextSerializer.Serialize(emptyManager));
-        Assert.Equal(40f, emptyManager.Height);
+        var emptyBox = new TextBox(0f, 0f, 200f, 200f);
+        emptyBox.Buffer.Insert("\n".AsSpan(), DefaultFormat);
+        Assert.Equal("\n", TextSerializer.Serialize(emptyBox.Content));
+        Assert.Equal(40f, emptyBox.ContentHeight);
 
-        var trailingManager = new TextManager("a\n", new FormatTree(new FormatPiece(DefaultFormat, 2)), width: 200f);
-        trailingManager.UpdateCaret(2, 0, toLeft: false);
-        trailingManager.Insert("\n".AsSpan(), DefaultFormat);
-        Assert.Equal("a\n\n", TextSerializer.Serialize(trailingManager));
-        Assert.Equal(60f, trailingManager.Height);
+        var trailingBox = new TextBox(0f, 0f, 200f, 200f, "a\n", new FormatTree(new FormatPiece(DefaultFormat, 2)));
+        trailingBox.Buffer.UpdateCaret(2, 0, toLeft: false);
+        trailingBox.Buffer.Insert("\n".AsSpan(), DefaultFormat);
+        Assert.Equal("a\n\n", TextSerializer.Serialize(trailingBox.Content));
+        Assert.Equal(60f, trailingBox.ContentHeight);
 
-        trailingManager.UpdateCaret(1, 2, toLeft: false); // "\n\n"
-        trailingManager.Delete();
-        Assert.Equal("a", TextSerializer.Serialize(trailingManager));
-        Assert.Equal(20f, trailingManager.Height);
+        trailingBox.Buffer.UpdateCaret(1, 2, toLeft: false); // "\n\n"
+        trailingBox.Buffer.Delete();
+        Assert.Equal("a", TextSerializer.Serialize(trailingBox.Content));
+        Assert.Equal(20f, trailingBox.ContentHeight);
 
-        var singleTrailing = new TextManager("a\n", new FormatTree(new FormatPiece(DefaultFormat, 2)), width: 200f);
-        singleTrailing.UpdateCaret(1, 0, toLeft: false);
-        singleTrailing.Delete();
-        Assert.Equal("a", TextSerializer.Serialize(singleTrailing));
-        Assert.Equal(20f, singleTrailing.Height);
+        var singleTrailing = new TextBox(0f, 0f, 200f, 200f, "a\n", new FormatTree(new FormatPiece(DefaultFormat, 2)));
+        singleTrailing.Buffer.UpdateCaret(1, 0, toLeft: false);
+        singleTrailing.Buffer.Delete();
+        Assert.Equal("a", TextSerializer.Serialize(singleTrailing.Content));
+        Assert.Equal(20f, singleTrailing.ContentHeight);
     }
 
     [Fact]
@@ -872,7 +872,7 @@ public class DocumentBoundsRegressionTests
         // Multi-paragraph removal collapsing paragraphs 2..9 exercises Pop + Join rebalancing.
         var removedSpan = "2\nP03\nP04\nP05XYZ\nP06\nP07\nP08\nP09\nP1".AsSpan();
         buffer.Remove(9, removedSpan.Length);
-        doc = doc.Remove(9, removedSpan, buffer);
+        doc = doc.Remove(9, removedSpan.Length, buffer);
         AssertDocumentBalanced(doc.Root);
         Assert.Equal(buffer.Length, doc.Length);
         Assert.Equal(80f, doc.SubTreeHeightY);

@@ -1,3 +1,4 @@
+using HeadlessTextBox.TextSegmentation;
 using Icu;
 
 namespace HeadlessTextBox.Positioning.WordBreaking;

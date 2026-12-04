@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Runtime.CompilerServices;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.LineManaging;
-using HeadlessTextBox.Positioning.WordBreaking;
+using HeadlessTextBox.TextSegmentation;
 using HeadlessTextBox.Utils;
 using Icu;
 using JetBrains.Annotations;

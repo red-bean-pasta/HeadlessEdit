@@ -1,6 +1,6 @@
 using Icu;
 
-namespace HeadlessTextBox.Positioning.WordBreaking;
+namespace HeadlessTextBox.TextSegmentation;
 
 /// <summary>
 /// Provides physical-thread-local ICU UAX #29 extended grapheme cluster boundary queries.

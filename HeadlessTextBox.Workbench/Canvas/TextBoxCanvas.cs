@@ -166,13 +166,13 @@ public sealed class TextBoxCanvas : Control, IDisposable
                 break;
             case Key.Left:
                 if (shift)
-                    Telemetry.Measure("ExtendCaretLeft", () => Box.ExtendCaretLeft());
+                    Telemetry.Measure("ExtendCaretLeft", () => Box.Buffer.ExtendCaretLeft());
                 else
                     Telemetry.Measure("MoveCaretLeft", () => Box.Buffer.MoveCaretLeft());
                 break;
             case Key.Right:
                 if (shift)
-                    Telemetry.Measure("ExtendCaretRight", () => Box.ExtendCaretRight());
+                    Telemetry.Measure("ExtendCaretRight", () => Box.Buffer.ExtendCaretRight());
                 else
                     Telemetry.Measure("MoveCaretRight", () => Box.Buffer.MoveCaretRight());
                 break;

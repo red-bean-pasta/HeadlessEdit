@@ -31,7 +31,7 @@ public class LayoutBenchmarks
     private SourceBuffer _fontSourceBuffer = null!;
     private SourceBuffer _measurableSourceBuffer = null!;
 
-    private TextManager _htbManager = null!;
+    private TextBox _htbBox = null!;
     private TextBlock _rtkTextBlock = null!;
     private TextLayout _avaloniaTextLayout = null!;
     private Vector2[] _hitPoints = null!;
@@ -57,10 +57,13 @@ public class LayoutBenchmarks
             _text,
             CorpusGenerator.BuildUniformFormatTree(_text.Length, _measurableFormat));
 
-        _htbManager = new TextManager(
+        _htbBox = new TextBox(
+            0f,
+            0f,
+            LayoutWidth,
+            400f,
             _text,
             CorpusGenerator.BuildUniformFormatTree(_text.Length, _fontFormat),
-            LayoutWidth,
             undoStackSize: 16,
             _locale);
 
@@ -81,7 +84,7 @@ public class LayoutBenchmarks
             TextWrapping.Wrap,
             maxWidth: LayoutWidth);
 
-        if (_htbManager.Height <= 0f)
+        if (_htbBox.ContentHeight <= 0f)
             throw new InvalidOperationException("HeadlessTextBox produced non-positive layout height.");
         if (_rtkTextBlock.MeasuredHeight <= 0f)
             throw new InvalidOperationException("RichTextKit produced non-positive layout height.");
@@ -89,7 +92,7 @@ public class LayoutBenchmarks
             throw new InvalidOperationException("Avalonia TextLayout produced non-positive layout height.");
 
         var maxHitY = MathF.Min(
-            _htbManager.Height,
+            _htbBox.ContentHeight,
             MathF.Min(_rtkTextBlock.MeasuredHeight, (float)_avaloniaTextLayout.Height));
         var rng = new Random(777);
         _hitPoints = new Vector2[HitTestCount];
@@ -155,7 +158,7 @@ public class LayoutBenchmarks
     {
         var sum = 0;
         for (var i = 0; i < _hitPoints.Length; i++)
-            sum += _htbManager.GetIndexAt(_hitPoints[i]);
+            sum += _htbBox.GetIndexAt(_hitPoints[i]);
 
         return sum;
     }

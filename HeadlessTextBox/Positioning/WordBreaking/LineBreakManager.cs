@@ -1,3 +1,5 @@
+using HeadlessTextBox.TextSegmentation;
+using HeadlessTextBox.Utils;
 using Icu;
 
 namespace HeadlessTextBox.Positioning.WordBreaking;
@@ -21,5 +23,5 @@ public static unsafe class LineBreakerManager
 
     // White-box test seam exposing the thread-local mutable LineBreaker instance.
     internal static LineBreaker GetOrCreateForCurrentThread(Locale? locale)
-        => IcuThreadCache.GetOrCreateLineBreaker(locale);
+        => IcuThreadCache<LineBreaker, LineBreaker>.GetOrCreate(locale, static loc => new LineBreaker(loc));
 }

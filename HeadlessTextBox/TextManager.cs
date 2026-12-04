@@ -1,124 +1,104 @@
 using System.Buffers;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing;
 using HeadlessTextBox.Formatting;
-using HeadlessTextBox.Positioning;
-using HeadlessTextBox.Positioning.WordBreaking;
 using HeadlessTextBox.Storage.WeightedTree;
+using HeadlessTextBox.TextSegmentation;
 using HeadlessTextBox.Utils;
 using Icu;
 using JetBrains.Annotations;
 
 namespace HeadlessTextBox;
 
+/// <summary>
+/// Manages editing state (caret, selection, undo/redo history, and locale) and editing transactions
+/// over an owned or caller-provided <see cref="SourceBuffer"/>.
+/// </summary>
 public class TextManager
 {
     private readonly SourceBuffer _storage;
-
     private Caret _caret;
     private bool _newRecordForced;
     private readonly RecordManager _undoRedoManager;
 
-    private Document _document;
-    public float Width { get; private set; }
+    /// <summary>
+    /// Returns a read-only snapshot view of the stored text and formatting for inspection and serialization.
+    /// </summary>
+    public SourceRef Content => _storage[..];
+
     public Locale Locale { get; private set; }
-    public float Height => _document.SubTreeHeightY;
     public Caret Caret => _caret;
-    // White-box test seam: mutating _storage directly would desync _document, _caret, and _undoRedoManager.
-    internal SourceBuffer Storage => _storage;
+
+    /// <summary>
+    /// Raised once after an editing transaction mutates text or formatting and updates caret/undo state.
+    /// </summary>
+    public event Action? Changed;
+
+    /// <summary>
+    /// Raised after <see cref="ChangeLocale"/> updates <see cref="Locale"/>.
+    /// </summary>
+    public event Action<Locale>? LocaleChanged;
 
 
     public TextManager(
-        float width,
         int undoStackSize = 256,
-        Locale? locale = null
-    ) : this(string.Empty, new FormatTree(), width, undoStackSize, locale ?? new Locale())
+        Locale? locale = null)
+        : this(new SourceBuffer(), undoStackSize, locale)
     { }
 
     public TextManager(
         string text,
         FormatTree format,
-        float width,
+        int undoStackSize = 256,
+        Locale? locale = null)
+        : this(new SourceBuffer(text, format), undoStackSize, locale)
+    { }
+
+    public TextManager(
+        SourceBuffer storage,
         int undoStackSize = 256,
         Locale? locale = null)
     {
-        FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
+        ArgumentNullException.ThrowIfNull(storage);
 
-        _storage = new SourceBuffer(text, format);
-        _caret = new Caret(text.Length, 0);
+        _storage = storage;
+        _caret = new Caret(storage.Length, 0);
         _undoRedoManager = new RecordManager(undoStackSize);
-
-        Width = width;
         Locale = locale ?? new Locale();
-        _document = Document.Build(width, _storage, Locale);
     }
 
-    
-    public DocumentGlyphEnumerable EnumerateVisualGlyphs(float startHeight, float spanHeight)
-        => _document.SliceEnumerateVisualGlyphs(startHeight, spanHeight);
-    
-
-    // Whole doc level change
-    public void Resize(float newWidth)
-    {
-        FloatValidation.ThrowIfNegativeOrNotFinite(newWidth, nameof(newWidth));
-
-        Width = newWidth;
-        _document = Document.Build(newWidth, _storage, Locale);
-    }
 
     public void ChangeLocale(Locale newLocale)
     {
         ArgumentNullException.ThrowIfNull(newLocale);
-
         Locale = newLocale;
-        _document = Document.Build(Width, _storage, Locale);
+        LocaleChanged?.Invoke(Locale);
+    }
+
+    private void ValidateCaretBounds()
+    {
+        if (_caret.Left < 0 || _caret.Right > _storage.Length)
+            throw new InvalidOperationException(
+                $"Caret [{_caret.Left}, {_caret.Right}) is outside SourceBuffer bounds [0, {_storage.Length}].");
     }
 
 
     // Caret management
-    public int GetIndexAt(float x, float y) => VisualGlyphQuery.GetIndexAt(_document, _storage, Locale, x, y);
-
-    public int GetIndexAt(Vector2 position) => GetIndexAt(position.X, position.Y);
-
-    public TextRect GetCharRect(int charIndex) => VisualGlyphQuery.GetCharRect(_document, charIndex);
-
-    public VisualGlyphQuery.SelectionRectEnumerable GetSelectionRects()
-        => VisualGlyphQuery.GetSelectionRects(_document, _caret.Left, _caret.Length);
-
-    public VisualGlyphQuery.SelectionRectEnumerable GetSelectionRects(int start, int length)
-        => VisualGlyphQuery.GetSelectionRects(_document, start, length);
-
-    public void UpdateCaret(float x, float y)
-    {
-        var index = GetIndexAt(x, y);
-        OnCaretMoved(index, 0);
-    }
-
-    public void UpdateCaret(Vector2 position) => UpdateCaret(position.X, position.Y);
-
-    public void UpdateCaret(float startX, float startY, float endX, float endY)
-    {
-        var start = GetIndexAt(startX, startY);
-        var end = GetIndexAt(endX, endY);
-        OnCaretMoved(start, end - start);
-    }
-
-    public void UpdateCaret(Vector2 startPosition, Vector2 endPosition)
-        => UpdateCaret(startPosition.X, startPosition.Y, endPosition.X, endPosition.Y);
-
     /// <summary>
     /// Sets the caret anchor at <paramref name="start"/> with a non-negative selection <paramref name="length"/>
-    /// extending left (<paramref name="toLeft"/> is <see langword="true"/>) or right (<see langword="false"/>),
+    /// extending left (<paramref name="toLeft"/> is <see langword="true"/>) or right (<paramref name="toLeft"/> is <see langword="false"/>),
     /// snapping to ICU extended grapheme cluster boundaries by default.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// Thrown when <paramref name="start"/> is outside <c>[0, Length]</c>, <paramref name="length"/> is negative,
-    /// or the resulting selection end falls outside <c>[0, Length]</c>.
+    /// Thrown when <paramref name="start"/> is outside <c>[0, Content.Length]</c>, <paramref name="length"/> is negative,
+    /// or the resulting selection end falls outside <c>[0, Content.Length]</c>.
     /// </exception>
-    public void UpdateCaret(int start, int length, bool toLeft, bool snapToGrapheme = true)
+    public void UpdateCaret(
+        int start,
+        int length,
+        bool toLeft,
+        bool snapToGrapheme = true)
     {
         if (start < 0 || start > _storage.Length)
             throw new ArgumentOutOfRangeException(nameof(start));
@@ -135,47 +115,42 @@ public class TextManager
 
         if (length == 0)
         {
-            OnCaretMoved(SnapToGrapheme(start, toEnd: false), 0);
+            OnCaretMoved(GraphemeBoundaryHelper.SnapToBoundary(_storage, start, Locale, toEnd: false), 0);
             return;
         }
 
         var rawLeft = toLeft ? start - length : start;
         var rawRight = toLeft ? start : start + length;
-        var snappedLeft = SnapToGrapheme(rawLeft, toEnd: false);
-        var snappedRight = SnapToGrapheme(rawRight, toEnd: true);
+        var snappedLeft = GraphemeBoundaryHelper.SnapToBoundary(_storage, rawLeft, Locale, toEnd: false);
+        var snappedRight = GraphemeBoundaryHelper.SnapToBoundary(_storage, rawRight, Locale, toEnd: true);
         var snappedLength = snappedRight - snappedLeft;
         var snappedStart = toLeft ? snappedRight : snappedLeft;
         OnCaretMoved(snappedStart, toLeft ? -snappedLength : snappedLength);
     }
 
-    public void ExtendCaret(float x, float y)
-    {
-        var end = GetIndexAt(x, y);
-        OnCaretMoved(_caret.Start, end - _caret.Start);
-    }
-
-    public void ExtendCaret(Vector2 position) => ExtendCaret(position.X, position.Y);
-
     public void ExtendCaretLeft()
     {
+        ValidateCaretBounds();
         if (_caret.End <= 0)
             return;
 
-        var prevEnd = FindAdjacentGrapheme(_caret.End, forward: false);
+        var prevEnd = GraphemeBoundaryHelper.FindPreviousBoundary(_storage, _caret.End, Locale);
         OnCaretMoved(_caret.Start, prevEnd - _caret.Start);
     }
 
     public void ExtendCaretRight()
     {
+        ValidateCaretBounds();
         if (_caret.End >= _storage.Length)
             return;
 
-        var nextEnd = FindAdjacentGrapheme(_caret.End, forward: true);
+        var nextEnd = GraphemeBoundaryHelper.FindNextBoundary(_storage, _caret.End, Locale);
         OnCaretMoved(_caret.Start, nextEnd - _caret.Start);
     }
 
     public void MoveCaretLeft()
     {
+        ValidateCaretBounds();
         if (_caret.Length > 0)
         {
             OnCaretMoved(_caret.Left, 0);
@@ -185,73 +160,31 @@ public class TextManager
         if (_caret.Start <= 0)
             return;
 
-        OnCaretMoved(FindAdjacentGrapheme(_caret.Start, forward: false), 0);
+        OnCaretMoved(GraphemeBoundaryHelper.FindPreviousBoundary(_storage, _caret.Start, Locale), 0);
     }
-    
+
     public void MoveCaretRight()
     {
+        ValidateCaretBounds();
         if (_caret.Length > 0)
         {
             OnCaretMoved(_caret.Right, 0);
             return;
         }
-        
+
         if (_caret.Start >= _storage.Length)
             return;
-        
-        OnCaretMoved(FindAdjacentGrapheme(_caret.Start, forward: true), 0);
+
+        OnCaretMoved(GraphemeBoundaryHelper.FindNextBoundary(_storage, _caret.Start, Locale), 0);
     }
-    
+
     private void OnCaretMoved(int start, int selection)
     {
         _caret = new Caret(start, selection);
         EnforceNextUndoNew();
     }
 
-    private int FindAdjacentGrapheme(int docIndex, bool forward)
-    {
-        var paraRange = _document.FindParagraphRange(forward ? docIndex : docIndex - 1);
-        var rented = ArrayPool<char>.Shared.Rent(paraRange.Length);
-        try
-        {
-            var paraText = rented.AsSpan(0, paraRange.Length);
-            _storage.CopyTextTo(paraRange.Start, paraRange.Length, paraText);
-            var iterator = CharacterBreakerManager.GetOrCreateForCurrentThread(Locale);
-            var localOffset = forward
-                ? iterator.Following(paraText, docIndex - paraRange.Start)
-                : iterator.Preceding(paraText, docIndex - paraRange.Start);
-            return paraRange.Start + localOffset;
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(rented, clearArray: true);
-        }
-    }
 
-    private int SnapToGrapheme(int docIndex, bool toEnd)
-    {
-        if (docIndex == 0 || docIndex == _storage.Length)
-            return docIndex;
-
-        var paraRange = _document.FindParagraphRange(docIndex);
-        if (docIndex == paraRange.Start)
-            return docIndex;
-
-        var rented = ArrayPool<char>.Shared.Rent(paraRange.Length);
-        try
-        {
-            var paraText = rented.AsSpan(0, paraRange.Length);
-            _storage.CopyTextTo(paraRange.Start, paraRange.Length, paraText);
-            var iterator = CharacterBreakerManager.GetOrCreateForCurrentThread(Locale);
-            return paraRange.Start + iterator.SnapToBoundary(paraText, docIndex - paraRange.Start, toEnd);
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(rented, clearArray: true);
-        }
-    }
-    
-    
     // Text manipulation
     /// <summary>
     /// Inserts <paramref name="character"/> with the explicit <paramref name="format"/>,
@@ -269,6 +202,7 @@ public class TextManager
     /// </summary>
     public void Insert(ReadOnlySpan<char> text, IFormat format)
     {
+        ValidateCaretBounds();
         ArgumentNullException.ThrowIfNull(format);
 
         if (text.IsEmpty)
@@ -315,6 +249,8 @@ public class TextManager
     /// </exception>
     public void InsertInherit(ReadOnlySpan<char> text, IFormat fallbackFormat)
     {
+        ValidateCaretBounds();
+
         if (_caret.Length > 0)
         {
             if (text.IsEmpty)
@@ -345,7 +281,6 @@ public class TextManager
         }
 
         var format = _storage.Insert(_caret.Left, text);
-        _document = _document.Insert(_caret.Left, text.Length, _storage);
 
         var formatPiece = new FormatPiece(format, text.Length);
         var formatSpan = MemoryMarshal.CreateReadOnlySpan(ref formatPiece, 1);
@@ -353,6 +288,7 @@ public class TextManager
         RecordInsert(caretAfter, text, formatSpan);
 
         _caret = caretAfter;
+        Changed?.Invoke();
     }
 
     /// <summary>
@@ -361,6 +297,8 @@ public class TextManager
     /// </summary>
     public void Insert(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
     {
+        ValidateCaretBounds();
+
         if (_caret.Length > 0)
         {
             ReplaceSelection(text, formats);
@@ -371,12 +309,11 @@ public class TextManager
         if (text.IsEmpty)
             return;
 
-        _document = _document.Insert(_caret.Left, text.Length, _storage);
-
         var caretAfter = new Caret(_caret.Left + text.Length, 0);
         RecordInsert(caretAfter, text, formats);
 
         _caret = caretAfter;
+        Changed?.Invoke();
     }
 
     private void ReplaceSelection(ReadOnlySpan<char> text, ReadOnlySpan<FormatPiece> formats)
@@ -391,22 +328,8 @@ public class TextManager
             using var deletedFormats = FlattenFormatPieces(
                 _storage.SliceEnumerateFormatPieces(start, removedLength));
 
-            // Validate and replace storage atomically before mutating _document,
-            // undo history, or _caret. Document.Remove runs in onAfterRemove while
-            // _storage holds the exact post-remove, pre-insert state.
-            _storage.Replace(
-                start,
-                removedLength,
-                text,
-                formats,
-                (Manager: this, Start: start, Deleted: rentedDeleted, Length: removedLength),
-                static s => s.Manager._document = s.Manager._document.Remove(
-                    s.Start,
-                    s.Deleted.AsSpan(0, s.Length),
-                    s.Manager._storage));
-
-            if (!text.IsEmpty)
-                _document = _document.Insert(start, text.Length, _storage);
+            // Validate and replace storage atomically before mutating undo history or _caret.
+            _storage.Replace(start, removedLength, text, formats);
 
             var forceNewRecord = ConsumeForceNewRecord();
             var caretAfter = new Caret(start + text.Length, 0);
@@ -423,6 +346,7 @@ public class TextManager
                     forceNewRecord);
 
             _caret = caretAfter;
+            Changed?.Invoke();
         }
         finally
         {
@@ -432,18 +356,20 @@ public class TextManager
 
     public void Delete()
     {
+        ValidateCaretBounds();
         if (_storage.Length - _caret.Left < 1)
             return;
 
         var removePos = _caret.Left;
         var removeLength = _caret.Length > 0
             ? _caret.Length
-            : FindAdjacentGrapheme(removePos, forward: true) - removePos;
+            : GraphemeBoundaryHelper.FindNextBoundary(_storage, removePos, Locale) - removePos;
         RemoveRange(removePos, removeLength, isBackspace: false);
     }
 
     public void Backspace()
     {
+        ValidateCaretBounds();
         if (_caret.Length > 0)
         {
             Delete();
@@ -453,7 +379,7 @@ public class TextManager
         if (_caret.Left <= 0)
             return;
 
-        var prevBoundary = FindAdjacentGrapheme(_caret.Left, forward: false);
+        var prevBoundary = GraphemeBoundaryHelper.FindPreviousBoundary(_storage, _caret.Left, Locale);
         RemoveRange(prevBoundary, _caret.Left - prevBoundary, isBackspace: true);
     }
 
@@ -474,7 +400,6 @@ public class TextManager
                 _storage.SliceEnumerateFormatPieces(removePos, removeLength));
 
             _storage.Remove(removePos, removeLength);
-            _document = _document.Remove(removePos, removed, _storage);
 
             var forceNewRecord = ConsumeForceNewRecord();
             var caretAfter = new Caret(removePos, 0);
@@ -484,6 +409,7 @@ public class TextManager
                 _undoRedoManager.Delete(_caret, caretAfter, removed, deletedFormats.AsSpan(), forceNewRecord);
 
             _caret = caretAfter;
+            Changed?.Invoke();
         }
         finally
         {
@@ -502,7 +428,6 @@ public class TextManager
         var formatSpan = MemoryMarshal.CreateReadOnlySpan(ref formatPiece, 1);
 
         _storage.Remove(removePos, 1);
-        _document = _document.Remove(removePos, removed, _storage);
 
         var forceNewRecord = ConsumeForceNewRecord();
         var caretAfter = new Caret(removePos, 0);
@@ -512,10 +437,12 @@ public class TextManager
             _undoRedoManager.Delete(_caret, caretAfter, removed, formatSpan, forceNewRecord);
 
         _caret = caretAfter;
+        Changed?.Invoke();
     }
 
     public void Move(int dest)
     {
+        ValidateCaretBounds();
         AssertException.ThrowIf(_caret.Length <= 0);
         if (dest < 0 || dest > _storage.Length)
             throw new ArgumentOutOfRangeException(nameof(dest));
@@ -539,10 +466,7 @@ public class TextManager
                 : dest;
 
             _storage.Remove(originalCaret.Left, movedLength);
-            _document = _document.Remove(originalCaret.Left, movedText, _storage);
-
             _storage.Insert(adjustedDest, movedText, movedFormats.AsSpan());
-            _document = _document.Insert(adjustedDest, movedLength, _storage);
 
             // Preserve both moved range and original selection direction.
             var movedStart = adjustedDest + (originalCaret.Start - originalCaret.Left);
@@ -551,6 +475,7 @@ public class TextManager
 
             _caret = movedCaret;
             EnforceNextUndoNew();
+            Changed?.Invoke();
         }
         finally
         {
@@ -609,6 +534,7 @@ public class TextManager
     /// </summary>
     public void Format(IFormat format)
     {
+        ValidateCaretBounds();
         ArgumentNullException.ThrowIfNull(format);
         if (_caret.Length == 0)
             return;
@@ -626,6 +552,7 @@ public class TextManager
     /// </exception>
     public void Format(int start, int length, IFormat format)
     {
+        ValidateCaretBounds();
         ArgumentNullException.ThrowIfNull(format);
         WeightedTreeBounds.ValidateRange(start, length, _storage.Length, nameof(start), nameof(length));
         if (length == 0)
@@ -640,6 +567,7 @@ public class TextManager
     /// </summary>
     public void FormatSelectionOrWord(IFormat format, bool preferLeft = true)
     {
+        ValidateCaretBounds();
         ArgumentNullException.ThrowIfNull(format);
         if (_caret.Length > 0)
         {
@@ -647,11 +575,7 @@ public class TextManager
             return;
         }
 
-        if (!TryResolveRangeInCaretParagraph(
-                preferLeft,
-                static (ReadOnlySpan<char> text, int caret, Locale? locale, bool pref, out Slice resolved)
-                    => TextRangeResolver.TryFindWordAt(text, caret, locale, pref, out resolved),
-                out var wordRange))
+        if (!TextRangeResolver.TryFindWordAt(_storage, _caret.Left, Locale, preferLeft, out var wordRange))
             return;
 
         ApplyFormatCore(wordRange.Start, wordRange.Length, format, _caret);
@@ -663,6 +587,7 @@ public class TextManager
     /// </summary>
     public void FormatSelectionOrClause(IFormat format)
     {
+        ValidateCaretBounds();
         ArgumentNullException.ThrowIfNull(format);
         if (_caret.Length > 0)
         {
@@ -670,55 +595,10 @@ public class TextManager
             return;
         }
 
-        if (!TryResolveRangeInCaretParagraph<byte>(
-                0,
-                static (ReadOnlySpan<char> text, int caret, Locale? locale, byte _, out Slice resolved)
-                    => TextRangeResolver.TryFindClauseAt(text, caret, locale, out resolved),
-                out var clauseRange))
+        if (!TextRangeResolver.TryFindClauseAt(_storage, _caret.Left, Locale, out var clauseRange))
             return;
 
         ApplyFormatCore(clauseRange.Start, clauseRange.Length, format, _caret);
-    }
-
-    private delegate bool ParagraphRangeResolver<in TState>(
-        ReadOnlySpan<char> paragraphText,
-        int caretIndex,
-        Locale? locale,
-        TState state,
-        out Slice range);
-
-    private bool TryResolveRangeInCaretParagraph<TState>(
-        TState state,
-        ParagraphRangeResolver<TState> resolver,
-        out Slice range)
-    {
-        var caretIndex = _caret.Left;
-        var paraRange = _document.FindParagraphRange(caretIndex);
-        if (paraRange.Length == 0)
-        {
-            range = default;
-            return false;
-        }
-
-        var rented = ArrayPool<char>.Shared.Rent(paraRange.Length);
-        try
-        {
-            var paraText = rented.AsSpan(0, paraRange.Length);
-            _storage.CopyTextTo(paraRange.Start, paraRange.Length, paraText);
-
-            if (!resolver(paraText, caretIndex - paraRange.Start, Locale, state, out var localRange))
-            {
-                range = default;
-                return false;
-            }
-
-            range = localRange.Offset(paraRange.Start);
-            return true;
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(rented, clearArray: true);
-        }
     }
 
     private void ApplyFormatCore(int start, int length, IFormat format, Caret? caretBefore)
@@ -734,10 +614,10 @@ public class TextManager
         EnforceNextUndoNew();
 
         _storage.ChangeFormat(start, length, format);
-        _document = _document.UpdateFormat(start, length, _storage);
         _undoRedoManager.ChangeFormat(caretBefore, caretBefore, start, length, previousFormats.AsSpan(), format);
 
         EnforceNextUndoNew();
+        Changed?.Invoke();
     }
 
     private static bool AllPiecesMatchFormat(ReadOnlySpan<FormatPiece> pieces, IFormat format)
@@ -755,23 +635,26 @@ public class TextManager
 
     public void Undo()
     {
-        if (!_undoRedoManager.TryUndo(_storage, _document, out var document, out var caret))
+        ValidateCaretBounds();
+        if (!_undoRedoManager.TryUndo(_storage, out var caret))
             return;
 
-        ApplyUndoRedoResult(document, caret);
+        ApplyUndoRedoResult(caret);
+        Changed?.Invoke();
     }
 
     public void Redo()
     {
-        if (!_undoRedoManager.TryRedo(_storage, _document, out var document, out var caret))
+        ValidateCaretBounds();
+        if (!_undoRedoManager.TryRedo(_storage, out var caret))
             return;
 
-        ApplyUndoRedoResult(document, caret);
+        ApplyUndoRedoResult(caret);
+        Changed?.Invoke();
     }
 
-    private void ApplyUndoRedoResult(Document document, Caret? caret)
+    private void ApplyUndoRedoResult(Caret? caret)
     {
-        _document = document;
         if (caret.HasValue)
             _caret = caret.Value;
         else
@@ -787,7 +670,7 @@ public class TextManager
     {
         _undoRedoManager.Insert(_caret, caretAfter, inserted, formats, ConsumeForceNewRecord());
     }
-    
+
     private bool ConsumeForceNewRecord()
     {
         if (!_newRecordForced)
@@ -796,7 +679,7 @@ public class TextManager
         _newRecordForced = false;
         return true;
     }
-    
+
     private void EnforceNextUndoNew()
     {
         _newRecordForced = true;

@@ -54,13 +54,30 @@ public readonly ref struct SourceRef
     }
 
     [MustDisposeResource]
-    public SourceSliceEnumerator GetEnumerator() => new(Offset, Length, _formatStorage, _textCache);
-    
+    public SourceSliceEnumerator GetEnumerator()
+    {
+        ThrowIfUninitialized();
+        return new(Offset, Length, _formatStorage, _textCache);
+    }
+
     [MustDisposeResource]
-    public FormatTree.NodeEnumerator EnumerateFormatPieces() => _formatStorage.SliceEnumeratePieces(Offset, Length);
+    public FormatTree.NodeEnumerator EnumerateFormatPieces()
+    {
+        ThrowIfUninitialized();
+        return _formatStorage.SliceEnumeratePieces(Offset, Length);
+    }
 
     public bool TryGetFormat([NotNullWhen(true)] out IFormat? format)
-        => _formatStorage.TryGetFormatAt(Offset, out format);
+    {
+        ThrowIfUninitialized();
+        return _formatStorage.TryGetFormatAt(Offset, out format);
+    }
+
+    private void ThrowIfUninitialized()
+    {
+        if (_formatStorage is null)
+            throw new InvalidOperationException("SourceRef is uninitialized.");
+    }
     
     
     public SourceRef this[Range range] => Slice(range);
@@ -69,19 +86,25 @@ public readonly ref struct SourceRef
 
     public SourceRef Slice(Range range)
     {
+        ThrowIfUninitialized();
         var (offset, length) = range.GetOffsetAndLength(Length);
         return Slice(offset, length);
     }
 
     public SourceRef Slice(int offset, int length)
     {
+        ThrowIfUninitialized();
         var newOffset = Offset + offset;
         var newTextCache = _textCache.Slice(offset, length);
         return new SourceRef(newOffset, newTextCache, _formatStorage);
     }
 
     
-    public ReadOnlySpan<char> GetTextSpan() => _textCache;
+    public ReadOnlySpan<char> GetTextSpan()
+    {
+        ThrowIfUninitialized();
+        return _textCache;
+    }
 }
 
 

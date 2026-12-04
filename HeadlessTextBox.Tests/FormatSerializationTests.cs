@@ -245,21 +245,21 @@ public class FormatSerializationTests
         var storage = new FormatStorage(tree);
         var textStorage = new TextStorage("123456789");
         var buffer = new SourceBuffer("123456789", tree);
-        var manager = new TextManager("123456789", tree, width: 300f);
+        var box = new TextBox(0f, 0f, 300f, 400f, "123456789", tree);
 
         var jsonFromTree = FormatSerializer.SerializeV1(tree, registry);
         var jsonFromStorage = FormatSerializer.SerializeV1(storage, registry);
         var jsonFromBuffer = FormatSerializer.SerializeV1(buffer, registry);
-        var jsonFromManager = FormatSerializer.SerializeV1(manager, registry);
+        var jsonFromContent = FormatSerializer.SerializeV1(box.Content, registry);
 
         Assert.Equal(jsonFromTree, jsonFromStorage);
         Assert.Equal(jsonFromTree, jsonFromBuffer);
-        Assert.Equal(jsonFromTree, jsonFromManager);
+        Assert.Equal(jsonFromTree, jsonFromContent);
         Assert.StartsWith("{\"Version\":1,", jsonFromTree, StringComparison.Ordinal);
 
         Assert.Equal("123456789", TextSerializer.Serialize(textStorage));
         Assert.Equal("123456789", TextSerializer.Serialize(buffer));
-        Assert.Equal("123456789", TextSerializer.Serialize(manager));
+        Assert.Equal("123456789", TextSerializer.Serialize(box.Content));
 
         using (var doc = JsonDocument.Parse(jsonFromTree))
         {
@@ -281,29 +281,29 @@ public class FormatSerializationTests
         Assert.Equal(new FormatPiece(f1, 4), restoredPieces[2]);
         Assert.Same(restoredPieces[0].Format, restoredPieces[2].Format);
 
-        var restoredManager = new TextManager(TextSerializer.Serialize(manager), restoredTree, width: 300f);
-        Assert.Equal("123456789", TextSerializer.Serialize(restoredManager));
-        Assert.Equal(10f, restoredManager.GetCharRect(0).Width);
-        Assert.Equal(22f, restoredManager.GetCharRect(2).Width);
-        Assert.Equal(10f, restoredManager.GetCharRect(8).Width);
+        var restoredBox = new TextBox(0f, 0f, width: 300f, height: 400f, TextSerializer.Serialize(box.Content), restoredTree);
+        Assert.Equal("123456789", TextSerializer.Serialize(restoredBox.Content));
+        Assert.Equal(10f, restoredBox.GetCharRect(0).Width);
+        Assert.Equal(22f, restoredBox.GetCharRect(2).Width);
+        Assert.Equal(10f, restoredBox.GetCharRect(8).Width);
     }
 
     [Fact]
-    public void RoundTrip_EmptyDocument_ProducesCanonicalEmptyEnvelopeAndEmptyManager()
+    public void RoundTrip_EmptyDocument_ProducesCanonicalEmptyEnvelopeAndEmptyContent()
     {
         var registry = new FormatRegistry();
-        var manager = new TextManager(width: 200f);
+        var box = new TextBox(0f, 0f, 200f, 200f);
 
-        var json = FormatSerializer.SerializeV1(manager, registry);
+        var json = FormatSerializer.SerializeV1(box.Content, registry);
         Assert.Equal("{\"Version\":1,\"Styles\":[],\"Spans\":[]}", json);
-        Assert.Equal(string.Empty, TextSerializer.Serialize(manager));
+        Assert.Equal(string.Empty, TextSerializer.Serialize(box.Content));
 
         var restoredTree = FormatDeserializer.Deserialize(json, registry);
         Assert.Equal(0, restoredTree.Length);
         Assert.Empty(CollectPieces(restoredTree));
 
-        var restoredManager = new TextManager(string.Empty, restoredTree, width: 200f);
-        Assert.Equal(string.Empty, TextSerializer.Serialize(restoredManager));
+        var restoredBox = new TextBox(0f, 0f, 200f, 200f, string.Empty, restoredTree);
+        Assert.Equal(string.Empty, TextSerializer.Serialize(restoredBox.Content));
     }
 
     [Fact]
@@ -325,9 +325,9 @@ public class FormatSerializationTests
             .Append(new FormatPiece(measurableFormat, 5))
             .Append(new FormatPiece(fontFormat, 1));
 
-        var manager = new TextManager(text, tree, width: 300f);
-        var json = FormatSerializer.SerializeV1(manager, registry, options);
-        var serializedText = TextSerializer.Serialize(manager);
+        var box = new TextBox(0f, 0f, 300f, 400f, text, tree);
+        var json = FormatSerializer.SerializeV1(box.Content, registry, options);
+        var serializedText = TextSerializer.Serialize(box.Content);
 
         var restoredTree = FormatDeserializer.Deserialize(json, registry, options);
         try
@@ -341,13 +341,13 @@ public class FormatSerializationTests
             Assert.Equal(20, ((TestFontFormat)pieces[0].Format).FontSize);
             Assert.Equal(measurableFormat, pieces[1].Format);
 
-            var restoredManager = new TextManager(serializedText, restoredTree, width: 300f);
-            Assert.Equal(text, TextSerializer.Serialize(restoredManager));
-            Assert.True(restoredManager.Height > 0f);
-            Assert.Equal(12f, restoredManager.GetCharRect(2).Width);
+            var restoredBox = new TextBox(0f, 0f, width: 300f, height: 400f, serializedText, restoredTree);
+            Assert.Equal(text, TextSerializer.Serialize(restoredBox.Content));
+            Assert.True(restoredBox.ContentHeight > 0f);
+            Assert.Equal(12f, restoredBox.GetCharRect(2).Width);
 
             var glyphCount = 0;
-            foreach (var _ in restoredManager.EnumerateVisualGlyphs(0f, restoredManager.Height))
+            foreach (var _ in restoredBox.EnumerateInScope())
                 glyphCount++;
             Assert.Equal(text.Length, glyphCount);
         }
@@ -540,15 +540,15 @@ public class FormatSerializationTests
         Assert.Throws<ArgumentNullException>(() => FormatSerializer.SerializeV1(new FormatStorage(), null!));
         Assert.Throws<ArgumentNullException>(() => FormatSerializer.SerializeV1((SourceBuffer)null!, registry));
         Assert.Throws<ArgumentNullException>(() => FormatSerializer.SerializeV1(new SourceBuffer(), null!));
-        Assert.Throws<ArgumentNullException>(() => FormatSerializer.SerializeV1((TextManager)null!, registry));
-        Assert.Throws<ArgumentNullException>(() => FormatSerializer.SerializeV1(new TextManager(100f), null!));
+        Assert.Throws<InvalidOperationException>(() => FormatSerializer.SerializeV1(default(SourceRef), registry));
+        Assert.Throws<ArgumentNullException>(() => FormatSerializer.SerializeV1(new SourceBuffer()[..], null!));
 
         Assert.Throws<ArgumentNullException>(() => FormatDeserializer.Deserialize(null!, registry));
         Assert.Throws<ArgumentNullException>(() => FormatDeserializer.Deserialize("{}", null!));
 
         Assert.Throws<ArgumentNullException>(() => TextSerializer.Serialize((TextStorage)null!));
         Assert.Throws<ArgumentNullException>(() => TextSerializer.Serialize((SourceBuffer)null!));
-        Assert.Throws<ArgumentNullException>(() => TextSerializer.Serialize((TextManager)null!));
+        Assert.Throws<InvalidOperationException>(() => TextSerializer.Serialize(default(SourceRef)));
 
         Assert.Throws<ArgumentNullException>(() => new FormatStorage(null!));
         Assert.Throws<ArgumentNullException>(() => new SourceBuffer(null!, emptyTree));
@@ -647,6 +647,6 @@ public class FormatSerializationTests
         Assert.Throws<ArgumentException>(() => new SourceBuffer("abc", lengthTwoTree));
         Assert.Throws<ArgumentException>(() => new SourceBuffer("a", lengthTwoTree));
         Assert.Throws<ArgumentException>(() => new SourceBuffer("a", FormatTree.Empty));
-        Assert.Throws<ArgumentException>(() => new TextManager("abc", lengthTwoTree, 100f));
+        Assert.Throws<ArgumentException>(() => new TextBox(0f, 0f, 100f, 100f, "abc", lengthTwoTree));
     }
 }

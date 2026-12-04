@@ -1,18 +1,17 @@
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Editing.Recording;
-using HeadlessTextBox.Positioning;
+using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Utils;
 
 namespace HeadlessTextBox.Editing;
 
 public static class UndoRedoHelper
 {
-    public static (Document Document, Caret? Caret) Undo(
+    public static Caret? Undo(
         Record record,
         TextRecorder textRecorder,
         FormatRecorder formatRecorder,
-        SourceBuffer storage,
-        Document document)
+        SourceBuffer storage)
     {
         if (record.InsertedText.Count > 0 || record.RemovedText.Count > 0)
         {
@@ -21,39 +20,37 @@ public static class UndoRedoHelper
                 "Text edit record must record CaretBefore.");
 
             if (record.InsertedText.Count > 0)
-                document = RemoveRefs(record.InsertedText, textRecorder, storage, document, reverse: true);
+                RemoveRefs(record.InsertedText, textRecorder, storage, reverse: true);
 
             if (record.RemovedText.Count > 0)
-                document = InsertRefsWithFormats(
+                InsertRefsWithFormats(
                     record.RemovedText,
                     record.RemovedFormat,
                     textRecorder,
                     formatRecorder,
                     storage,
-                    document,
                     reverse: true);
 
             AssertValidCaret(record.CaretBefore!.Value, storage.Length);
-            return (document, record.CaretBefore);
+            return record.CaretBefore;
         }
 
         AssertException.ThrowIf(
             record.RemovedFormat.Count <= 0 && record.AppliedFormat.Count <= 0,
             "Cannot undo an empty record.");
 
-        document = ApplyFormat(record.RemovedFormat, formatRecorder, storage, document);
+        ApplyFormat(record.RemovedFormat, formatRecorder, storage);
         if (record.CaretBefore.HasValue)
             AssertValidCaret(record.CaretBefore.Value, storage.Length);
 
-        return (document, record.CaretBefore);
+        return record.CaretBefore;
     }
 
-    public static (Document Document, Caret? Caret) Redo(
+    public static Caret? Redo(
         Record record,
         TextRecorder textRecorder,
         FormatRecorder formatRecorder,
-        SourceBuffer storage,
-        Document document)
+        SourceBuffer storage)
     {
         if (record.InsertedText.Count > 0 || record.RemovedText.Count > 0)
         {
@@ -62,41 +59,39 @@ public static class UndoRedoHelper
                 "Text edit record must record CaretAfter.");
 
             if (record.RemovedText.Count > 0)
-                document = RemoveRefs(record.RemovedText, textRecorder, storage, document, reverse: false);
+                RemoveRefs(record.RemovedText, textRecorder, storage, reverse: false);
 
             if (record.InsertedText.Count > 0)
-                document = InsertRefsWithFormats(
+                InsertRefsWithFormats(
                     record.InsertedText,
                     record.AppliedFormat,
                     textRecorder,
                     formatRecorder,
                     storage,
-                    document,
                     reverse: false);
 
             AssertValidCaret(record.CaretAfter!.Value, storage.Length);
-            return (document, record.CaretAfter);
+            return record.CaretAfter;
         }
 
         AssertException.ThrowIf(
             record.RemovedFormat.Count <= 0 && record.AppliedFormat.Count <= 0,
             "Cannot redo an empty record.");
 
-        document = ApplyFormat(record.AppliedFormat, formatRecorder, storage, document);
+        ApplyFormat(record.AppliedFormat, formatRecorder, storage);
         if (record.CaretAfter.HasValue)
             AssertValidCaret(record.CaretAfter.Value, storage.Length);
 
-        return (document, record.CaretAfter);
+        return record.CaretAfter;
     }
 
 
     // Undo must replay multi-ref edits in reverse chronological order so earlier
     // positions stay valid as later refs are reverted.
-    private static Document RemoveRefs(
+    private static void RemoveRefs(
         TextUnit unit,
         TextRecorder textRecorder,
         SourceBuffer storage,
-        Document document,
         bool reverse)
     {
         if (reverse)
@@ -104,7 +99,7 @@ public static class UndoRedoHelper
             foreach (var chunk in textRecorder.EnumerateRefChunks(unit.Start, unit.Count, reverse: true))
             {
                 for (var i = chunk.Length - 1; i >= 0; i--)
-                    document = RemoveRef(chunk[i], textRecorder, storage, document);
+                    RemoveRef(chunk[i], storage);
             }
         }
         else
@@ -112,34 +107,23 @@ public static class UndoRedoHelper
             foreach (var chunk in textRecorder.EnumerateRefChunks(unit.Start, unit.Count))
             {
                 foreach (var r in chunk)
-                    document = RemoveRef(r, textRecorder, storage, document);
+                    RemoveRef(r, storage);
             }
         }
-
-        return document;
     }
 
-    private static Document RemoveRef(
-        TextBufferRef r,
-        TextRecorder textRecorder,
-        SourceBuffer storage,
-        Document document)
-    {
-        var chars = textRecorder.GetChars(r.Start, r.Length);
-        storage.Remove(r.Position, r.Length);
-        return document.Remove(r.Position, chars, storage);
-    }
+    private static void RemoveRef(TextBufferRef r, SourceBuffer storage)
+        => storage.Remove(r.Position, r.Length);
 
     // Seed every inserted ref with formats[0].Format instead of storage.Insert(pos, chars)
     // so restoring onto an empty FormatTree never fails in FormatTree.Extend; then overlay
     // exact per-span formats when multiple FormatBufferPiece entries were recorded.
-    private static Document InsertRefsWithFormats(
+    private static void InsertRefsWithFormats(
         TextUnit textUnit,
         FormatUnit formatUnit,
         TextRecorder textRecorder,
         FormatRecorder formatRecorder,
         SourceBuffer storage,
-        Document document,
         bool reverse)
     {
         AssertException.ThrowIf(formatUnit.Count <= 0, "Text edit record is missing format pieces.");
@@ -152,7 +136,7 @@ public static class UndoRedoHelper
             foreach (var chunk in textRecorder.EnumerateRefChunks(textUnit.Start, textUnit.Count, reverse: true))
             {
                 for (var i = chunk.Length - 1; i >= 0; i--)
-                    document = InsertRef(chunk[i], initialFormat, textRecorder, storage, document);
+                    InsertRef(chunk[i], initialFormat, textRecorder, storage);
             }
         }
         else
@@ -160,28 +144,24 @@ public static class UndoRedoHelper
             foreach (var chunk in textRecorder.EnumerateRefChunks(textUnit.Start, textUnit.Count))
             {
                 foreach (var r in chunk)
-                    document = InsertRef(r, initialFormat, textRecorder, storage, document);
+                    InsertRef(r, initialFormat, textRecorder, storage);
             }
         }
 
         // All inserted refs were already seeded with initialFormat and text-edit FormatUnit pieces
-        // are disjoint, so any piece matching initialFormat needs no redundant ChangeFormat/UpdateFormat.
+        // are disjoint, so any piece matching initialFormat needs no redundant ChangeFormat.
         if (formatUnit.Count > 1)
-            document = ApplyFormat(formatUnit, formatRecorder, storage, document, skipFormat: initialFormat);
-
-        return document;
+            ApplyFormat(formatUnit, formatRecorder, storage, skipFormat: initialFormat);
     }
 
-    private static Document InsertRef(
+    private static void InsertRef(
         TextBufferRef r,
-        Formatting.IFormat initialFormat,
+        IFormat initialFormat,
         TextRecorder textRecorder,
-        SourceBuffer storage,
-        Document document)
+        SourceBuffer storage)
     {
         var chars = textRecorder.GetChars(r.Start, r.Length);
         storage.Insert(r.Position, chars, initialFormat);
-        return document.Insert(r.Position, chars.Length, storage);
     }
 
     private static void AssertValidCaret(Caret caret, int storageLength)
@@ -191,12 +171,11 @@ public static class UndoRedoHelper
             "Restored caret is outside storage bounds.");
     }
 
-    private static Document ApplyFormat(
+    private static void ApplyFormat(
         FormatUnit unit,
         FormatRecorder formatRecorder,
         SourceBuffer storage,
-        Document document,
-        Formatting.IFormat? skipFormat = null)
+        IFormat? skipFormat = null)
     {
         foreach (var chunk in formatRecorder.EnumeratePieceChunks(unit.Start, unit.Count))
         {
@@ -206,9 +185,7 @@ public static class UndoRedoHelper
                     continue;
 
                 storage.ChangeFormat(f.Position, f.Length, f.Format);
-                document = document.UpdateFormat(f.Position, f.Length, storage);
             }
         }
-        return document;
     }
 }

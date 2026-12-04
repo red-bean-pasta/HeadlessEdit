@@ -5,6 +5,7 @@ using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning.PositionCalculating;
 using HeadlessTextBox.Positioning.SpanEnumerating;
 using HeadlessTextBox.Positioning.WordBreaking;
+using HeadlessTextBox.TextSegmentation;
 using HeadlessTextBox.Utils;
 using Icu;
 

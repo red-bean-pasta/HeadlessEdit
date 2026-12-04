@@ -183,22 +183,60 @@ public class Document
 
     public Document Remove(
         int start,
-        ReadOnlySpan<char> removed,
+        int length,
         SourceBuffer doc)
     {
         ArgumentNullException.ThrowIfNull(doc);
-        WeightedTreeBounds.ValidateRange(start, removed.Length, Length, nameof(start), nameof(removed));
+        WeightedTreeBounds.ValidateRange(start, length, Length, nameof(start), nameof(length));
         AssertException.ThrowIf(
-            doc.Length != Length - removed.Length,
+            doc.Length != Length - length,
             "SourceBuffer length does not match post-remove Document length.");
 
-        if (removed.IsEmpty)
+        if (length == 0)
             return this;
 
-        if (HasNewLine(removed) || JoinsCrLf(start, doc))
-            return RebuildParagraphRange(start, removedLength: removed.Length, insertedLength: 0, doc);
+        if (!CanUpdateRemoveInLine(start, length, doc))
+            return RebuildParagraphRange(start, removedLength: length, insertedLength: 0, doc);
 
-        return UpdateParagraphInLine(start, -removed.Length, doc);
+        return UpdateParagraphInLine(start, -length, doc);
+    }
+
+    private bool CanUpdateRemoveInLine(int start, int length, SourceBuffer doc)
+    {
+        var (para, inParaIndex) = WeightedAvl.Find(_root, start);
+        if (inParaIndex + length > para.Length)
+            return false;
+
+        if (JoinsCrLf(start, doc))
+            return false;
+
+        // Check tree position rather than paraEnd == Length, because a trailing empty
+        // paragraph after a final newline has length 0 and shares the same end offset.
+        if (IsLastParagraph(para))
+            return true;
+
+        var paraStart = start - inParaIndex;
+        var newParaEnd = paraStart + para.Length - length;
+        if (newParaEnd <= paraStart)
+            return false;
+
+        if (newParaEnd < doc.Length)
+        {
+            Span<char> pair = stackalloc char[2];
+            doc.CopyTextTo(newParaEnd - 1, 2, pair);
+            return pair[0] == '\n' || (pair[0] == '\r' && pair[1] != '\n');
+        }
+
+        var lastChar = PeekChar(doc, newParaEnd - 1);
+        return lastChar == '\n' || lastChar == '\r';
+    }
+
+    private bool IsLastParagraph(Paragraph paragraph)
+    {
+        var node = _root;
+        while (node.Right is not null)
+            node = node.Right;
+        return ReferenceEquals(node.Value, paragraph);
     }
 
     public Document UpdateFormat(int start, int length, SourceBuffer doc)
@@ -345,7 +383,7 @@ public class Document
         var rangeEndOld = rangeStart;
 
         // An edit at the start of a paragraph preceded by '\r' can split or form a "\r\n" break across the boundary.
-        if (inFirstParaIndex == 0 && rangeStart > 0 && ReadCharAt(doc, rangeStart - 1) == '\r')
+        if (inFirstParaIndex == 0 && rangeStart > 0 && PeekChar(doc, rangeStart - 1) == '\r')
         {
             AssertException.ThrowIf(root is null, "Expected preceding paragraph in Document.");
             var (_, prevInIndex) = WeightedAvl.Find(root!, rangeStart - 1);
@@ -372,11 +410,12 @@ public class Document
         var rangeEndNew = rangeEndOld - removedLength + insertedLength;
         // Expand rightward if the rebuilt tail lacks a valid paragraph terminator before the following paragraph
         // (e.g., merging after newline deletion or pairing a trailing '\r' with an adjacent '\n').
+        Span<char> boundaryPair = stackalloc char[2];
         while (rangeEndNew < doc.Length && rangeEndNew > rangeStart)
         {
-            var lastChar = ReadCharAt(doc, rangeEndNew - 1);
-            var endsWithCleanBreak = lastChar == '\n'
-                || (lastChar == '\r' && ReadCharAt(doc, rangeEndNew) != '\n');
+            doc.CopyTextTo(rangeEndNew - 1, 2, boundaryPair);
+            var endsWithCleanBreak = boundaryPair[0] == '\n'
+                || (boundaryPair[0] == '\r' && boundaryPair[1] != '\n');
             if (endsWithCleanBreak)
                 break;
 
@@ -445,23 +484,25 @@ public class Document
     private static bool SplitsCrLf(int insertStart, int insertEnd, SourceBuffer postInsertDoc)
         => insertStart > 0
            && insertEnd < postInsertDoc.Length
-           && ReadCharAt(postInsertDoc, insertStart - 1) == '\r'
-           && ReadCharAt(postInsertDoc, insertEnd) == '\n';
+           && PeekChar(postInsertDoc, insertStart - 1) == '\r'
+           && PeekChar(postInsertDoc, insertEnd) == '\n';
 
     private static bool JoinsCrLf(int removeStart, SourceBuffer postRemoveDoc)
-        => removeStart > 0
-           && removeStart < postRemoveDoc.Length
-           && ReadCharAt(postRemoveDoc, removeStart - 1) == '\r'
-           && ReadCharAt(postRemoveDoc, removeStart) == '\n';
+    {
+        if (removeStart <= 0 || removeStart >= postRemoveDoc.Length)
+            return false;
 
-    private static char ReadCharAt(SourceBuffer doc, int index)
+        Span<char> pair = stackalloc char[2];
+        postRemoveDoc.CopyTextTo(removeStart - 1, 2, pair);
+        return pair[0] == '\r' && pair[1] == '\n';
+    }
+
+    private static char PeekChar(SourceBuffer doc, int index)
     {
         Span<char> buffer = stackalloc char[1];
         doc.CopyTextTo(index, 1, buffer);
         return buffer[0];
     }
-
-    private static bool HasNewLine(ReadOnlySpan<char> text) => text.IndexNewLine() >= 0;
 
     private static bool HasNewLine(SourceBuffer doc, int start, int length)
     {
