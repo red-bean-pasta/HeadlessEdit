@@ -264,7 +264,7 @@ public class TextFormattingTests
     public void Format_TrailingNewlineDocument_UpdatesTrailingEmptyParagraphHeightAcrossFormatUndoRedo()
     {
         var box = CreateBox("a\n", DefaultFormat);
-        Assert.Equal(40f, box.ContentHeight);
+        Assert.Equal(40f, box.MeasureContentHeight());
         var initialTrailingRect = box.GetCharRect(2);
         Assert.Equal(20f, initialTrailingRect.Y);
         Assert.Equal(20f, initialTrailingRect.Height);
@@ -273,19 +273,19 @@ public class TextFormattingTests
         box.Buffer.UpdateCaret(0, 0, toLeft: false);
         box.Buffer.Format(1, 1, TallFormat);
 
-        Assert.Equal(60f, box.ContentHeight);
+        Assert.Equal(60f, box.MeasureContentHeight());
         var tallTrailingRect = box.GetCharRect(2);
         Assert.Equal(30f, tallTrailingRect.Y);
         Assert.Equal(30f, tallTrailingRect.Height);
 
         box.Buffer.Undo();
-        Assert.Equal(40f, box.ContentHeight);
+        Assert.Equal(40f, box.MeasureContentHeight());
         var revertedRect = box.GetCharRect(2);
         Assert.Equal(20f, revertedRect.Y);
         Assert.Equal(20f, revertedRect.Height);
 
         box.Buffer.Redo();
-        Assert.Equal(60f, box.ContentHeight);
+        Assert.Equal(60f, box.MeasureContentHeight());
         var redoneRect = box.GetCharRect(2);
         Assert.Equal(30f, redoneRect.Y);
         Assert.Equal(30f, redoneRect.Height);
@@ -294,11 +294,11 @@ public class TextFormattingTests
         var selBox = CreateBox("a\n", DefaultFormat);
         selBox.Buffer.UpdateCaret(0, 2, toLeft: false);
         selBox.Buffer.Format(TallFormat);
-        Assert.Equal(60f, selBox.ContentHeight);
+        Assert.Equal(60f, selBox.MeasureContentHeight());
         Assert.Equal(30f, selBox.GetCharRect(2).Height);
 
         selBox.Buffer.Undo();
-        Assert.Equal(40f, selBox.ContentHeight);
+        Assert.Equal(40f, selBox.MeasureContentHeight());
         Assert.Equal(20f, selBox.GetCharRect(2).Height);
     }
 

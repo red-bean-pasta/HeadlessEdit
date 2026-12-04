@@ -799,24 +799,24 @@ public class DocumentBoundsRegressionTests
         var emptyBox = new TextBox(0f, 0f, 200f, 200f);
         emptyBox.Buffer.Insert("\n".AsSpan(), DefaultFormat);
         Assert.Equal("\n", TextSerializer.Serialize(emptyBox.Content));
-        Assert.Equal(40f, emptyBox.ContentHeight);
+        Assert.Equal(40f, emptyBox.MeasureContentHeight());
 
         var trailingBox = new TextBox(0f, 0f, 200f, 200f, "a\n", new FormatTree(new FormatPiece(DefaultFormat, 2)));
         trailingBox.Buffer.UpdateCaret(2, 0, toLeft: false);
         trailingBox.Buffer.Insert("\n".AsSpan(), DefaultFormat);
         Assert.Equal("a\n\n", TextSerializer.Serialize(trailingBox.Content));
-        Assert.Equal(60f, trailingBox.ContentHeight);
+        Assert.Equal(60f, trailingBox.MeasureContentHeight());
 
         trailingBox.Buffer.UpdateCaret(1, 2, toLeft: false); // "\n\n"
         trailingBox.Buffer.Delete();
         Assert.Equal("a", TextSerializer.Serialize(trailingBox.Content));
-        Assert.Equal(20f, trailingBox.ContentHeight);
+        Assert.Equal(20f, trailingBox.MeasureContentHeight());
 
         var singleTrailing = new TextBox(0f, 0f, 200f, 200f, "a\n", new FormatTree(new FormatPiece(DefaultFormat, 2)));
         singleTrailing.Buffer.UpdateCaret(1, 0, toLeft: false);
         singleTrailing.Buffer.Delete();
         Assert.Equal("a", TextSerializer.Serialize(singleTrailing.Content));
-        Assert.Equal(20f, singleTrailing.ContentHeight);
+        Assert.Equal(20f, singleTrailing.MeasureContentHeight());
     }
 
     [Fact]

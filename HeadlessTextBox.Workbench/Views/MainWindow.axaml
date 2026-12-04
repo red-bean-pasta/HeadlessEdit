@@ -56,7 +56,7 @@
                     <Border Background="#2D2D30" CornerRadius="6" Padding="12" BorderBrush="#3F3F46" BorderThickness="1">
                         <StackPanel Spacing="6">
                             <TextBlock Text="📐 BOX PROPERTIES" FontSize="11" FontWeight="Bold" Foreground="#007ACC" />
-                            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" Margin="0,4,0,0">
+                            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" Margin="0,4,0,0">
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Position (X, Y):" Foreground="#8A8A8A" Margin="0,2" />
                                 <TextBlock Grid.Row="0" Grid.Column="1" Foreground="#DCDCDC" HorizontalAlignment="Right">
                                     <Run Text="{Binding BoxX, StringFormat='{}{0:F0}'}" />
@@ -70,12 +70,6 @@
                                     <Run Text="×" />
                                     <Run Text="{Binding BoxHeight, StringFormat='{}{0:F0}'}" />
                                 </TextBlock>
-
-                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Scroll Offset:" Foreground="#8A8A8A" Margin="0,2" />
-                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Scrolled, StringFormat='{}{0:F0}'}" Foreground="#DCDCDC" HorizontalAlignment="Right" />
-
-                                <TextBlock Grid.Row="3" Grid.Column="0" Text="Doc Height:" Foreground="#8A8A8A" Margin="0,2" />
-                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding BufferHeight, StringFormat='{}{0:F1}px'}" Foreground="#DCDCDC" HorizontalAlignment="Right" />
                             </Grid>
                         </StackPanel>
                     </Border>

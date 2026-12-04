@@ -50,7 +50,6 @@ public class IncrementalEditingBenchmarks
         var formats = CorpusGenerator.BuildUniformFormatTree(initialText.Length, _font16);
 
         _textBox = new TextBox(0f, 0f, BoxWidth, BoxHeight, initialText, formats, undoStackSize: 256, _locale);
-        _textBox.Scroll(MathF.Max(0f, (_textBox.ContentHeight - BoxHeight) * 0.5f));
 
         _avaloniaEditDoc = new TextDocument(initialText);
         _mutableText = new StringBuilder(initialText);
@@ -61,6 +60,11 @@ public class IncrementalEditingBenchmarks
             ? nextNewline + 25
             : Math.Max(1, midRaw);
         _formatSpanLength = Math.Min(40, Math.Max(1, initialText.Length - _midCaretPos - 1));
+
+        _textBox.Scroll(_textBox.GetCharRect(_midCaretPos).Y - BoxHeight * 0.5f);
+        var editLine = _textBox.GetCharRect(_midCaretPos);
+        if (editLine.Y < 0f || editLine.Y + editLine.Height > BoxHeight)
+            throw new InvalidOperationException("The benchmark edit position is outside the viewport.");
     }
 
     [GlobalCleanup]
@@ -72,12 +76,12 @@ public class IncrementalEditingBenchmarks
     }
 
     [Benchmark(Baseline = true)]
-    public float HeadlessTextBox_IncrementalTypeAndBackspace()
+    public int HeadlessTextBox_IncrementalTypeAndBackspace()
     {
         _textBox.Buffer.UpdateCaret(_midCaretPos, 0, toLeft: false, snapToGrapheme: false);
         _textBox.Buffer.InsertInherit('a', _font16);
         _textBox.Buffer.Backspace();
-        return _textBox.ContentHeight;
+        return _textBox.Content.Length;
     }
 
     [Benchmark]
@@ -110,24 +114,24 @@ public class IncrementalEditingBenchmarks
     }
 
     [Benchmark]
-    public float HeadlessTextBox_SplitAndMergeParagraph()
+    public int HeadlessTextBox_SplitAndMergeParagraph()
     {
         _textBox.Buffer.UpdateCaret(_midCaretPos, 0, toLeft: false, snapToGrapheme: false);
         _textBox.Buffer.InsertInherit('\n', _font16);
         _textBox.Buffer.Backspace();
-        return _textBox.ContentHeight;
+        return _textBox.Content.Length;
     }
 
     [Benchmark]
-    public float HeadlessTextBox_ToggleFormat_SingleParagraph()
+    public int HeadlessTextBox_ToggleFormat_SingleParagraph()
     {
         _textBox.Buffer.Format(_midCaretPos, _formatSpanLength, _font20);
         _textBox.Buffer.Format(_midCaretPos, _formatSpanLength, _font16);
-        return _textBox.ContentHeight;
+        return _textBox.Content.Length;
     }
 
     [Benchmark]
-    public float HeadlessTextBox_UndoRedo_10Edits()
+    public int HeadlessTextBox_UndoRedo_10Edits()
     {
         _textBox.Buffer.UpdateCaret(_midCaretPos, 0, toLeft: false, snapToGrapheme: false);
         for (var i = 0; i < UndoBurstCount; i++)
@@ -138,7 +142,7 @@ public class IncrementalEditingBenchmarks
             _textBox.Buffer.Redo();
         for (var i = 0; i < UndoBurstCount; i++)
             _textBox.Buffer.Undo();
-        return _textBox.ContentHeight;
+        return _textBox.Content.Length;
     }
 
     [Benchmark]
@@ -169,6 +173,6 @@ public class IncrementalEditingBenchmarks
     {
         _textBox.ChangeSize(ResizeWidth, BoxHeight);
         _textBox.ChangeSize(BoxWidth, BoxHeight);
-        return _textBox.ContentHeight;
+        return _textBox.Width;
     }
 }

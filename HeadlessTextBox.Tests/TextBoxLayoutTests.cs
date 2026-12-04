@@ -45,10 +45,10 @@ public class TextBoxLayoutTests
         // at width 120px, it wraps into multiple lines
         var text = "Hello World Testing Wrapping";
         var box = CreateTextBox(text, width: 350f, height: 200f);
-        var singleLineHeight = box.ContentHeight;
+        var singleLineHeight = box.MeasureContentHeight();
 
         box.ChangeSize(120f, 200f);
-        var wrappedHeight = box.ContentHeight;
+        var wrappedHeight = box.MeasureContentHeight();
 
         Assert.True(wrappedHeight > singleLineHeight,
             $"Expected wrapped height ({wrappedHeight}) to exceed single-line height ({singleLineHeight}).");
@@ -90,26 +90,140 @@ public class TextBoxLayoutTests
     public void Scroll_ContentShorterThanViewport_ClampsToZeroWithoutThrowing()
     {
         var box = CreateTextBox("Single line", width: 200f, height: 100f, x: 0f, y: 0f);
-        Assert.True(box.ContentHeight < box.Height);
+        Assert.True(box.MeasureContentHeight() < box.Height);
 
         box.Scroll(10f);
-        Assert.Equal(0f, box.Scrolled);
+        Assert.Equal(box.Y, box.GetCharRect(0).Y);
 
         box.Scroll(-10f);
-        Assert.Equal(0f, box.Scrolled);
+        Assert.Equal(box.Y, box.GetCharRect(0).Y);
     }
 
     [Fact]
-    public void ChangeSize_WhenViewportGrowsToFitContent_ClampsScrolledToZero()
+    public void ChangeSize_WhenViewportGrowsToFitContent_ReturnsToDocumentStart()
     {
         var text = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6";
         var box = CreateTextBox(text, width: 200f, height: 40f, x: 0f, y: 0f);
 
         box.Scroll(60f);
-        Assert.Equal(60f, box.Scrolled);
+        Assert.Equal(box.Y - 60f, box.GetCharRect(0).Y);
 
         box.ChangeSize(200f, 200f);
-        Assert.Equal(0f, box.Scrolled);
+        Assert.Equal(box.Y, box.GetCharRect(0).Y);
+
+        box.ChangeSize(200f, 40f);
+        Assert.Equal(box.Y, box.GetCharRect(0).Y);
+    }
+
+    [Fact]
+    public void ChangeSize_WhenEarlierParagraphsRewrap_PreservesAnchoredLine()
+    {
+        const string text = "ABCD\nEFGH\nIJKL\nMNOP";
+        var box = CreateTextBox(text, width: 100f, height: 20f, x: 8f, y: 12f);
+        box.Scroll(25.5f);
+
+        box.ChangeSize(20f, box.Height);
+
+        Assert.Equal(5, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 5.5f, box.GetCharRect(5).Y);
+        var count = 0;
+        foreach (var rect in box.GetSelectionRects(5, 1))
+        {
+            Assert.Equal(box.Y - 5.5f, rect.Y);
+            count++;
+        }
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public void ChangeSize_WhenAnchorMovesInsideLine_RoundTripRecoversOriginalLine()
+    {
+        var box = CreateTextBox("ABCDEFGHIJKL", width: 30f, height: 20f);
+        box.Scroll(29f);
+        Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
+
+        box.ChangeSize(20f, box.Height);
+        Assert.Equal(2, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 9f, box.GetCharRect(3).Y);
+
+        box.Scroll(0f);
+        box.Buffer.ChangeLocale(new Icu.Locale("ja_JP"));
+        box.ChangeSize(30f, box.Height);
+        Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 9f, box.GetCharRect(3).Y);
+    }
+
+    [Fact]
+    public void ChangeSize_WhenRewrappedAnchorLineIsShort_CarriesRemainingOffset()
+    {
+        const string text = "ABCDEFGHIJKL";
+        var shortFormat = new TestMeasurableFormat(ascender: 3f, descender: -1f, lineGap: 0f);
+        var tallFormat = new TestMeasurableFormat();
+        var formats = new FormatTree(new FormatPiece(shortFormat, text.Length));
+        var box = new TextBox(0f, 0f, 30f, 8f, text, formats);
+        box.Buffer.Format(4, 1, tallFormat);
+        box.Scroll(13f);
+        Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
+
+        box.ChangeSize(20f, box.Height);
+        Assert.Equal(4, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 5f, box.GetCharRect(4).Y);
+
+        box.ChangeSize(30f, box.Height);
+        Assert.Equal(box.Y - 5f, box.GetCharRect(4).Y);
+    }
+
+    [Fact]
+    public void Insert_AtDocumentStart_FollowsOriginalAnchorLine()
+    {
+        var box = CreateTextBox("aa\nbb\ncc", height: 20f);
+        box.Buffer.UpdateCaret(0, 0, toLeft: false);
+
+        box.Buffer.Insert("xx\n", new TestMeasurableFormat());
+
+        Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y, box.GetCharRect(3).Y);
+    }
+
+    [Fact]
+    public void Format_HeightChangesAboveAndAtAnchor_PreserveAndConsumeOffset()
+    {
+        var box = CreateTextBox("aa\nbb\ncc\ndd", height: 20f);
+        box.Scroll(29f);
+
+        box.Buffer.Format(0, 3, new TestMeasurableFormat(ascender: 18f));
+        Assert.Equal(box.Y - 9f, box.GetCharRect(3).Y);
+
+        box.Buffer.Format(3, 3, new TestMeasurableFormat(ascender: 3f, descender: -1f, lineGap: 0f));
+        Assert.Equal(box.Y - 5f, box.GetCharRect(6).Y);
+        Assert.Equal(6, box.GetIndexAt(box.X, box.Y));
+    }
+
+    [Fact]
+    public void Delete_AnchorInsideWrap_CarriesOffsetToNextLine()
+    {
+        var box = CreateTextBox("abcdefghijklmn\nopqrst\nuvwxyz", width: 70f, height: 20f);
+        box.Scroll(29f);
+        Assert.Equal(7, box.GetIndexAt(box.X, box.Y));
+
+        box.Buffer.UpdateCaret(5, 4, toLeft: false);
+        box.Buffer.Delete();
+
+        Assert.Equal(7, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 9f, box.GetCharRect(7).Y);
+    }
+
+    [Fact]
+    public void Delete_FromAboveThroughAnchor_CarriesOffsetPastShortReplacementLine()
+    {
+        var box = CreateTextBox("aa\nbb\ncc\ndd\nee", height: 20f);
+        box.Buffer.Format(6, 3, new TestMeasurableFormat(ascender: 3f, descender: -1f, lineGap: 0f));
+        box.Scroll(29f);
+        box.Buffer.UpdateCaret(0, 6, toLeft: false);
+        box.Buffer.Delete();
+
+        Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
+        Assert.Equal(box.Y - 5f, box.GetCharRect(3).Y);
     }
 
     [Fact]
@@ -178,7 +292,7 @@ public class TextBoxLayoutTests
     {
         var box = CreateTextBox("Header\n\nBody", width: 200f, height: 100f, x: 0f, y: 0f);
 
-        Assert.Equal(60f, box.ContentHeight);
+        Assert.Equal(60f, box.MeasureContentHeight());
 
         var glyphCount = 0;
         foreach (var _ in box.EnumerateInScope())
@@ -206,7 +320,7 @@ public class TextBoxLayoutTests
     {
         var box = CreateTextBox("Line 1\r\n\r\nLine 2", width: 200f, height: 100f, x: 0f, y: 0f);
 
-        Assert.Equal(60f, box.ContentHeight);
+        Assert.Equal(60f, box.MeasureContentHeight());
 
         var crRect = box.GetCharRect(6);
         Assert.Equal(60f, crRect.X);
@@ -243,7 +357,7 @@ public class TextBoxLayoutTests
         const string singleNewLine = "Line 1\n";
         var singleBox = CreateTextBox(singleNewLine, width: 200f, height: 100f, x: 0f, y: 0f);
 
-        Assert.Equal(40f, singleBox.ContentHeight);
+        Assert.Equal(40f, singleBox.MeasureContentHeight());
         var singleEndRect = singleBox.GetCharRect(singleNewLine.Length);
         Assert.Equal(0f, singleEndRect.X);
         Assert.Equal(20f, singleEndRect.Y);
@@ -253,7 +367,7 @@ public class TextBoxLayoutTests
         const string multiNewLine = "Line 1\nLine 2\n";
         var multiBox = CreateTextBox(multiNewLine, width: 200f, height: 100f, x: 0f, y: 0f);
 
-        Assert.Equal(60f, multiBox.ContentHeight);
+        Assert.Equal(60f, multiBox.MeasureContentHeight());
         var glyphCount = 0;
         foreach (var _ in multiBox.EnumerateInScope())
             glyphCount++;
@@ -270,7 +384,7 @@ public class TextBoxLayoutTests
     public void EmptyAndWhitespaceOnlyDocuments_SupportLayoutAndQueries()
     {
         var emptyBox = CreateTextBox(string.Empty, width: 200f, height: 100f, x: 0f, y: 0f);
-        Assert.Equal(0f, emptyBox.ContentHeight);
+        Assert.Equal(0f, emptyBox.MeasureContentHeight());
         Assert.False(TryGetFirstGlyph(emptyBox, out _));
 
         var emptyRect = emptyBox.GetCharRect(0);
@@ -286,7 +400,7 @@ public class TextBoxLayoutTests
         Assert.Equal(1, emptySelectionCount);
 
         var defaultEmptyBox = new TextBox(0f, 0f, 200f, 100f);
-        Assert.Equal(0f, defaultEmptyBox.ContentHeight);
+        Assert.Equal(0f, defaultEmptyBox.MeasureContentHeight());
         Assert.Equal(0f, defaultEmptyBox.GetCharRect(0).Height);
 
         var spaceBox = CreateTextBox("   ", width: 200f, height: 100f, x: 0f, y: 0f);
@@ -781,7 +895,7 @@ public class TextBoxLayoutTests
         box.ChangeSize(0f, 0f);
         Assert.Equal(0f, box.Width);
         Assert.Equal(0f, box.Height);
-        Assert.Equal(40f, box.ContentHeight); // "A" and "B" wrap onto separate lines at width 0f.
+        Assert.Equal(40f, box.MeasureContentHeight()); // "A" and "B" wrap onto separate lines at width 0f.
 
         // Large finite width (float.MaxValue) must saturate scaled width without int overflow.
         var wideText = "hello world";
@@ -792,7 +906,7 @@ public class TextBoxLayoutTests
             height: 100f,
             wideText,
             new FormatTree(new FormatPiece(format, wideText.Length)));
-        Assert.Equal(20f, wideBox.ContentHeight);
+        Assert.Equal(20f, wideBox.MeasureContentHeight());
         Assert.Equal(100f, wideBox.GetCharRect(10).X);
     }
 
@@ -1222,5 +1336,15 @@ public class TextBoxLayoutTests
             new VisualLine(manager.GetLine(0), startIndex: 0, scaledTopY: 0, scale: -1));
         Assert.Throws<ArgumentException>("glyphs", () =>
             new LineView(line, glyphs.AsSpan(0, 1)));
+    }
+}
+
+internal static class TextBoxTestGeometry
+{
+    public static float MeasureContentHeight(this TextBox box)
+    {
+        var first = box.GetCharRect(0);
+        var last = box.GetCharRect(box.Content.Length);
+        return last.Y - first.Y + last.Height;
     }
 }

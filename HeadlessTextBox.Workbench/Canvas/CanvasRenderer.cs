@@ -104,7 +104,7 @@ public sealed class CanvasRenderer : IDisposable
         canvas.DrawRect(headerRect, _headerPaint);
         canvas.DrawRect(headerRect, _borderPaint);
 
-        var title = $"TextBox [{box.Width:F0} × {box.Height:F0}] (Scrolled: {box.Scrolled:F0})";
+        var title = $"TextBox [{box.Width:F0} × {box.Height:F0}]";
         canvas.DrawText(title, box.X + 8f, box.Y - 7f, _headerFont, _headerTextPaint);
     }
 

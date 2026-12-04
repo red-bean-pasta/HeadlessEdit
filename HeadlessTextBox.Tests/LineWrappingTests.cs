@@ -154,7 +154,7 @@ public class LineWrappingTests
         const string text = "fi fl office waffle a\u0301b\u0301c\u0301 final";
         var box = CreateFontBox(text, width: 70f, fontSize: 16);
 
-        Assert.True(box.ContentHeight > 0f);
+        Assert.True(box.MeasureContentHeight() > 0f);
 
         // Every character index across wrapped lines must resolve cleanly without out-of-range or NaN.
         var maxLineY = 0f;
@@ -211,7 +211,7 @@ public class LineWrappingTests
         const string text = "Hi Supercalifragilistic";
         var box = CreateMeasurableBox(text, width: 100f);
 
-        Assert.Equal(60f, box.ContentHeight);
+        Assert.Equal(60f, box.MeasureContentHeight());
 
         // "Hi " on line 1 (Y = 0)
         Assert.Equal(0f, box.GetCharRect(0).Y);
@@ -238,7 +238,7 @@ public class LineWrappingTests
         const string text = "Supercalifragilistic ok";
         var box = CreateMeasurableBox(text, width: 100f);
 
-        Assert.Equal(60f, box.ContentHeight);
+        Assert.Equal(60f, box.MeasureContentHeight());
         Assert.Equal(0f, box.GetCharRect(0).Y);
         Assert.Equal(20f, box.GetCharRect(10).Y);
         Assert.Equal(0f, box.GetCharRect(10).X);
@@ -252,7 +252,7 @@ public class LineWrappingTests
         const string text = "ABC";
         var box = CreateMeasurableBox(text, width: 5f, charWidth: 10f);
 
-        Assert.Equal(60f, box.ContentHeight);
+        Assert.Equal(60f, box.MeasureContentHeight());
         Assert.Equal(0f, box.GetCharRect(0).Y);
         Assert.Equal(20f, box.GetCharRect(1).Y);
         Assert.Equal(40f, box.GetCharRect(2).Y);
@@ -266,7 +266,7 @@ public class LineWrappingTests
         const string text = "Hello World";
         var box = CreateMeasurableBox(text, width: 55f, charWidth: 10f);
 
-        Assert.Equal(40f, box.ContentHeight);
+        Assert.Equal(40f, box.MeasureContentHeight());
         Assert.Equal(0f, box.GetCharRect(0).Y);
         Assert.Equal(20f, box.GetCharRect(6).Y);
         Assert.Equal(0f, box.GetCharRect(6).X);
@@ -278,7 +278,7 @@ public class LineWrappingTests
         const string text = "fi\u0301Supercalifragilistic";
         var box = CreateFontBox(text, width: 25f, fontSize: 16);
 
-        Assert.True(box.ContentHeight > 0f);
+        Assert.True(box.MeasureContentHeight() > 0f);
         for (var i = 0; i <= text.Length; i++)
         {
             var rect = box.GetCharRect(i);
@@ -291,7 +291,7 @@ public class LineWrappingTests
     {
         var box = CreateMeasurableBox("hello   ", width: 55f, charWidth: 10f);
 
-        Assert.Equal(20f, box.ContentHeight);
+        Assert.Equal(20f, box.MeasureContentHeight());
     }
 
     [Fact]
@@ -364,7 +364,7 @@ public class LineWrappingTests
         // Repeated words with spaces that get clamped on wrap boundary must maintain exact remainingWidth for later lines.
         const string repeatedWords = "aaaa bbbb cccc dddd eeee";
         var clampedBox = CreateMeasurableBox(repeatedWords, width: 45f, charWidth: 10f);
-        Assert.Equal(100f, clampedBox.ContentHeight); // 5 lines, 20px each
+        Assert.Equal(100f, clampedBox.MeasureContentHeight()); // 5 lines, 20px each
         Assert.Equal(0f, clampedBox.GetCharRect(5).X);
         Assert.Equal(20f, clampedBox.GetCharRect(5).Y);
         Assert.Equal(0f, clampedBox.GetCharRect(10).X);

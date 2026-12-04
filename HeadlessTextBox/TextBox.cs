@@ -17,6 +17,28 @@ public class TextBox
 {
     private readonly SourceBuffer _storage;
     private Document _document;
+    private ViewportAnchor _viewportAnchor;
+
+    private readonly record struct ViewportAnchor(int CharIndex, float OffsetInLine, bool AnchorTextRemoved = false)
+    {
+        public ViewportAnchor Insert(int start, int length)
+            => start <= CharIndex
+                ? this with { CharIndex = CharIndex + length }
+                : this;
+
+        public ViewportAnchor Remove(int start, int length)
+        {
+            if (CharIndex < start)
+                return this;
+
+            return CharIndex >= start + length
+                ? this with { CharIndex = CharIndex - length }
+                : this with { CharIndex = start, AnchorTextRemoved = true };
+        }
+    }
+
+    private float ViewportTop
+        => _document.FindLineWithIndex(_viewportAnchor.CharIndex).TopY + _viewportAnchor.OffsetInLine;
 
     public TextManager Buffer { get; }
 
@@ -24,9 +46,6 @@ public class TextBox
     public float Y { get; private set; }
     public float Width { get; private set; }
     public float Height { get; private set; }
-    public float ContentHeight => _document.SubTreeHeightY;
-
-    public float Scrolled { get; private set; }
 
     /// <summary>
     /// Returns a read-only snapshot view of the stored text and formatting for inspection and serialization.
@@ -74,29 +93,65 @@ public class TextBox
         _storage.TextInserted += OnTextInserted;
         _storage.TextRemoved += OnTextRemoved;
         _storage.FormatChanged += OnFormatChanged;
-        Buffer.Changed += ClampScroll;
+        Buffer.Changed += ResolveViewportAnchor;
         Buffer.LocaleChanged += OnLocaleChanged;
     }
 
 
     private void OnTextInserted(int start, int length)
-        => _document = _document.Insert(start, length, _storage);
+    {
+        _document = _document.Insert(start, length, _storage);
+        _viewportAnchor = _viewportAnchor.Insert(start, length);
+    }
 
     private void OnTextRemoved(int start, int length)
-        => _document = _document.Remove(start, length, _storage);
+    {
+        _document = _document.Remove(start, length, _storage);
+        _viewportAnchor = _viewportAnchor.Remove(start, length);
+    }
 
     private void OnFormatChanged(int start, int length)
         => _document = _document.UpdateFormat(start, length, _storage);
 
+    private void ResolveViewportAnchor()
+    {
+        var line = _document.FindLineWithIndex(_viewportAnchor.CharIndex);
+        var offset = _viewportAnchor.OffsetInLine;
+
+        if (_viewportAnchor.AnchorTextRemoved && line.StartIndex < _viewportAnchor.CharIndex)
+        {
+            // A line starting before the deletion boundary belongs above the anchor.
+            var next = _document.FindLineWithIndex(line.StartIndex + line.CharLength);
+            if (next.StartIndex > line.StartIndex)
+                line = next;
+            else
+                offset = 0f;
+        }
+
+        var top = line.TopY + offset;
+        if (offset >= line.Height || top > MaxViewportTop)
+        {
+            SetViewportTop(top);
+            return;
+        }
+
+        // Keep tracking the same character through rewrap, even inside a visual line.
+        var index = _viewportAnchor.AnchorTextRemoved ? line.StartIndex : _viewportAnchor.CharIndex;
+        _viewportAnchor = new(index, offset);
+    }
+
     private void OnLocaleChanged(Locale newLocale)
     {
         _document = Document.Build(Width, _storage, newLocale);
-        ClampScroll();
+        ResolveViewportAnchor();
     }
 
 
     public TextBoxGlyphEnumerable EnumerateInScope()
-        => new(X, Y, Scrolled, _document.SliceEnumerateVisualGlyphs(Scrolled, Height));
+    {
+        var top = ViewportTop;
+        return new(X, Y, top, _document.SliceEnumerateVisualGlyphs(top, Height));
+    }
 
 
     public void ChangeSize(float newWidth, float newHeight)
@@ -109,7 +164,7 @@ public class TextBox
         Height = newHeight;
         if (widthChanged)
             _document = Document.Build(newWidth, _storage, Buffer.Locale);
-        ClampScroll();
+        ResolveViewportAnchor();
     }
 
     public void ChangePosition(float x, float y)
@@ -127,18 +182,21 @@ public class TextBox
     {
         FloatValidation.ThrowIfNotFinite(offset, nameof(offset));
 
-        Scrolled += offset;
-        ClampScroll();
+        if (offset != 0f)
+            SetViewportTop(ViewportTop + offset);
     }
 
-    private void ClampScroll()
+    private float MaxViewportTop => Math.Max(0f, _document.SubTreeHeightY - Height);
+
+    private void SetViewportTop(float top)
     {
-        var maxScroll = Math.Max(0f, ContentHeight - Height);
-        Scrolled = Math.Clamp(Scrolled, 0f, maxScroll);
+        top = Math.Clamp(top, 0f, MaxViewportTop);
+        var line = _document.FindLineWithHeight(top);
+        _viewportAnchor = new(line.StartIndex, top - line.TopY);
     }
 
     public int GetIndexAt(float x, float y)
-        => VisualGlyphQuery.GetIndexAt(_document, _storage, Buffer.Locale, x - X, y - Y + Scrolled);
+        => VisualGlyphQuery.GetIndexAt(_document, _storage, Buffer.Locale, x - X, y - Y + ViewportTop);
 
     public int GetIndexAt(Vector2 position)
         => GetIndexAt(position.X, position.Y);
@@ -180,13 +238,13 @@ public class TextBox
         return rect with
         {
             X = rect.X + X,
-            Y = rect.Y + Y - Scrolled
+            Y = rect.Y + Y - ViewportTop
         };
     }
 
     public TextBoxSelectionRectEnumerable GetSelectionRects()
-        => new(X, Y, Scrolled, VisualGlyphQuery.GetSelectionRects(_document, Caret.Left, Caret.Length));
+        => GetSelectionRects(Caret.Left, Caret.Length);
 
     public TextBoxSelectionRectEnumerable GetSelectionRects(int start, int length)
-        => new(X, Y, Scrolled, VisualGlyphQuery.GetSelectionRects(_document, start, length));
+        => new(X, Y, ViewportTop, VisualGlyphQuery.GetSelectionRects(_document, start, length));
 }

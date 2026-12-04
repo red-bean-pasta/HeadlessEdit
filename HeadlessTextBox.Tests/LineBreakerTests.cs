@@ -427,7 +427,7 @@ public class LineBreakerTests
         for (var i = 0; i <= text.Length; i++)
             rects[i] = box.GetCharRect(i);
 
-        return (box.ContentHeight, rects);
+        return (box.MeasureContentHeight(), rects);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

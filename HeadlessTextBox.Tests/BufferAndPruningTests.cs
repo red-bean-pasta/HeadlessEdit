@@ -754,7 +754,7 @@ public class BufferAndPruningTests
         box.Buffer.Insert("d".AsSpan(), f2);
         box.Buffer.Insert("\n".AsSpan(), f1);
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(40f, box.ContentHeight);
+        Assert.Equal(40f, box.MeasureContentHeight());
 
         // Single-char Delete at index 0 ('a', f1) and Backspace at index 3 ('d', f2).
         box.Buffer.UpdateCaret(0, 0, toLeft: false);
@@ -774,7 +774,7 @@ public class BufferAndPruningTests
         box.Buffer.Undo(); // restores 'a'
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
         Assert.Equal(10f, box.GetCharRect(0).Width);
-        Assert.Equal(40f, box.ContentHeight);
+        Assert.Equal(40f, box.MeasureContentHeight());
 
         // 1-char forward selection via Delete and 1-char backward selection via Backspace.
         box.Buffer.UpdateCaret(1, 1, toLeft: false); // selects 'b' forward
@@ -796,7 +796,7 @@ public class BufferAndPruningTests
         box.Buffer.UpdateCaret(1, 4, toLeft: false); // selects "bcd\n"
         box.Buffer.Backspace();
         Assert.Equal("a", TextSerializer.Serialize(box.Content));
-        Assert.Equal(20f, box.ContentHeight);
+        Assert.Equal(20f, box.MeasureContentHeight());
 
         box.Buffer.Undo();
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
@@ -804,11 +804,11 @@ public class BufferAndPruningTests
         Assert.Equal(15f, box.GetCharRect(1).Width);
         Assert.Equal(10f, box.GetCharRect(2).Width);
         Assert.Equal(15f, box.GetCharRect(3).Width);
-        Assert.Equal(40f, box.ContentHeight);
+        Assert.Equal(40f, box.MeasureContentHeight());
 
         box.Buffer.Redo();
         Assert.Equal("a", TextSerializer.Serialize(box.Content));
-        Assert.Equal(20f, box.ContentHeight);
+        Assert.Equal(20f, box.MeasureContentHeight());
 
         // Multi-ref alternating-format RecordManager undo/redo exercises skipFormat in UndoRedoHelper.InsertRefsWithFormats.
         var buffer = new SourceBuffer();

@@ -84,7 +84,9 @@ public class LayoutBenchmarks
             TextWrapping.Wrap,
             maxWidth: LayoutWidth);
 
-        if (_htbBox.ContentHeight <= 0f)
+        var endRect = _htbBox.GetCharRect(_text.Length);
+        var headlessHeight = endRect.Y + endRect.Height;
+        if (headlessHeight <= 0f)
             throw new InvalidOperationException("HeadlessTextBox produced non-positive layout height.");
         if (_rtkTextBlock.MeasuredHeight <= 0f)
             throw new InvalidOperationException("RichTextKit produced non-positive layout height.");
@@ -92,7 +94,7 @@ public class LayoutBenchmarks
             throw new InvalidOperationException("Avalonia TextLayout produced non-positive layout height.");
 
         var maxHitY = MathF.Min(
-            _htbBox.ContentHeight,
+            headlessHeight,
             MathF.Min(_rtkTextBlock.MeasuredHeight, (float)_avaloniaTextLayout.Height));
         var rng = new Random(777);
         _hitPoints = new Vector2[HitTestCount];

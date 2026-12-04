@@ -210,48 +210,47 @@ public class OwnershipAndSegmentationTests
 
         // Scroll to 140f (content height 200f, viewport 40f, maxScroll 160f).
         box.Scroll(140f);
-        Assert.Equal(140f, box.Scrolled);
+        Assert.Equal(box.Y - 140f, box.GetCharRect(0).Y);
 
-        // Replace 8 lines (0..24) with 8 lines: intermediate post-remove state has height 40f (maxScroll 0f),
-        // but TextBox clamps Scrolled only after Buffer.Changed fires at transaction end, preserving 140f!
+        // Replacing the anchored line carries the viewport to the first surviving
+        // line after the replacement. Normalize only once the transaction completes.
         box.Buffer.UpdateCaret(0, 24, toLeft: false);
         box.Buffer.Insert(string.Join('\n', Enumerable.Range(0, 8).Select(i => $"N{i}")) + "\n", DefaultFormat);
-        Assert.Equal(200f, box.ContentHeight);
-        Assert.Equal(140f, box.Scrolled);
+        Assert.Equal(200f, box.MeasureContentHeight());
+        Assert.Equal(24, box.GetIndexAt(box.X, box.Y));
 
-        // Undo and Redo preserve Scrolled across intermediate remove+insert steps.
         box.Buffer.Undo();
-        Assert.Equal(140f, box.Scrolled);
+        Assert.Equal(24, box.GetIndexAt(box.X, box.Y));
 
         box.Buffer.Redo();
-        Assert.Equal(140f, box.Scrolled);
+        Assert.Equal(24, box.GetIndexAt(box.X, box.Y));
 
-        // Move across lines preserves Scrolled.
+        // Moving the first line to the end shifts the surviving anchor back a line.
         box.Buffer.UpdateCaret(0, 3, toLeft: false);
         box.Buffer.Move(box.Content.Length);
-        Assert.Equal(140f, box.Scrolled);
+        Assert.Equal(21, box.GetIndexAt(box.X, box.Y));
 
-        // Height-only ChangeSize skips Document rebuild and only updates Height + clamps Scrolled.
+        // Height-only ChangeSize skips Document rebuild and clamps the viewport.
         var docField = typeof(TextBox).GetField("_document", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         var docBeforeHeightResize = docField.GetValue(box);
         box.ChangeSize(box.Width, 60f);
         Assert.Same(docBeforeHeightResize, docField.GetValue(box));
         Assert.Equal(60f, box.Height);
-        Assert.Equal(140f, box.Scrolled);
+        Assert.Equal(21, box.GetIndexAt(box.X, box.Y));
 
         box.ChangeSize(box.Width, 100f);
         Assert.Same(docBeforeHeightResize, docField.GetValue(box));
-        Assert.Equal(100f, box.Scrolled);
+        Assert.Equal(box.Y - 100f, box.GetCharRect(0).Y);
 
         // Width ChangeSize rebuilds Document.
         box.ChangeSize(180f, 100f);
         Assert.NotSame(docBeforeHeightResize, docField.GetValue(box));
 
-        // Shrinking content below current scroll clamps Scrolled down.
+        // Shrinking content below current scroll returns the viewport to the document start.
         box.Buffer.UpdateCaret(0, box.Content.Length, toLeft: false);
         box.Buffer.Insert("End".AsSpan(), DefaultFormat);
-        Assert.Equal(20f, box.ContentHeight);
-        Assert.Equal(0f, box.Scrolled);
+        Assert.Equal(20f, box.MeasureContentHeight());
+        Assert.Equal(box.Y, box.GetCharRect(0).Y);
         Assert.Equal("End", TextSerializer.Serialize(box.Content));
 
         // ChangeLocale rebuilds document and clamps scroll if needed.

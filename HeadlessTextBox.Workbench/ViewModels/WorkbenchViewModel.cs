@@ -14,8 +14,6 @@ public sealed class WorkbenchViewModel : INotifyPropertyChanged
     private float _boxY;
     private float _boxWidth;
     private float _boxHeight;
-    private float _scrolled;
-    private float _bufferHeight;
 
     public string LastOperation
     {
@@ -59,18 +57,6 @@ public sealed class WorkbenchViewModel : INotifyPropertyChanged
         set => SetField(ref _boxHeight, value);
     }
 
-    public float Scrolled
-    {
-        get => _scrolled;
-        set => SetField(ref _scrolled, value);
-    }
-
-    public float BufferHeight
-    {
-        get => _bufferHeight;
-        set => SetField(ref _bufferHeight, value);
-    }
-
     public ObservableCollection<string> OperationLogs { get; } = new();
 
     public void RecordTelemetry(OperationTelemetry telemetry)
@@ -92,8 +78,6 @@ public sealed class WorkbenchViewModel : INotifyPropertyChanged
         BoxY = box.Y;
         BoxWidth = box.Width;
         BoxHeight = box.Height;
-        Scrolled = box.Scrolled;
-        BufferHeight = box.ContentHeight;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
