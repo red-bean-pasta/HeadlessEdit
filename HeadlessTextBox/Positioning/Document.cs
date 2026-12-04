@@ -82,23 +82,45 @@ public class Document
         var (endIndex, _, endParagraph) = FindParagraphWithHeight(_root, scaledEnd);
         var length = endIndex + endParagraph.Length - startIndex;
 
-        if (length <= 0)
+        return CreateParagraphGlyphEnumerator(new Slice(startIndex, length), startParaTopScaledY);
+    }
+
+    /// <summary>Enumerates whole paragraphs with Y measured from the first paragraph's top.</summary>
+    [MustDisposeResource]
+    public DocumentGlyphEnumerator CreateParagraphGlyphEnumerator(Slice range)
+        => CreateParagraphGlyphEnumerator(range, 0);
+
+    private DocumentGlyphEnumerator CreateParagraphGlyphEnumerator(Slice range, int startScaledY)
+    {
+        WeightedTreeBounds.ValidateRange(range.Start, range.Length, Length, nameof(range), nameof(range));
+        if (range.Length == 0)
             return default;
 
-        var cursor = WeightedAvl.SeekCursor(_root, startIndex, out var startOffset);
-        AssertException.ThrowIf(startOffset != 0, "DocumentGlyphEnumerator must start on a paragraph boundary.");
-        return new DocumentGlyphEnumerator(cursor, startParaTopScaledY, length);
+        var cursor = WeightedAvl.SeekCursor(_root, range.Start, out var startOffset);
+        if (startOffset != 0)
+        {
+            cursor.Dispose();
+            throw new ArgumentException("Expected a paragraph boundary.", nameof(range));
+        }
+
+        return new DocumentGlyphEnumerator(cursor, startScaledY, range.Length);
     }
 
     [MustDisposeResource]
-    public VisualLineEnumerator EnumerateLines(int start, int length)
+    public VisualLineEnumerator EnumerateLines(int start, int length) => EnumerateLines(start, length, null);
+
+    /// <summary>Uses the document top as the Y origin unless an origin character is supplied.</summary>
+    [MustDisposeResource]
+    public VisualLineEnumerator EnumerateLines(int start, int length, int? originIndex)
     {
         WeightedTreeBounds.ValidateRange(start, length, Length, nameof(start), nameof(length));
 
         if (length == 0)
             return default;
 
-        var (startPara, inParaIndex, paraTopScaledY) = FindParagraphWithIndex(_root, start);
+        var (startPara, inParaIndex, paraTopScaledY) = originIndex is { } origin
+            ? FindParagraphRelativeTo(origin, start)
+            : FindParagraphWithIndex(_root, start);
         var paraStart = start - inParaIndex;
         var (startLineIndex, inLineIndex, lineTopInParaScaledY) = startPara.FindLineLocationWithIndex(inParaIndex);
         var endIndex = start + length;
@@ -263,6 +285,49 @@ public class Document
         WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
         var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
         return new Slice(charIndex - offset, paragraph.Length);
+    }
+
+    private (Paragraph Paragraph, int Offset, int Top) FindParagraphRelativeTo(int originIndex, int charIndex)
+    {
+        WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
+        var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
+        return (paragraph, offset, GetRelativeParagraphTop(originIndex, charIndex - offset));
+    }
+
+    /// <summary>Finds the containing line with Y measured from the origin character's line top.</summary>
+    public VisualLine FindLineRelativeTo(int originIndex, int charIndex)
+    {
+        var (paragraph, offset, top) = FindParagraphRelativeTo(originIndex, charIndex);
+        var line = paragraph.FindLineWithIndex(offset);
+        return line with
+        {
+            StartIndex = charIndex - offset + line.StartIndex,
+            ScaledTopY = checked(top + line.ScaledTopY)
+        };
+    }
+
+    private int GetRelativeParagraphTop(int originIndex, int targetParagraphStart)
+    {
+        var (paragraph, offset) = WeightedAvl.Find(_root, originIndex);
+        var start = originIndex - offset;
+        var top = -paragraph.FindLineWithIndex(offset).ScaledTopY;
+
+        while (start < targetParagraphStart)
+        {
+            top = checked(top + paragraph.ScaledHeight);
+            start += paragraph.Length;
+            (paragraph, _) = WeightedAvl.Find(_root, start);
+        }
+
+        while (start > targetParagraphStart)
+        {
+            var previous = start - 1;
+            (paragraph, offset) = WeightedAvl.Find(_root, previous);
+            start = previous - offset;
+            top = checked(top - paragraph.ScaledHeight);
+        }
+
+        return top;
     }
 
     /// <summary>Finds the containing line with Y measured from its paragraph top.</summary>

@@ -22,9 +22,6 @@ public class TextBox
 
     private readonly record struct ViewportAnchor(int CharIndex, float OffsetInLine);
 
-    private float ViewportTop
-        => _document.FindLineWithIndex(_viewportAnchor.CharIndex).TopY + _viewportAnchor.OffsetInLine;
-
     public TextManager Buffer { get; }
 
     public float X { get; private set; }
@@ -142,8 +139,14 @@ public class TextBox
 
     public TextBoxGlyphEnumerable EnumerateInScope()
     {
-        var top = ViewportTop;
-        return new(X, Y, top, _document.SliceEnumerateVisualGlyphs(top, Height));
+        var (first, last) = GetViewportLineStarts();
+        var firstParagraph = _document.FindParagraphRange(first);
+        var lastParagraph = _document.FindParagraphRange(last);
+        var top = _viewportAnchor.OffsetInLine
+            + _document.FindLineInParagraph(first).TopY
+            - _document.FindLineRelativeTo(_viewportAnchor.CharIndex, first).TopY;
+        var range = new Slice(firstParagraph.Start, lastParagraph.End - firstParagraph.Start);
+        return new(X, Y, top, new DocumentGlyphEnumerable(_document, range));
     }
 
 
@@ -200,7 +203,20 @@ public class TextBox
     }
 
     public int GetIndexAt(float x, float y)
-        => VisualGlyphQuery.GetIndexAt(_document, _storage, Buffer.Locale, x - X, y - Y + ViewportTop);
+    {
+        if (float.IsNaN(x))
+            throw new ArgumentOutOfRangeException(nameof(x));
+        if (float.IsNaN(y))
+            throw new ArgumentOutOfRangeException(nameof(y));
+
+        var distance = (double)y - Y + _viewportAnchor.OffsetInLine;
+        var index = double.IsNegativeInfinity(distance)
+            ? _document.FindLineAtOffset(0, 0).LineStart
+            : double.IsPositiveInfinity(distance)
+                ? _document.Length
+                : _document.FindLineAtOffset(_viewportAnchor.CharIndex, distance).LineStart;
+        return VisualGlyphQuery.GetIndexAt(_document.FindLineInParagraph(index), _storage, Buffer.Locale, x - X);
+    }
 
     public int GetIndexAt(Vector2 position)
         => GetIndexAt(position.X, position.Y);
@@ -243,16 +259,26 @@ public class TextBox
     /// <remarks>A partly visible line retains its full bounds.</remarks>
     public bool TryGetCharRect(int charIndex, out TextRect rect)
     {
-        var line = _document.FindLineWithIndex(charIndex);
-        var top = ViewportTop;
-        if (!ViewportGeometry.Intersects(line.TopY - top, line.Height, Height))
+        WeightedTreeBounds.ValidateIndex(charIndex, _document.Length, nameof(charIndex));
+
+        var (first, last) = GetViewportLineStarts();
+        var target = _document.FindLineInParagraph(charIndex);
+        if (target.StartIndex < first || target.StartIndex > last)
+        {
+            rect = default;
+            return false;
+        }
+
+        var line = _document.FindLineRelativeTo(_viewportAnchor.CharIndex, charIndex);
+        var top = line.TopY - _viewportAnchor.OffsetInLine;
+        if (!ViewportGeometry.Intersects(top, line.Height, Height))
         {
             rect = default;
             return false;
         }
 
         var bounds = VisualGlyphQuery.GetCharRectInLine(line, charIndex);
-        rect = bounds with { X = X + bounds.X, Y = Y + (bounds.Y - top) };
+        rect = bounds with { X = X + bounds.X, Y = Y + top };
         return true;
     }
 
@@ -266,19 +292,32 @@ public class TextBox
         if (Height == 0f)
             return default;
 
-        var top = ViewportTop;
+        var (first, lastStart) = GetViewportLineStarts();
+        var last = _document.FindLineInParagraph(lastStart);
         if (length > 0)
         {
-            // Enter the selection at the first visible line even when it starts far above us.
-            var first = _document.FindLineWithHeight(top);
-            var last = _document.FindLineWithHeight(Math.Min(top + Height, _document.SubTreeHeightY));
             var end = Math.Min(start + length, last.StartIndex + last.CharLength);
-            start = Math.Max(start, first.StartIndex);
+            start = Math.Max(start, first);
             if (end <= start)
                 return default;
             length = end - start;
         }
+        else
+        {
+            var caretLine = _document.FindLineInParagraph(start);
+            if (caretLine.StartIndex < first || caretLine.StartIndex > lastStart)
+                return default;
+        }
 
-        return new(X, Y, top, Height, VisualGlyphQuery.GetSelectionRects(_document, start, length));
+        var rects = new VisualGlyphQuery.SelectionRectEnumerable(_document, start, length, _viewportAnchor.CharIndex);
+        return new(X, Y, _viewportAnchor.OffsetInLine, Height, rects);
+    }
+
+    private (int First, int Last) GetViewportLineStarts()
+    {
+        var index = _viewportAnchor.CharIndex;
+        var inset = _viewportAnchor.OffsetInLine;
+        return (_document.FindLineAtOffset(index, inset).LineStart,
+            _document.FindLineAtOffset(index, (double)inset + Height).LineStart);
     }
 }

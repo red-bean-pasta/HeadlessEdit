@@ -9,6 +9,7 @@ public readonly struct DocumentGlyphEnumerable
     private readonly Document _document;
     private readonly float _startHeight;
     private readonly float _spanHeight;
+    private readonly Slice? _paragraphRange;
 
     public DocumentGlyphEnumerable(Document document, float startHeight, float spanHeight)
     {
@@ -21,6 +22,16 @@ public readonly struct DocumentGlyphEnumerable
         _document = document;
         _startHeight = startHeight;
         _spanHeight = spanHeight;
+        _paragraphRange = null;
+    }
+
+    /// <summary>Enumerates whole paragraphs from a range beginning at a paragraph boundary.</summary>
+    public DocumentGlyphEnumerable(Document document, Slice paragraphRange)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        _document = document;
+        _paragraphRange = paragraphRange;
+        _startHeight = _spanHeight = 0;
     }
 
     [MustDisposeResource]
@@ -29,7 +40,9 @@ public readonly struct DocumentGlyphEnumerable
         if (_document is null)
             throw new InvalidOperationException("Cannot iterate an uninitialized DocumentGlyphEnumerable.");
 
-        return _document.CreateVisualGlyphEnumerator(_startHeight, _spanHeight);
+        return _paragraphRange is { } range
+            ? _document.CreateParagraphGlyphEnumerator(range)
+            : _document.CreateVisualGlyphEnumerator(_startHeight, _spanHeight);
     }
 }
 

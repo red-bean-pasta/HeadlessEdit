@@ -126,6 +126,32 @@ public class TextBoxLayoutTests
         Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
     }
 
+    [Fact]
+    public void ScrolledViewport_ReadsAgreeAcrossParagraphsAtNonzeroOrigin()
+    {
+        var box = CreateTextBox("aa\nbb\ncc", height: 25f, x: 8f, y: 12f);
+        box.Scroll(30f);
+
+        Assert.Equal(6, box.GetIndexAt(box.X, box.Y + 10f));
+        var bounds = box.GetVisibleCharRect(6);
+        Assert.Equal(box.Y + 10f, bounds.Y);
+        var selection = Assert.Single(CollectSelectionRects(box, 6, 1));
+        Assert.Equal(bounds.Y, selection.Y);
+        Assert.Equal(15f, selection.Height);
+
+        var found = false;
+        foreach (var glyph in box.EnumerateInScope())
+        {
+            if (glyph.Id == 'c')
+            {
+                Assert.Equal(bounds.Y + 15f, glyph.Y);
+                found = true;
+            }
+        }
+
+        Assert.True(found);
+    }
+
     [Theory]
     [InlineData("a", 0)]
     [InlineData("a\n", 2)]

@@ -155,6 +155,15 @@ public static class VisualGlyphQuery
         ArgumentNullException.ThrowIfNull(storage);
 
         var line = FindLineForHitTest(document, x, y);
+        return GetIndexAt(line, storage, locale, x);
+    }
+
+    public static int GetIndexAt(in VisualLine line, SourceBuffer storage, Locale? locale, float x)
+    {
+        ArgumentNullException.ThrowIfNull(storage);
+        if (float.IsNaN(x))
+            throw new ArgumentOutOfRangeException(nameof(x));
+
         ValidateLineStorageBounds(storage, line.StartIndex, line.VisibleCharLength);
 
         var clusters = new LineClusters(in line);
@@ -508,17 +517,22 @@ public static class VisualGlyphQuery
         private readonly Document _document;
         private readonly int _start;
         private readonly int _length;
+        private readonly int? _originIndex;
 
         public SelectionRectEnumerable(Document document, int start, int length)
+            : this(document, start, length, null) { }
+
+        public SelectionRectEnumerable(Document document, int start, int length, int? originIndex)
         {
             ValidateSelectionRange(document, start, length);
             _document = document;
             _start = start;
             _length = length;
+            _originIndex = originIndex;
         }
 
         [MustDisposeResource]
-        public SelectionRectEnumerator GetEnumerator() => new(_document, _start, _length);
+        public SelectionRectEnumerator GetEnumerator() => new(_document, _start, _length, _originIndex);
     }
 
     [MustDisposeResource]
@@ -528,11 +542,15 @@ public static class VisualGlyphQuery
         private readonly int _startIndex;
         private readonly int _endIndex;
         private int _nextCharIndex;
+        private readonly int? _originIndex;
         private VisualLineEnumerator _lineEnumerator;
 
         public TextRect Current { get; private set; }
 
         public SelectionRectEnumerator(Document document, int start, int length)
+            : this(document, start, length, null) { }
+
+        public SelectionRectEnumerator(Document document, int start, int length, int? originIndex)
         {
             ValidateSelectionRange(document, start, length);
 
@@ -540,7 +558,8 @@ public static class VisualGlyphQuery
             _startIndex = start;
             _nextCharIndex = start;
             _endIndex = start + length;
-            _lineEnumerator = length > 0 ? document.EnumerateLines(start, length) : default;
+            _originIndex = originIndex;
+            _lineEnumerator = length > 0 ? document.EnumerateLines(start, length, originIndex) : default;
             Current = default;
         }
 
@@ -554,7 +573,10 @@ public static class VisualGlyphQuery
                     return false;
 
                 _nextCharIndex++;
-                Current = GetCharRect(_document, _startIndex) with { Width = 0f };
+                var caretLine = _originIndex is { } origin
+                    ? _document.FindLineRelativeTo(origin, _startIndex)
+                    : _document.FindLineWithIndex(_startIndex);
+                Current = GetCharRectInLine(caretLine, _startIndex) with { Width = 0f };
                 return true;
             }
 
