@@ -16,16 +16,12 @@ public readonly ref struct VisualLine
     public int CharLength => _line.CharLength;
     public int VisibleCharLength => _line.VisibleCharLength;
     public int EndIndex => StartIndex + CharLength;
-    public double TopY => ScaledTopY / (double)Scale;
-    public double BaselineY => (ScaledTopY + _line.AboveBaseline) / (double)Scale;
-    public double BottomY => (ScaledTopY + _line.Height) / (double)Scale;
+    public float TopY => (float)ScaledTopY / Scale;
+    public float BaselineY => (float)(ScaledTopY + _line.AboveBaseline) / Scale;
+    public float BottomY => (float)(ScaledTopY + _line.Height) / Scale;
     public float Width => (float)_line.Width / Scale;
     public float Height => (float)_line.Height / Scale;
     public ReadOnlySpan<LineGlyph> Glyphs => _line.Glyphs;
-
-    public bool ContainsIndex(int index, int documentLength)
-        => index >= StartIndex &&
-            (index < EndIndex || index == EndIndex && index == documentLength && _line.NewLineLength == 0);
 
     public VisualLine(
         LineView line,

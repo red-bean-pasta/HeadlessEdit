@@ -389,16 +389,16 @@ public static class VisualGlyphQuery
         if (line.Glyphs.IsEmpty)
         {
             if (inLineIndex <= line.CharLength)
-                return new TextRect(0f, (float)line.TopY, 0f, line.Height);
+                return new TextRect(0f, line.TopY, 0f, line.Height);
             throw new ArgumentOutOfRangeException(nameof(charIndex));
         }
 
         var clusters = new LineClusters(in line);
         if (clusters.TryFindForCharIndex(inLineIndex, inclusiveEnd: false, out var cluster))
-            return SliceClusterRect(cluster.StartX, cluster.EndX, (float)line.TopY, line.Height, cluster.End - cluster.Start, inLineIndex - cluster.Start);
+            return SliceClusterRect(cluster.StartX, cluster.EndX, line.TopY, line.Height, cluster.End - cluster.Start, inLineIndex - cluster.Start);
 
         if (inLineIndex >= line.VisibleCharLength && inLineIndex <= line.CharLength)
-            return new TextRect(line.Width, (float)line.TopY, 0f, line.Height);
+            return new TextRect(line.Width, line.TopY, 0f, line.Height);
 
         throw new ArgumentOutOfRangeException(nameof(charIndex));
     }

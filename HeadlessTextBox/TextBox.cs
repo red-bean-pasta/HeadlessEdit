@@ -149,22 +149,23 @@ public class TextBox
 
         var top = anchor;
         int lastLineStart;
-        double lastLineHeight;
+        float lastLineHeight;
         double endY;
         do
         {
             var line = lines.Current;
-            if (line.TopY <= targetY)
+            var lineTop = line.ScaledTopY / (double)line.Scale;
+            if (lineTop <= targetY)
             {
                 top = AnchorAt(line, targetY);
                 // Reflow can move the tracked character into the middle of its new line.
-                if (distance == 0 && line.ContainsIndex(anchor.CharIndex, _document.Length))
+                if (distance == 0 && ViewportGeometry.LineContainsIndex(line, anchor.CharIndex, _document.Length))
                     top = top with { CharIndex = anchor.CharIndex };
             }
 
-            endY = line.BottomY;
+            endY = lineTop + line.Height;
             lastLineStart = line.StartIndex;
-            lastLineHeight = endY - line.TopY;
+            lastLineHeight = line.Height;
         }
         while (lines.MoveNext());
 
@@ -179,14 +180,15 @@ public class TextBox
     }
 
     private static ViewportAnchor AnchorAt(in VisualLine line, double y)
-        => new(line.StartIndex, (float)Math.Clamp(y - line.TopY, 0, line.BottomY - line.TopY));
+        => new(line.StartIndex, (float)Math.Clamp(y - line.ScaledTopY / (double)line.Scale, 0, line.Height));
 
     private VisualLine FindLineAt(int charIndex, double y)
     {
         // The window's lower edge is inclusive. Extend its upper edge just past the
         // point so a hit exactly on a line boundary reaches the following line.
-        using var lines = _document.EnumerateLines(
-            charIndex, Math.Max(double.Epsilon, Math.BitIncrement(y)), Math.Max(0, -y));
+        using var lines = y < 0
+            ? _document.EnumerateLines(charIndex, 0, -y)
+            : _document.EnumerateLines(charIndex, Math.BitIncrement(y));
         AssertException.ThrowIf(!lines.MoveNext(), "Expected a line in the document.");
         var line = lines.Current;
         if (y >= 0)
@@ -266,10 +268,11 @@ public class TextBox
                     break;
 
                 var top = line.TopY - anchor.OffsetInLine;
-                if (line.ContainsIndex(charIndex, _document.Length) && ViewportGeometry.Intersects(top, line.Height, Height))
+                if (ViewportGeometry.LineContainsIndex(line, charIndex, _document.Length) &&
+                    ViewportGeometry.Intersects(top, line.Height, Height))
                 {
                     var bounds = VisualGlyphQuery.GetCharRectInLine(line, charIndex);
-                    rect = bounds with { X = X + bounds.X, Y = (float)(Y + top) };
+                    rect = bounds with { X = X + bounds.X, Y = Y + top };
                     return true;
                 }
             }

@@ -87,7 +87,7 @@ public class Document
             ClearLayout(right);
     }
 
-    internal void EnsureLayout(Paragraph paragraph, int start)
+    private void EnsureLayout(Paragraph paragraph, int start)
     {
         if (!paragraph.HasLayout)
             paragraph.Update(Width, _source.Slice(start, paragraph.Length), 0, Locale);
@@ -96,45 +96,13 @@ public class Document
     /// <summary>
     /// Enumerates lines in top-to-bottom order from −<paramref name="heightAbove"/> (inclusive)
     /// to <paramref name="heightBelow"/> (exclusive). The line containing <paramref name="charIndex"/>
-    /// starts at Y = 0. Two zero heights select just the containing line.
+    /// starts at Y = 0. The first line in the window is always yielded, even when
+    /// <paramref name="heightBelow"/> is zero. At the beginning of the document this is the
+    /// containing line, regardless of <paramref name="heightAbove"/>.
     /// </summary>
     [MustDisposeResource]
     public VisualLineEnumerator EnumerateLines(int charIndex, double heightBelow, double heightAbove = 0)
-    {
-        WeightedTreeBounds.ValidateIndex(charIndex, Length, nameof(charIndex));
-        if (!double.IsFinite(heightBelow) || heightBelow < 0)
-            throw new ArgumentOutOfRangeException(nameof(heightBelow));
-        if (!double.IsFinite(heightAbove) || heightAbove < 0)
-            throw new ArgumentOutOfRangeException(nameof(heightAbove));
-        AssertException.ThrowIf(_source.Length != Length, "Document length does not match SourceBuffer length.");
-
-        var (paragraph, offset) = WeightedAvl.Find(_root, charIndex);
-        var paragraphStart = charIndex - offset;
-        EnsureLayout(paragraph, paragraphStart);
-
-        var (lineIndex, inLineIndex, lineTop) = paragraph.FindLineLocationWithIndex(offset);
-        if (heightAbove == 0)
-        {
-            return CreateLineEnumerator(
-                (paragraph, lineIndex, charIndex - inLineIndex, 0), paragraphStart, -lineTop,
-                heightBelow == 0 ? null : heightBelow);
-        }
-
-        long paragraphTop = -lineTop;
-        if (-heightAbove < paragraphTop / (double)LayoutScale.Factor && paragraphStart > 0)
-        {
-            var earlier = FindParagraphAbove(_root, 0, paragraphStart, -heightAbove, ref paragraphTop);
-            AssertException.ThrowIf(earlier is null, "Expected a preceding paragraph.");
-            (paragraph, paragraphStart) = earlier!.Value;
-        }
-
-        var y = Math.Max(0, -heightAbove - paragraphTop / (double)LayoutScale.Factor);
-        var (firstLine, startInParagraph, topInParagraph) =
-            paragraph.FindLineLocationWithHeight(LayoutScale.ToScaledClamped(y, paragraph.ScaledHeight));
-        return CreateLineEnumerator(
-            (paragraph, firstLine, paragraphStart + startInParagraph, paragraphTop + topInParagraph),
-            paragraphStart, paragraphTop, heightBelow);
-    }
+        => new(this, charIndex, heightBelow, heightAbove);
 
     // Visit preceding paragraphs right-to-left. Subtrees past the origin are skipped, so a
     // long backward walk costs one tree descent plus the paragraphs it actually crosses.
@@ -161,21 +129,6 @@ public class Document
         return node.Left is { } left
             ? FindParagraphAbove(left, subtreeStart, before, y, ref top)
             : null;
-    }
-
-    private VisualLineEnumerator CreateLineEnumerator(
-        (Paragraph Paragraph, int Index, int Start, long ScaledTop) firstLine,
-        int paragraphStart, long paragraphTop, double? heightBelow)
-    {
-        var cursor = default(AvlCursor<Paragraph, LengthSummary>);
-        var paragraphBottom = (paragraphTop + firstLine.Paragraph.ScaledHeight) / (double)LayoutScale.Factor;
-        if (heightBelow > paragraphBottom && firstLine.Paragraph.Length > 0)
-        {
-            cursor = WeightedAvl.SeekCursor(_root, paragraphStart, out _);
-            cursor.MoveNext();
-        }
-
-        return new VisualLineEnumerator(this, firstLine, heightBelow, cursor);
     }
 
     public void Insert(int start, int length)
@@ -482,5 +435,136 @@ public class Document
         }
 
         return false;
+    }
+
+    [MustDisposeResource]
+    public ref struct VisualLineEnumerator
+    {
+        private readonly Document _document;
+        private readonly double _heightBelow;
+        private AvlCursor<Paragraph, LengthSummary> _cursor;
+        private bool _cursorStarted;
+
+        private Paragraph? _paragraph;
+        private int _lineIndex;
+        private int _lineStart;
+        private long _lineTop;
+        private bool _started;
+
+        public VisualLine Current
+        {
+            get
+            {
+                if (!_started || _paragraph is null)
+                    throw new InvalidOperationException("Enumerator is not positioned on a valid element.");
+
+                return new VisualLine(_paragraph.GetLine(_lineIndex), _lineStart, _lineTop, LayoutScale.Factor);
+            }
+        }
+
+        /// <inheritdoc cref="Document.EnumerateLines(int, double, double)"/>
+        public VisualLineEnumerator(Document document, int charIndex, double heightBelow, double heightAbove = 0)
+        {
+            ArgumentNullException.ThrowIfNull(document);
+            WeightedTreeBounds.ValidateIndex(charIndex, document.Length, nameof(charIndex));
+            if (!double.IsFinite(heightBelow) || heightBelow < 0)
+                throw new ArgumentOutOfRangeException(nameof(heightBelow));
+            if (!double.IsFinite(heightAbove) || heightAbove < 0)
+                throw new ArgumentOutOfRangeException(nameof(heightAbove));
+            AssertException.ThrowIf(document._source.Length != document.Length,
+                "Document length does not match SourceBuffer length.");
+
+            _document = document;
+            _heightBelow = heightBelow;
+            _cursor = default;
+            _cursorStarted = false;
+            _started = false;
+
+            var (paragraph, offset) = WeightedAvl.Find(document._root, charIndex);
+            var paragraphStart = charIndex - offset;
+            document.EnsureLayout(paragraph, paragraphStart);
+
+            var (lineIndex, inLineIndex, lineTop) = paragraph.FindLineLocationWithIndex(offset);
+            if (heightAbove == 0)
+            {
+                (_paragraph, _lineIndex, _lineStart, _lineTop) = (paragraph, lineIndex, charIndex - inLineIndex, 0);
+                return;
+            }
+
+            long paragraphTop = -lineTop;
+            if (-heightAbove < paragraphTop / (double)LayoutScale.Factor && paragraphStart > 0)
+            {
+                var earlier = document.FindParagraphAbove(document._root, 0, paragraphStart, -heightAbove, ref paragraphTop);
+                AssertException.ThrowIf(earlier is null, "Expected a preceding paragraph.");
+                (paragraph, paragraphStart) = earlier!.Value;
+            }
+
+            var y = Math.Max(0, -heightAbove - paragraphTop / (double)LayoutScale.Factor);
+            var (firstLine, startInParagraph, topInParagraph) =
+                paragraph.FindLineLocationWithHeight(LayoutScale.ToScaledClamped(y, paragraph.ScaledHeight));
+            (_paragraph, _lineIndex, _lineStart, _lineTop) =
+                (paragraph, firstLine, paragraphStart + startInParagraph, paragraphTop + topInParagraph);
+        }
+
+        // Use using and MoveNext directly. Foreach over this value would copy the pooled cursor.
+        public bool MoveNext()
+        {
+            if (_paragraph is null)
+                return false;
+
+            if (!_started)
+            {
+                _started = true;
+                return true;
+            }
+
+            var line = _paragraph.GetLine(_lineIndex);
+            _lineStart += line.CharLength;
+            _lineTop += line.Height;
+            _lineIndex++;
+
+            if (_lineTop / (double)LayoutScale.Factor >= _heightBelow)
+            {
+                _paragraph = null;
+                return false;
+            }
+
+            return _lineIndex < _paragraph.LineCount || MoveToNextParagraph(_paragraph);
+        }
+
+        private bool MoveToNextParagraph(Paragraph paragraph)
+        {
+            // The ending paragraph can be empty, and a weighted seek requires a character.
+            if (paragraph.Length == 0)
+            {
+                _paragraph = null;
+                return false;
+            }
+
+            // A caller can stop at the first line even when its query window spans multiple paragraphs.
+            if (!_cursorStarted)
+            {
+                _cursor = WeightedAvl.SeekCursor(_document._root, _lineStart - paragraph.Length, out _);
+                AssertException.ThrowIf(!_cursor.MoveNext(), "Expected the current paragraph after seeking.");
+                _cursorStarted = true;
+            }
+
+            if (!_cursor.MoveNext())
+            {
+                _paragraph = null;
+                return false;
+            }
+
+            _paragraph = _cursor.Current;
+            _document.EnsureLayout(_paragraph, _lineStart);
+            _lineIndex = 0;
+            return true;
+        }
+
+        public void Dispose()
+        {
+            _paragraph = null;
+            _cursor.Dispose();
+        }
     }
 }

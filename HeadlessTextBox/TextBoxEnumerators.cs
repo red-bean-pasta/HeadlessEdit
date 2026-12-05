@@ -15,6 +15,7 @@ public readonly struct TextBoxGlyphEnumerable
 
     public TextBoxGlyphEnumerable(Document document, int charIndex, float inset, Vector2 position, float height)
     {
+        ArgumentNullException.ThrowIfNull(document);
         _document = document;
         _charIndex = charIndex;
         _inset = inset;
@@ -36,7 +37,7 @@ public ref struct TextBoxGlyphEnumerator
     private readonly float _inset;
     private readonly float _height;
 
-    private VisualLineEnumerator _lines;
+    private Document.VisualLineEnumerator _lines;
     private VisualLine _line;
     private int _glyphIndex;
 
@@ -52,13 +53,13 @@ public ref struct TextBoxGlyphEnumerator
             return new VisualGlyph(
                 glyph.Id,
                 _position.X + glyph.X / scale,
-                (float)(_position.Y + (_line.BaselineY - _inset)),
+                _position.Y + (_line.BaselineY - _inset),
                 glyph.XOffset / scale,
                 glyph.YOffset / scale);
         }
     }
 
-    public TextBoxGlyphEnumerator(VisualLineEnumerator lines, Vector2 position, float inset, float height)
+    public TextBoxGlyphEnumerator(Document.VisualLineEnumerator lines, Vector2 position, float inset, float height)
     {
         _lines = lines;
         _position = position;
@@ -109,6 +110,7 @@ public readonly struct TextBoxSelectionRectEnumerable
     public TextBoxSelectionRectEnumerable(
         Document document, int charIndex, float inset, Vector2 position, float height, Slice selection)
     {
+        ArgumentNullException.ThrowIfNull(document);
         _document = document;
         _charIndex = charIndex;
         _inset = inset;
@@ -133,12 +135,12 @@ public ref struct TextBoxSelectionRectEnumerator
     private readonly float _height;
     private readonly Slice _selection;
     private readonly int _documentLength;
-    private VisualLineEnumerator _lines;
+    private Document.VisualLineEnumerator _lines;
 
     public TextRect Current { get; private set; }
 
     public TextBoxSelectionRectEnumerator(
-        VisualLineEnumerator lines, Vector2 position, float inset, float height, Slice selection, int documentLength)
+        Document.VisualLineEnumerator lines, Vector2 position, float inset, float height, Slice selection, int documentLength)
     {
         _lines = lines;
         _position = position;
@@ -164,10 +166,10 @@ public ref struct TextBoxSelectionRectEnumerator
                 continue;
             }
 
-            var clippedTop = Math.Max(0, top);
+            var clippedTop = Math.Max(0f, top);
             var clippedBottom = Math.Min(_height, line.BottomY - _inset);
             Current = new TextRect(
-                _position.X + left, (float)(_position.Y + clippedTop), right - left, (float)(clippedBottom - clippedTop));
+                _position.X + left, _position.Y + clippedTop, right - left, clippedBottom - clippedTop);
             return true;
         }
 
@@ -179,7 +181,7 @@ public ref struct TextBoxSelectionRectEnumerator
         left = right = 0f;
         if (_selection.Length == 0)
         {
-            if (!line.ContainsIndex(_selection.Start, _documentLength))
+            if (!ViewportGeometry.LineContainsIndex(line, _selection.Start, _documentLength))
                 return false;
 
             left = right = VisualGlyphQuery.GetCharRectInLine(line, _selection.Start).X;
@@ -199,7 +201,12 @@ public ref struct TextBoxSelectionRectEnumerator
 
 public static class ViewportGeometry
 {
-    public static bool Intersects(double top, float height, float viewportHeight)
+    public static bool Intersects(float top, float height, float viewportHeight)
         => viewportHeight > 0f && top < viewportHeight &&
-            (height == 0f ? top >= 0f : top + height > 0);
+            (height == 0f ? top >= 0f : top + height > 0f);
+
+    // A trailing newline gives the end-of-document caret its own empty line.
+    public static bool LineContainsIndex(in VisualLine line, int index, int documentLength)
+        => index >= line.StartIndex && (index < line.EndIndex ||
+            index == line.EndIndex && index == documentLength && line.VisibleCharLength == line.CharLength);
 }
