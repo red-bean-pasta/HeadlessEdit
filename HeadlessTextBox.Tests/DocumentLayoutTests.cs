@@ -1,5 +1,6 @@
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Formatting.Measuring;
 using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Tests.Fixtures;
@@ -170,21 +171,33 @@ public class DocumentLayoutTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void EnumerateLines_ThrowsWhenItsCurrentLayoutIsCleared(bool changeWidth, bool advance)
+    [InlineData("eviction", false)]
+    [InlineData("eviction", true)]
+    [InlineData("width", false)]
+    [InlineData("width", true)]
+    [InlineData("edit", false)]
+    [InlineData("edit", true)]
+    public void EnumerateLines_ThrowsWhenItsCurrentLayoutIsInvalidated(string change, bool advance)
     {
-        var document = new Document(20f, CreateSource("xx\nabcd\nZZ"), maxCachedParagraphs: 1);
+        var source = CreateSource("xx\nabcd\nZZ");
+        var document = new Document(20f, source, maxCachedParagraphs: 1);
         using var lines = document.EnumerateLines(3, double.MaxValue);
         Assert.True(lines.MoveNext());
         var firstLine = lines.Current;
 
-        if (changeWidth)
-            document.Width = 40f;
-        else
-            ReadLines(document, 0, 0);
+        switch (change)
+        {
+            case "eviction":
+                ReadLines(document, 0, 0);
+                break;
+            case "width":
+                document.Width = 40f;
+                break;
+            case "edit":
+                source.Insert(5, "x".AsSpan(), DefaultFormat);
+                document.Insert(5, 1);
+                break;
+        }
 
         // The ref struct cannot be captured in an Assert.Throws delegate.
         InvalidOperationException? failure = null;
@@ -206,6 +219,154 @@ public class DocumentLayoutTests
     }
 
     [Fact]
+    public void InlineEdits_CoalesceAtTheEarliestChangeAndReuseTheUnchangedLines()
+    {
+        const string text = "abcdefghijklmnopqrstuv";
+        var format = new TrackingFormat();
+        var source = new SourceBuffer(text, new FormatTree(new FormatPiece(format, text.Length)));
+        var document = new Document(20f, source);
+        var paragraph = document.Root.Value;
+        ReadLines(document, 0, double.MaxValue);
+        format.ShapedCharacters.Clear();
+
+        source.Insert(16, "X".AsSpan(), format);
+        document.Insert(16, 1);
+        Assert.False(paragraph.HasLayout);
+        Assert.Equal(text.Length + 1, document.Length);
+        Assert.Throws<InvalidOperationException>(() => _ = paragraph.LineCount);
+
+        source.Remove(9, 2);
+        document.Remove(9, 2);
+        Assert.Equal(text.Length - 1, paragraph.Length);
+        Assert.Equal(source.Length, document.Length);
+
+        var tall = new TestMeasurableFormat(ascender: 24f, descender: -6f, lineGap: 0f);
+        source.ChangeFormat(12, 1, tall);
+        document.UpdateFormat(12, 1);
+        Assert.Empty(format.ShapedCharacters);
+        Assert.False(paragraph.HasLayout);
+
+        var fresh = new Document(document.Width, source);
+        using var actualLines = document.EnumerateLines(0, double.MaxValue);
+        Assert.True(paragraph.HasLayout);
+        // Index 9 was on the line starting at 8. Rewrapping starts one line earlier, at 6.
+        Assert.Equal('g', format.ShapedCharacters[0]);
+        using var expectedLines = fresh.EnumerateLines(0, double.MaxValue);
+        while (expectedLines.MoveNext())
+        {
+            Assert.True(actualLines.MoveNext());
+            var expected = expectedLines.Current;
+            var actual = actualLines.Current;
+            Assert.Equal((expected.StartIndex, expected.EndIndex, expected.TopY, expected.BaselineY, expected.Height, expected.Width),
+                (actual.StartIndex, actual.EndIndex, actual.TopY, actual.BaselineY, actual.Height, actual.Width));
+            Assert.Equal(expected.Glyphs.ToArray(), actual.Glyphs.ToArray());
+        }
+        Assert.False(actualLines.MoveNext());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DirtyLayout_IsReleasedWhenEvictedOrCleared(bool changeWidth)
+    {
+        const string text = "abcdefghijklmnop\nz";
+        var format = new TrackingFormat();
+        var source = new SourceBuffer(text, new FormatTree(new FormatPiece(format, text.Length)));
+        var document = new Document(20f, source, maxCachedParagraphs: 1);
+        var first = WeightedAvl.Find(document.Root, 0).Value;
+        ReadLines(document, 0, 0);
+        format.ShapedCharacters.Clear();
+
+        source.Insert(10, "X".AsSpan(), format);
+        document.Insert(10, 1);
+        if (changeWidth)
+            document.Width = 30f;
+        else
+            ReadLines(document, source.Length - 1, 0);
+
+        Assert.False(first.HasLayout);
+        Assert.DoesNotContain('X', format.ShapedCharacters);
+        format.ShapedCharacters.Clear();
+        ReadLines(document, 0, 0);
+        Assert.Equal("abcdefghijXklmnop", new string(format.ShapedCharacters.ToArray()));
+    }
+
+    [Fact]
+    public void InlineEdits_UpdateTheLengthOfAnUnmaterializedParagraph()
+    {
+        var source = CreateSource("ab\ncd");
+        var document = new Document(20f, source);
+        var first = WeightedAvl.Find(document.Root, 0).Value;
+        var second = WeightedAvl.Find(document.Root, 3).Value;
+
+        source.Insert(1, "X".AsSpan(), DefaultFormat);
+        document.Insert(1, 1);
+        source.Remove(2, 1);
+        document.Remove(2, 1);
+
+        Assert.False(first.HasLayout);
+        Assert.Equal(3, first.Length);
+        Assert.Equal(5, document.Length);
+        Assert.Same(second, WeightedAvl.Find(document.Root, 3).Value);
+        Assert.Equal(new[] { (0, 0f), (3, 20f) }, ReadLines(document, 0, double.MaxValue));
+    }
+
+    [Fact]
+    public void ParagraphUpdate_ReshapesFromScratchAfterAFailedIncrementalUpdate()
+    {
+        const string text = "abcdefghijklmnop";
+        var format = new TrackingFormat();
+        var source = new SourceBuffer(text, new FormatTree(new FormatPiece(format, text.Length)));
+        var document = new Document(20f, source);
+        var paragraph = document.Root.Value;
+        ReadLines(document, 0, 0);
+
+        source.Insert(10, "X".AsSpan(), format);
+        document.Insert(10, 1);
+        format.ShapedCharacters.Clear();
+        format.ThrowOnCharacter = 'X';
+
+        Assert.Throws<InvalidOperationException>(() => paragraph.Update(20f, source[..], null));
+        Assert.False(paragraph.HasLayout);
+
+        format.ThrowOnCharacter = null;
+        format.ShapedCharacters.Clear();
+        Assert.Equal((10, 0f), Assert.Single(ReadLines(document, 10, 0)));
+        Assert.Equal("abcdefghijXklmnop", new string(format.ShapedCharacters.ToArray()));
+        Assert.Equal((uint)'X', paragraph.GetLine(5).Glyphs[0].Id);
+    }
+
+    [Fact]
+    public void ParagraphUpdate_RewrapsCleanLayoutAndValidatesWidthBeforeMutating()
+    {
+        const string text = "abcdefghijklmnop";
+        var format = new TrackingFormat();
+        var source = new SourceBuffer(text, new FormatTree(new FormatPiece(format, text.Length)));
+        var paragraph = new Paragraph(text.Length);
+        paragraph.Update(20f, source[..], null);
+        Assert.True(paragraph.LineCount > 1);
+
+        // Updating a clean paragraph rewraps at the new width rather than returning early.
+        paragraph.Update(200f, source[..], null);
+        Assert.Equal(1, paragraph.LineCount);
+
+        // Invalid width throws loudly without clearing a clean layout.
+        Assert.Throws<ArgumentOutOfRangeException>("lineWidth", () => paragraph.Update(-1f, source[..], null));
+        Assert.Throws<ArgumentOutOfRangeException>("lineWidth", () => paragraph.Update(float.NaN, source[..], null));
+        Assert.True(paragraph.HasLayout);
+        Assert.Equal(1, paragraph.LineCount);
+
+        // Invalid width on a dirty paragraph throws before truncating retained lines.
+        paragraph.Update(20f, source[..], null);
+        source.Insert(10, "X".AsSpan(), format);
+        paragraph.Invalidate(source.Length, 10);
+        format.ShapedCharacters.Clear();
+        Assert.Throws<ArgumentOutOfRangeException>("lineWidth", () => paragraph.Update(-1f, source[..], null));
+        paragraph.Update(20f, source[..], null);
+        Assert.Equal('i', format.ShapedCharacters[0]);
+    }
+
+    [Fact]
     public void Remove_WhenParagraphsMerge_ReleasesTheRemovedCacheEntry()
     {
         var source = CreateSource("aa\nbb\ncc\ndd");
@@ -217,6 +378,8 @@ public class DocumentLayoutTests
         ReadLines(document, 9, 0);
         ReadLines(document, 0, 0);
 
+        source.ChangeFormat(0, 1, new TestMeasurableFormat(charWidth: 12f));
+        document.UpdateFormat(0, 1);
         source.Remove(2, 1);
         document.Remove(2, 1);
         Assert.False(removed.HasLayout);
@@ -257,6 +420,14 @@ public class DocumentLayoutTests
         source.ChangeFormat(3, text.Length - 3, tall);
         document.UpdateFormat(3, text.Length - 3);
 
+        Assert.True(WeightedAvl.Find(document.Root, 0).Value.HasLayout);
+        foreach (var index in new[] { 3, 6, text.Length })
+        {
+            var paragraph = WeightedAvl.Find(document.Root, index).Value;
+            Assert.False(paragraph.HasLayout);
+            Assert.Throws<InvalidOperationException>(() => _ = paragraph.ScaledHeight);
+        }
+
         Assert.Equal(new[] { (0, 0f), (3, 20f), (6, 50f), (9, 80f) }, ReadLines(document, 0, double.MaxValue));
         using var lines = document.EnumerateLines(text.Length, 0);
         Assert.True(lines.MoveNext());
@@ -274,5 +445,25 @@ public class DocumentLayoutTests
         while (lines.MoveNext())
             result.Add((lines.Current.StartIndex, lines.Current.TopY));
         return result;
+    }
+
+    private class TrackingFormat : IMeasurableFormat
+    {
+        public List<char> ShapedCharacters { get; } = new();
+        public char? ThrowOnCharacter { get; set; }
+
+        public uint GetGlyphId(char character)
+        {
+            if (ThrowOnCharacter == character)
+                throw new InvalidOperationException("Simulated shaping failure.");
+
+            ShapedCharacters.Add(character);
+            return DefaultFormat.GetGlyphId(character);
+        }
+
+        public GlyphMetrics GetGlyphMetrics(char character) => DefaultFormat.GetGlyphMetrics(character);
+        public FormatExtents GetFontExtents() => DefaultFormat.GetFontExtents();
+        public bool Equals(IMeasurableFormat? other) => ReferenceEquals(this, other);
+        public bool Equals(IFormat? other) => ReferenceEquals(this, other);
     }
 }

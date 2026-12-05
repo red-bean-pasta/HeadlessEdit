@@ -3,7 +3,7 @@ using HeadlessTextBox.Utils;
 namespace HeadlessTextBox.Positioning;
 
 /// <summary>Retains paragraph layouts in order of use and clears them when they leave the cache.</summary>
-/// <remarks>Add paragraphs after laying them out. Release their layouts through this cache.</remarks>
+/// <remarks>Retain paragraphs after laying them out. Invalidated layouts occupy their slots until reused or released.</remarks>
 public class ParagraphLayoutCache
 {
     private readonly int _capacity;
@@ -19,23 +19,19 @@ public class ParagraphLayoutCache
         _capacity = capacity;
     }
 
-    public void Touch(Paragraph paragraph)
+    public void Retain(Paragraph paragraph)
     {
         ArgumentNullException.ThrowIfNull(paragraph);
         AssertException.ThrowIf(!paragraph.HasLayout, "A cached paragraph must have layout.");
-        var node = _nodes[paragraph];
-        if (node == _recency.Last)
+        if (_nodes.TryGetValue(paragraph, out var existing))
+        {
+            if (existing != _recency.Last)
+            {
+                _recency.Remove(existing);
+                _recency.AddLast(existing);
+            }
             return;
-
-        _recency.Remove(node);
-        _recency.AddLast(node);
-    }
-
-    public void Add(Paragraph paragraph)
-    {
-        ArgumentNullException.ThrowIfNull(paragraph);
-        AssertException.ThrowIf(!paragraph.HasLayout, "A cached paragraph must have layout.");
-        AssertException.ThrowIf(_nodes.ContainsKey(paragraph), "The paragraph is already cached.");
+        }
 
         if (_nodes.Count < _capacity)
         {
@@ -59,7 +55,7 @@ public class ParagraphLayoutCache
     {
         ArgumentNullException.ThrowIfNull(paragraph);
         var found = _nodes.TryGetValue(paragraph, out var node);
-        AssertException.ThrowIf(found != paragraph.HasLayout, "The paragraph layout and cache are out of sync.");
+        AssertException.ThrowIf(!found && paragraph.HasLayout, "The paragraph layout and cache are out of sync.");
         if (!found)
             return;
 

@@ -3,6 +3,7 @@ using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.LineManaging;
 using HeadlessTextBox.Positioning.SpanEnumerating;
 using HeadlessTextBox.Storage.WeightedTree;
+using HeadlessTextBox.Utils;
 using Icu;
 
 namespace HeadlessTextBox.Positioning;
@@ -12,6 +13,7 @@ public class Paragraph : IWeighted
     public int CharCount { get; private set; }
     
     private LineManager? _lineManager;
+    private int _dirtyFrom = int.MaxValue;
 
     public Paragraph(int length)
     {
@@ -21,19 +23,32 @@ public class Paragraph : IWeighted
         CharCount = length;
     }
 
-    public bool HasLayout => _lineManager is not null;
+    /// <summary>Whether the paragraph has up-to-date geometry available to read.</summary>
+    public bool HasLayout => _lineManager is not null && _dirtyFrom == int.MaxValue;
 
-    private LineManager Layout => _lineManager
-        ?? throw new InvalidOperationException("The paragraph needs layout before its geometry can be read.");
+    private LineManager Layout => HasLayout
+        ? _lineManager!
+        : throw new InvalidOperationException("The paragraph needs layout before its geometry can be read.");
 
-    public void ClearLayout() => _lineManager = null;
-
-    public void UpdateSource(float width, in SourceRef source, int changeIndex, Locale? locale)
+    public void ClearLayout()
     {
-        if (HasLayout)
-            Update(width, source, changeIndex, locale);
-        else
-            CharCount = source.Length;
+        _lineManager = null;
+        _dirtyFrom = int.MaxValue;
+    }
+
+    /// <summary>Records the new length and the start of the changed suffix.</summary>
+    public void Invalidate(int newLength, int changeIndex)
+    {
+        if (newLength < 0)
+            throw new ArgumentOutOfRangeException(nameof(newLength));
+        if (changeIndex < 0 || changeIndex > Math.Min(CharCount, newLength))
+            throw new ArgumentOutOfRangeException(nameof(changeIndex));
+
+        // The prefix before the earliest change is still valid in the retained layout.
+        if (_lineManager is not null)
+            _dirtyFrom = Math.Min(_dirtyFrom, changeIndex);
+
+        CharCount = newLength;
     }
     
     
@@ -44,23 +59,31 @@ public class Paragraph : IWeighted
     /// </summary>
     public int ScaledHeight => Layout.Height;
 
-    public void Update(
-        float lineWidth,
-        in SourceRef paragraph,
-        int changeIndex,
-        Locale? locale)
+    public void Update(float lineWidth, in SourceRef paragraph, Locale? locale)
     {
+        FloatValidation.ThrowIfNegativeOrNotFinite(lineWidth, nameof(lineWidth));
+        if (paragraph.Length != CharCount)
+            throw new ArgumentException("Source length must match the paragraph length.", nameof(paragraph));
+
         var text = paragraph.GetTextSpan();
         Debug.Assert(text[..^text.TrailingNewLineLength()].IndexNewLine() < 0);
         
+        var changeIndex = HasLayout || _lineManager is null ? 0 : _dirtyFrom;
         var layout = _lineManager ?? new LineManager();
-        var updateIndex = InvalidateLinesFromPrevious(layout, changeIndex);
-        
-        var updateRef = paragraph[updateIndex..];
-        LinePositionHelper.ShapeSourceAndAppendToLine(lineWidth, updateRef, layout, locale, LayoutScale.Factor);
-        
+        try
+        {
+            var updateIndex = InvalidateLinesFromPrevious(layout, changeIndex);
+            LinePositionHelper.ShapeSourceAndAppendToLine(lineWidth, paragraph[updateIndex..], layout, locale, LayoutScale.Factor);
+        }
+        catch
+        {
+            // A failed reshape may have truncated or partially rewritten the retained layout.
+            ClearLayout();
+            throw;
+        }
+
         _lineManager = layout;
-        CharCount = paragraph.Length;
+        _dirtyFrom = int.MaxValue;
     }
 
     private static int InvalidateLinesFromPrevious(LineManager layout, int changeIndex)

@@ -15,7 +15,7 @@ public class Document
     private static readonly SummarizeNode<Paragraph, LengthSummary> SummarizeParagraph =
         static (paragraph, left, right) => new LengthSummary(paragraph.Length + left.Length + right.Length);
 
-    private static readonly WeightedNodeUpdater<Paragraph, (Document Document, int Start, int DeltaLength), int>
+    private static readonly WeightedNodeUpdater<Paragraph, int, int>
         UpdateParagraphInLineDelegate = UpdateParagraphInLine;
 
     private readonly SourceBuffer _source;
@@ -80,14 +80,9 @@ public class Document
 
     private void EnsureLayout(Paragraph paragraph, int start)
     {
-        if (paragraph.HasLayout)
-        {
-            _layouts.Touch(paragraph);
-            return;
-        }
-
-        paragraph.Update(Width, _source.Slice(start, paragraph.Length), 0, Locale);
-        _layouts.Add(paragraph);
+        if (!paragraph.HasLayout)
+            paragraph.Update(Width, _source.Slice(start, paragraph.Length), Locale);
+        _layouts.Retain(paragraph);
     }
 
     /// <summary>
@@ -212,33 +207,28 @@ public class Document
         if (length == 0)
             return;
 
-        UpdateFormatRange(_root, start, length, nodeDocOffset: 0);
+        UpdateFormatRange(_root, start, length);
 
         if (start + length == Length)
             RefreshTrailingEmptyParagraph();
     }
 
     private void UpdateParagraphInLine(int start, int deltaLength)
-        => WeightedAvl.UpdateAt(_root, start, (this, start, deltaLength), UpdateParagraphInLineDelegate, SummarizeParagraph);
+        => WeightedAvl.UpdateAt(_root, start, deltaLength, UpdateParagraphInLineDelegate, SummarizeParagraph);
 
     private static (Paragraph Updated, int Result) UpdateParagraphInLine(
         Paragraph paragraph,
         int inParagraphIndex,
-        (Document Document, int Start, int DeltaLength) state)
+        int deltaLength)
     {
-        var document = state.Document;
-        var paraStart = state.Start - inParagraphIndex;
-        var paraLength = paragraph.Length + state.DeltaLength;
-        var source = document._source.Slice(paraStart, paraLength);
-        paragraph.UpdateSource(document.Width, source, inParagraphIndex, document.Locale);
+        paragraph.Invalidate(paragraph.Length + deltaLength, inParagraphIndex);
         return (paragraph, 0);
     }
 
-    private void UpdateFormatRange(
+    private static void UpdateFormatRange(
         AvlNode<Paragraph, LengthSummary> node,
         int start,
-        int length,
-        int nodeDocOffset)
+        int length)
     {
         var (leftSlice, middleSlice, rightSlice) = WeightedAvl.DivideRange(node, start, length);
         var leftLength = WeightedAvl.LeftLength(node);
@@ -247,19 +237,11 @@ public class Document
         if (leftSlice.Length > 0)
         {
             AssertException.ThrowIf(node.Left is null, "UpdateFormatRange expected non-null left child.");
-            UpdateFormatRange(node.Left!, leftSlice.Start, leftSlice.Length, nodeDocOffset);
+            UpdateFormatRange(node.Left!, leftSlice.Start, leftSlice.Length);
         }
 
         if (middleSlice.Length > 0)
-        {
-            var paraStart = nodeDocOffset + leftLength;
-            var inParaIndex = middleSlice.Start - leftLength;
-            var previousLength = node.Value.Length;
-            node.Value.UpdateSource(Width, _source.Slice(paraStart, previousLength), inParaIndex, Locale);
-            AssertException.ThrowIf(
-                node.Value.Length != previousLength,
-                "Document.UpdateFormat must not change paragraph length.");
-        }
+            node.Value.Invalidate(node.Value.Length, middleSlice.Start - leftLength);
 
         if (rightSlice.Length > 0)
         {
@@ -267,8 +249,7 @@ public class Document
             UpdateFormatRange(
                 node.Right!,
                 rightSlice.Start - beforeRightLength,
-                rightSlice.Length,
-                nodeDocOffset + beforeRightLength);
+                rightSlice.Length);
         }
     }
 
@@ -277,7 +258,7 @@ public class Document
         // A trailing empty paragraph has length 0, but its line height comes from the format at EOF.
         var (paragraph, _) = WeightedAvl.Find(_root, Length);
         if (paragraph.Length == 0)
-            paragraph.UpdateSource(Width, _source.Slice(Length, 0), 0, Locale);
+            paragraph.Invalidate(0, 0);
     }
 
     private void RebuildParagraphRange(int editStart, int removedLength, int insertedLength)
