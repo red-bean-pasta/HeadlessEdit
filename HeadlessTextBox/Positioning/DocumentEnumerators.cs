@@ -1,4 +1,5 @@
 using HeadlessTextBox.Storage.Avl;
+using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Utils;
 using JetBrains.Annotations;
 
@@ -7,23 +8,7 @@ namespace HeadlessTextBox.Positioning;
 public readonly struct DocumentGlyphEnumerable
 {
     private readonly Document _document;
-    private readonly float _startHeight;
-    private readonly float _spanHeight;
-    private readonly Slice? _paragraphRange;
-
-    public DocumentGlyphEnumerable(Document document, float startHeight, float spanHeight)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-        if (!(startHeight >= 0f))
-            throw new ArgumentOutOfRangeException(nameof(startHeight));
-        if (!(spanHeight >= 0f))
-            throw new ArgumentOutOfRangeException(nameof(spanHeight));
-
-        _document = document;
-        _startHeight = startHeight;
-        _spanHeight = spanHeight;
-        _paragraphRange = null;
-    }
+    private readonly Slice _paragraphRange;
 
     /// <summary>Enumerates whole paragraphs from a range beginning at a paragraph boundary.</summary>
     public DocumentGlyphEnumerable(Document document, Slice paragraphRange)
@@ -31,7 +16,6 @@ public readonly struct DocumentGlyphEnumerable
         ArgumentNullException.ThrowIfNull(document);
         _document = document;
         _paragraphRange = paragraphRange;
-        _startHeight = _spanHeight = 0;
     }
 
     [MustDisposeResource]
@@ -40,9 +24,7 @@ public readonly struct DocumentGlyphEnumerable
         if (_document is null)
             throw new InvalidOperationException("Cannot iterate an uninitialized DocumentGlyphEnumerable.");
 
-        return _paragraphRange is { } range
-            ? _document.CreateParagraphGlyphEnumerator(range)
-            : _document.CreateVisualGlyphEnumerator(_startHeight, _spanHeight);
+        return _document.CreateParagraphGlyphEnumerator(_paragraphRange);
     }
 }
 
@@ -52,21 +34,20 @@ public ref struct DocumentGlyphEnumerator
     private int _paraTopScaledY;
     private int _currentParaScaledHeight;
     private int _remainingLength;
-    private AvlCursor<Paragraph, ParagraphSummary> _cursor;
+    private AvlCursor<Paragraph, LengthSummary> _cursor;
     private Paragraph.VisualGlyphEnumerator _paraGlyphEnumerator;
 
     public VisualGlyph Current => _paraGlyphEnumerator.Current;
 
     // Minimal visibility callable by Document; transfers pooled AvlCursor ownership from Document.
-    // External callers use Document.SliceEnumerateVisualGlyphs or Document.CreateVisualGlyphEnumerator.
+    // External callers use Document.CreateParagraphGlyphEnumerator or DocumentGlyphEnumerable.
     internal DocumentGlyphEnumerator(
-        AvlCursor<Paragraph, ParagraphSummary> cursor,
-        int startParaTopScaledY,
+        AvlCursor<Paragraph, LengthSummary> cursor,
         int remainingLength)
     {
         AssertException.ThrowIf(remainingLength <= 0, "DocumentGlyphEnumerator requires a positive remaining length.");
 
-        _paraTopScaledY = startParaTopScaledY;
+        _paraTopScaledY = 0;
         _currentParaScaledHeight = 0;
         _remainingLength = remainingLength;
         _cursor = cursor;
@@ -115,7 +96,7 @@ public ref struct VisualLineEnumerator
     private int _lineTopScaledY;
     private readonly int _endIndex;
     private bool _started;
-    private AvlCursor<Paragraph, ParagraphSummary> _cursor;
+    private AvlCursor<Paragraph, LengthSummary> _cursor;
 
     public VisualLine Current
     {
@@ -132,14 +113,14 @@ public ref struct VisualLineEnumerator
         }
     }
 
-    // Minimal visibility callable by Document.EnumerateLines; transfers ParagraphSummary and pooled AvlCursor ownership.
+    // Minimal visibility callable by Document.EnumerateLines; transfers pooled AvlCursor ownership.
     internal VisualLineEnumerator(
         Paragraph startParagraph,
         int startLineIndex,
         int lineStartIndex,
         int lineTopScaledY,
         int endIndex,
-        AvlCursor<Paragraph, ParagraphSummary> cursor)
+        AvlCursor<Paragraph, LengthSummary> cursor)
     {
         ArgumentNullException.ThrowIfNull(startParagraph);
         AssertException.ThrowIf(

@@ -144,20 +144,6 @@ public static class VisualGlyphQuery
         }
     }
 
-    public static int GetIndexAt(
-        Document document,
-        SourceBuffer storage,
-        Locale? locale,
-        float x,
-        float y)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-        ArgumentNullException.ThrowIfNull(storage);
-
-        var line = FindLineForHitTest(document, x, y);
-        return GetIndexAt(line, storage, locale, x);
-    }
-
     public static int GetIndexAt(in VisualLine line, SourceBuffer storage, Locale? locale, float x)
     {
         ArgumentNullException.ThrowIfNull(storage);
@@ -171,19 +157,6 @@ public static class VisualGlyphQuery
             return line.StartIndex;
 
         return line.StartIndex + GetIndexInLine(clusters, line.StartIndex, storage, locale, x);
-    }
-
-    private static VisualLine FindLineForHitTest(Document document, float x, float y)
-    {
-        if (float.IsNaN(x))
-            throw new ArgumentOutOfRangeException(nameof(x));
-        if (float.IsNaN(y))
-            throw new ArgumentOutOfRangeException(nameof(y));
-
-        // Pointer hit-testing clamps out-of-bounds y to the first/last line, matching
-        // horizontal x clamping while keeping Document.FindLineWithHeight strict.
-        var clampedY = Math.Clamp(y, 0f, document.SubTreeHeightY);
-        return document.FindLineWithHeight(clampedY);
     }
 
     private static void ValidateLineStorageBounds(SourceBuffer storage, int lineStartIndex, int visibleCharLength)
@@ -408,33 +381,6 @@ public static class VisualGlyphQuery
             "Target character index did not fall inside any visible glyph cluster.");
     }
 
-    public static int GetIndexAt(Document document, float x, float y)
-    {
-        var line = FindLineForHitTest(document, x, y);
-        var clusters = new LineClusters(in line);
-        if (clusters.IsEmpty)
-            return line.StartIndex;
-
-        if (!clusters.TryFindAtX(x, out var hitCluster))
-            return line.StartIndex + line.VisibleCharLength;
-
-        return TryMatchInCluster(
-            x,
-            hitCluster.StartX,
-            hitCluster.EndX,
-            hitCluster.End - hitCluster.Start,
-            line.StartIndex + hitCluster.Start,
-            out var matched)
-            ? matched
-            : line.StartIndex + hitCluster.End;
-    }
-
-    public static TextRect GetCharRect(Document document, int charIndex)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-        return GetCharRectInLine(document.FindLineWithIndex(charIndex), charIndex);
-    }
-
     /// <summary>Gets the bounds of a source character in an already resolved visual line.</summary>
     public static TextRect GetCharRectInLine(in VisualLine line, int charIndex)
     {
@@ -494,18 +440,6 @@ public static class VisualGlyphQuery
         return new TextRect(startX + offsetInCluster * subWidth, topY, subWidth, height);
     }
 
-    /// <summary>
-    /// Enumerates selection rectangles for <c>[start, start + length)</c> (or a single zero-width
-    /// caret rectangle when <paramref name="length"/> is <c>0</c>).
-    /// </summary>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="document"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// Thrown when <paramref name="start"/> is outside <c>[0, document.Length]</c> or
-    /// <paramref name="length"/> is negative or extends past <c>document.Length</c>.
-    /// </exception>
-    public static SelectionRectEnumerable GetSelectionRects(Document document, int start, int length)
-        => new(document, start, length);
-
     private static void ValidateSelectionRange(Document document, int start, int length)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -517,12 +451,9 @@ public static class VisualGlyphQuery
         private readonly Document _document;
         private readonly int _start;
         private readonly int _length;
-        private readonly int? _originIndex;
+        private readonly int _originIndex;
 
-        public SelectionRectEnumerable(Document document, int start, int length)
-            : this(document, start, length, null) { }
-
-        public SelectionRectEnumerable(Document document, int start, int length, int? originIndex)
+        public SelectionRectEnumerable(Document document, int start, int length, int originIndex)
         {
             ValidateSelectionRange(document, start, length);
             _document = document;
@@ -542,15 +473,12 @@ public static class VisualGlyphQuery
         private readonly int _startIndex;
         private readonly int _endIndex;
         private int _nextCharIndex;
-        private readonly int? _originIndex;
+        private readonly int _originIndex;
         private VisualLineEnumerator _lineEnumerator;
 
         public TextRect Current { get; private set; }
 
-        public SelectionRectEnumerator(Document document, int start, int length)
-            : this(document, start, length, null) { }
-
-        public SelectionRectEnumerator(Document document, int start, int length, int? originIndex)
+        public SelectionRectEnumerator(Document document, int start, int length, int originIndex)
         {
             ValidateSelectionRange(document, start, length);
 
@@ -573,9 +501,7 @@ public static class VisualGlyphQuery
                     return false;
 
                 _nextCharIndex++;
-                var caretLine = _originIndex is { } origin
-                    ? _document.FindLineRelativeTo(origin, _startIndex)
-                    : _document.FindLineWithIndex(_startIndex);
+                var caretLine = _document.FindLineRelativeTo(_originIndex, _startIndex);
                 Current = GetCharRectInLine(caretLine, _startIndex) with { Width = 0f };
                 return true;
             }

@@ -16,13 +16,13 @@ namespace HeadlessTextBox;
 /// </summary>
 public class TextBox
 {
-    private readonly SourceBuffer _storage;
-    private readonly Document _document;
-    private ViewportAnchor _viewportAnchor;
-
     private readonly record struct ViewportAnchor(int CharIndex, float OffsetInLine);
-
+    
+    private readonly SourceBuffer _storage;
     public TextManager Buffer { get; }
+    private readonly Document _document;
+    
+    private ViewportAnchor _viewportAnchor;
 
     public float X { get; private set; }
     public float Y { get; private set; }
@@ -326,9 +326,13 @@ public class TextBox
     }
 
     private bool IsInViewportLines(int index, int first, in VisualLine last)
-        => index >= first && (index < last.StartIndex + last.CharLength
-            || index == _document.Length && last.StartIndex + last.CharLength == index
-                && _document.FindParagraphRange(index) == _document.FindParagraphRange(last.StartIndex));
+        => index >= first 
+           && (
+               index < last.StartIndex + last.CharLength
+               || index == _document.Length 
+                  && last.StartIndex + last.CharLength == index 
+                  && _document.FindParagraphRange(index) == _document.FindParagraphRange(last.StartIndex)
+           );
 
     private (int First, int Last) GetViewportLineStarts()
     {
