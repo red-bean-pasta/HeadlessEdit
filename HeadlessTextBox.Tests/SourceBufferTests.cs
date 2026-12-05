@@ -1,4 +1,5 @@
 using HeadlessTextBox.Compositing.Contracts;
+using HeadlessTextBox.Compositing.Storage;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Serialization;
 using HeadlessTextBox.Tests.Fixtures;
@@ -102,6 +103,7 @@ public class SourceBufferTests
         Assert.True(empty.IsEmpty);
         Assert.True(buffer.TryGetContiguousText(2, 5, out var originalSlice));
         Assert.Equal("lloWo", originalSlice.ToString());
+        Assert.True(buffer.Slice(2, 5).GetTextSpan() == originalSlice);
 
         // Inserting into the middle splits Original into Original + Add + Original.
         buffer.Insert(5, "___".AsSpan(), f);
@@ -109,7 +111,9 @@ public class SourceBufferTests
         Assert.Equal("Hello", leftOriginal.ToString());
         Assert.True(buffer.TryGetContiguousText(5, 3, out var addSlice));
         Assert.Equal("___", addSlice.ToString());
+        Assert.True(buffer.Slice(5, 3).GetTextSpan() == addSlice);
         Assert.False(buffer.TryGetContiguousText(4, 3, out _));
+        Assert.Equal("o__", buffer.Slice(4, 3).GetTextSpan().ToString());
 
         // CopyTextTo preserves exact output for both contiguous and fragmented slices, and validates destination length first.
         Span<char> dest = stackalloc char[6];
@@ -122,10 +126,40 @@ public class SourceBufferTests
         var boundaryOffset = buffer.Length;
         buffer.Insert(boundaryOffset, "TAIL_CHUNK".AsSpan(), f);
         Assert.False(buffer.TryGetContiguousText(boundaryOffset - 2, 4, out _));
+        Assert.Equal("aaTA", buffer.Slice(boundaryOffset - 2, 4).GetTextSpan().ToString());
         Assert.True(buffer.TryGetContiguousText(boundaryOffset, 10, out var tailChunk));
         Assert.Equal("TAIL_CHUNK", tailChunk.ToString());
 
         Assert.Throws<ArgumentOutOfRangeException>("start", () => buffer.TryGetContiguousText(-1, 1, out _));
         Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.TryGetContiguousText(0, buffer.Length + 1, out _));
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, -1)]
+    [InlineData(4, 0)]
+    [InlineData(2, 2)]
+    [InlineData(int.MaxValue, 1)]
+    public void SourceRef_WithInvalidRangeOrShorterFormat_Throws(int offset, int length)
+    {
+        var text = new TextStorage("abc");
+        var format = new FormatStorage(new FormatTree(new FormatPiece(new TestMeasurableFormat(10f), 3)));
+
+        Assert.Throws<ArgumentOutOfRangeException>("offset", () =>
+        {
+            _ = new SourceRef(offset, length, text, format);
+        });
+    }
+
+    [Fact]
+    public void SourceRef_WhenFormatIsShorterThanSlice_Throws()
+    {
+        var text = new TextStorage("abc");
+        var shorterFormat = new FormatStorage(new FormatTree(new FormatPiece(new TestMeasurableFormat(10f), 2)));
+
+        Assert.Throws<ArgumentOutOfRangeException>("offset", () =>
+        {
+            _ = new SourceRef(0, 3, text, shorterFormat);
+        });
     }
 }

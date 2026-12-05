@@ -1,4 +1,3 @@
-using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using HeadlessTextBox.Compositing.Storage;
 using HeadlessTextBox.Formatting;
@@ -8,8 +7,8 @@ using JetBrains.Annotations;
 namespace HeadlessTextBox.Compositing.Contracts;
 
 /// <summary>
-/// Flattened stored text sliced from whole buffer. 
-/// Useful for tasks that expect continuous address, such as word wrapping and new line breaking.
+/// A contiguous view of text with its associated formatting.
+/// Useful for tasks that expect contiguous text, such as word wrapping and line breaking.
 /// <br/>
 /// This is a fat struct. Remember to pass with `in`.
 /// </summary>
@@ -31,12 +30,20 @@ public readonly ref struct SourceRef
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(format);
-        if (offset < 0 || length < 0 || offset + length > text.Length)
+        if (offset < 0 || length < 0 || offset > text.Length || offset > format.Length ||
+            length > text.Length - offset || length > format.Length - offset)
             throw new ArgumentOutOfRangeException(nameof(offset));
 
         Offset = offset;
         Length = length;
         _formatStorage = format;
+
+        if (text.TryGetContiguousSpan(offset, length, out var contiguous))
+        {
+            _textCache = contiguous;
+            return;
+        }
+
         var cache = new char[length];
         text.CopyTo(offset, length, cache);
         _textCache = cache;
