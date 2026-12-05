@@ -2,11 +2,9 @@ using System.Buffers;
 using System.Runtime.CompilerServices;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.LineManaging;
-using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.TextSegmentation;
 using HeadlessTextBox.Utils;
 using Icu;
-using JetBrains.Annotations;
 
 namespace HeadlessTextBox.Positioning;
 
@@ -391,16 +389,16 @@ public static class VisualGlyphQuery
         if (line.Glyphs.IsEmpty)
         {
             if (inLineIndex <= line.CharLength)
-                return new TextRect(0f, line.TopY, 0f, line.Height);
+                return new TextRect(0f, (float)line.TopY, 0f, line.Height);
             throw new ArgumentOutOfRangeException(nameof(charIndex));
         }
 
         var clusters = new LineClusters(in line);
         if (clusters.TryFindForCharIndex(inLineIndex, inclusiveEnd: false, out var cluster))
-            return SliceClusterRect(cluster.StartX, cluster.EndX, line.TopY, line.Height, cluster.End - cluster.Start, inLineIndex - cluster.Start);
+            return SliceClusterRect(cluster.StartX, cluster.EndX, (float)line.TopY, line.Height, cluster.End - cluster.Start, inLineIndex - cluster.Start);
 
         if (inLineIndex >= line.VisibleCharLength && inLineIndex <= line.CharLength)
-            return new TextRect(line.Width, line.TopY, 0f, line.Height);
+            return new TextRect(line.Width, (float)line.TopY, 0f, line.Height);
 
         throw new ArgumentOutOfRangeException(nameof(charIndex));
     }
@@ -438,95 +436,5 @@ public static class VisualGlyphQuery
     {
         var subWidth = (endX - startX) / charCount;
         return new TextRect(startX + offsetInCluster * subWidth, topY, subWidth, height);
-    }
-
-    private static void ValidateSelectionRange(Document document, int start, int length)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-        WeightedTreeBounds.ValidateRange(start, length, document.Length, nameof(start), nameof(length));
-    }
-
-    public readonly struct SelectionRectEnumerable
-    {
-        private readonly Document _document;
-        private readonly int _start;
-        private readonly int _length;
-        private readonly int _originIndex;
-
-        public SelectionRectEnumerable(Document document, int start, int length, int originIndex)
-        {
-            ValidateSelectionRange(document, start, length);
-            _document = document;
-            _start = start;
-            _length = length;
-            _originIndex = originIndex;
-        }
-
-        [MustDisposeResource]
-        public SelectionRectEnumerator GetEnumerator() => new(_document, _start, _length, _originIndex);
-    }
-
-    [MustDisposeResource]
-    public ref struct SelectionRectEnumerator
-    {
-        private readonly Document _document;
-        private readonly int _startIndex;
-        private readonly int _endIndex;
-        private int _nextCharIndex;
-        private readonly int _originIndex;
-        private VisualLineEnumerator _lineEnumerator;
-
-        public TextRect Current { get; private set; }
-
-        public SelectionRectEnumerator(Document document, int start, int length, int originIndex)
-        {
-            ValidateSelectionRange(document, start, length);
-
-            _document = document;
-            _startIndex = start;
-            _nextCharIndex = start;
-            _endIndex = start + length;
-            _originIndex = originIndex;
-            _lineEnumerator = length > 0 ? document.EnumerateLines(start, length, originIndex) : default;
-            Current = default;
-        }
-
-        // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
-        // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
-        public bool MoveNext()
-        {
-            if (_nextCharIndex == _endIndex)
-            {
-                if (_nextCharIndex != _startIndex)
-                    return false;
-
-                _nextCharIndex++;
-                var caretLine = _document.FindLineRelativeTo(_originIndex, _startIndex);
-                Current = GetCharRectInLine(caretLine, _startIndex) with { Width = 0f };
-                return true;
-            }
-
-            if (_nextCharIndex > _endIndex)
-                return false;
-
-            AssertException.ThrowIf(
-                !_lineEnumerator.MoveNext(),
-                "Selection line enumeration ended before reaching selection end.");
-
-            var line = _lineEnumerator.Current;
-            var lineEnd = line.StartIndex + line.CharLength;
-            AssertException.ThrowIf(
-                lineEnd <= _nextCharIndex,
-                "Selection enumeration failed to advance past current line.");
-
-            var startX = _nextCharIndex > line.StartIndex ? GetCharRectInLine(line, _nextCharIndex).X : 0f;
-            var endX = _endIndex < lineEnd ? GetCharRectInLine(line, _endIndex).X : line.Width;
-
-            Current = new TextRect(startX, line.TopY, endX - startX, line.Height);
-            _nextCharIndex = Math.Min(_endIndex, lineEnd);
-            return true;
-        }
-
-        public void Dispose() => _lineEnumerator.Dispose();
     }
 }

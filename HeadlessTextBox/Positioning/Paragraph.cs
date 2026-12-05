@@ -12,7 +12,17 @@ public class Paragraph : IWeighted
 {
     public int CharCount { get; private set; }
     
-    private LineManager? _lineManager = new();
+    private LineManager? _lineManager;
+
+    public Paragraph() => _lineManager = new LineManager();
+
+    public Paragraph(int length)
+    {
+        if (length < 0)
+            throw new ArgumentOutOfRangeException(nameof(length));
+
+        CharCount = length;
+    }
 
     public bool HasLayout => _lineManager is not null;
 
@@ -131,13 +141,16 @@ public class Paragraph : IWeighted
     /// </summary>
     public VisualLine FindLineWithScaledHeight(int scaledY)
     {
-        var (lineIndex, startIndex, rawTopY) = Layout.FindLineWithHeight(scaledY);
+        var (lineIndex, startIndex, rawTopY) = FindLineLocationWithHeight(scaledY);
         return new VisualLine(
             Layout.GetLine(lineIndex),
             startIndex,
             rawTopY,
             LayoutScale.Factor);
     }
+
+    public (int LineIndex, int StartCharIndex, int TopScaledY) FindLineLocationWithHeight(int scaledY)
+        => Layout.FindLineWithHeight(scaledY);
 
     public VisualLine FindLineWithIndex(int charIndex)
     {

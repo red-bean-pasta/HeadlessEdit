@@ -1,165 +1,205 @@
+using System.Numerics;
 using HeadlessTextBox.Positioning;
+using HeadlessTextBox.Utils;
 using JetBrains.Annotations;
 
 namespace HeadlessTextBox;
 
 public readonly struct TextBoxGlyphEnumerable
 {
-    private readonly float _boxX;
-    private readonly float _boxY;
-    private readonly float _scrolledY;
-    private readonly DocumentGlyphEnumerable _glyphs;
+    private readonly Document _document;
+    private readonly int _charIndex;
+    private readonly float _inset;
+    private readonly Vector2 _position;
+    private readonly float _height;
 
-    public TextBoxGlyphEnumerable(
-        float boxX,
-        float boxY,
-        float scrolledY,
-        DocumentGlyphEnumerable glyphs)
+    public TextBoxGlyphEnumerable(Document document, int charIndex, float inset, Vector2 position, float height)
     {
-        _boxX = boxX;
-        _boxY = boxY;
-        _scrolledY = scrolledY;
-        _glyphs = glyphs;
+        _document = document;
+        _charIndex = charIndex;
+        _inset = inset;
+        _position = position;
+        _height = height;
     }
 
     [MustDisposeResource]
     public TextBoxGlyphEnumerator GetEnumerator()
-        => new(_boxX, _boxY, _scrolledY, _glyphs.GetEnumerator());
+        => _height == 0f
+            ? default
+            : new(_document.EnumerateLines(_charIndex, (double)_inset + _height), _position, _inset, _height);
 }
-
 
 [MustDisposeResource]
 public ref struct TextBoxGlyphEnumerator
 {
-    private readonly float _boxX;
-    private readonly float _boxY;
-    private readonly float _scrolledY;
+    private readonly Vector2 _position;
+    private readonly float _inset;
+    private readonly float _height;
 
-    private DocumentGlyphEnumerator _glyphEnumerator;
+    private VisualLineEnumerator _lines;
+    private VisualLine _line;
+    private int _glyphIndex;
 
-    public VisualGlyph Current => GetCurrentValue();
-
-    public TextBoxGlyphEnumerator(
-        float boxX,
-        float boxY,
-        float scrolledY,
-        DocumentGlyphEnumerator glyphEnumerator)
+    public VisualGlyph Current
     {
-        _boxX = boxX;
-        _boxY = boxY;
-        _scrolledY = scrolledY;
-        _glyphEnumerator = glyphEnumerator;
-    }
-
-    // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
-    // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
-    public bool MoveNext() => _glyphEnumerator.MoveNext();
-
-    private VisualGlyph GetCurrentValue()
-    {
-        var raw = _glyphEnumerator.Current;
-        return raw with
+        get
         {
-            X = raw.X + _boxX,
-            Y = raw.Y + _boxY - _scrolledY
-        };
+            if ((uint)_glyphIndex >= (uint)_line.Glyphs.Length)
+                throw new InvalidOperationException("Enumerator is not positioned on a valid element.");
+
+            var glyph = _line.Glyphs[_glyphIndex];
+            var scale = (float)_line.Scale;
+            return new VisualGlyph(
+                glyph.Id,
+                _position.X + glyph.X / scale,
+                (float)(_position.Y + (_line.BaselineY - _inset)),
+                glyph.XOffset / scale,
+                glyph.YOffset / scale);
+        }
     }
 
-    public void Dispose() => _glyphEnumerator.Dispose();
-}
+    public TextBoxGlyphEnumerator(VisualLineEnumerator lines, Vector2 position, float inset, float height)
+    {
+        _lines = lines;
+        _position = position;
+        _inset = inset;
+        _height = height;
+        _line = default;
+        _glyphIndex = -1;
+    }
 
+    public bool MoveNext()
+    {
+        if (_glyphIndex >= 0 && ++_glyphIndex < _line.Glyphs.Length)
+            return true;
+
+        while (_lines.MoveNext())
+        {
+            var line = _lines.Current;
+            if (line.Glyphs.IsEmpty || !ViewportGeometry.Intersects(line.TopY - _inset, line.Height, _height))
+                continue;
+
+            _line = line;
+            _glyphIndex = 0;
+            return true;
+        }
+
+        _line = default;
+        _glyphIndex = -1;
+        return false;
+    }
+
+    public void Dispose()
+    {
+        _line = default;
+        _glyphIndex = -1;
+        _lines.Dispose();
+    }
+}
 
 public readonly struct TextBoxSelectionRectEnumerable
 {
-    private readonly float _boxX;
-    private readonly float _boxY;
-    private readonly float _scrolledY;
+    private readonly Document _document;
+    private readonly int _charIndex;
+    private readonly float _inset;
+    private readonly Vector2 _position;
     private readonly float _height;
-    private readonly VisualGlyphQuery.SelectionRectEnumerable _rects;
+    private readonly Slice _selection;
 
     public TextBoxSelectionRectEnumerable(
-        float boxX,
-        float boxY,
-        float scrolledY,
-        float height,
-        VisualGlyphQuery.SelectionRectEnumerable rects)
+        Document document, int charIndex, float inset, Vector2 position, float height, Slice selection)
     {
-        _boxX = boxX;
-        _boxY = boxY;
-        _scrolledY = scrolledY;
+        _document = document;
+        _charIndex = charIndex;
+        _inset = inset;
+        _position = position;
         _height = height;
-        _rects = rects;
+        _selection = selection;
     }
 
     [MustDisposeResource]
     public TextBoxSelectionRectEnumerator GetEnumerator()
         => _height == 0f
             ? default
-            : new(_boxX, _boxY, _scrolledY, _height, _rects.GetEnumerator());
+            : new(_document.EnumerateLines(_charIndex, (double)_inset + _height),
+                _position, _inset, _height, _selection, _document.Length);
 }
-
 
 [MustDisposeResource]
 public ref struct TextBoxSelectionRectEnumerator
 {
-    private readonly float _boxX;
-    private readonly float _boxY;
-    private readonly float _scrolledY;
+    private readonly Vector2 _position;
+    private readonly float _inset;
     private readonly float _height;
+    private readonly Slice _selection;
+    private readonly int _documentLength;
+    private VisualLineEnumerator _lines;
 
-    private VisualGlyphQuery.SelectionRectEnumerator _rectEnumerator;
-
-    public TextRect Current => GetCurrentValue();
+    public TextRect Current { get; private set; }
 
     public TextBoxSelectionRectEnumerator(
-        float boxX,
-        float boxY,
-        float scrolledY,
-        float height,
-        VisualGlyphQuery.SelectionRectEnumerator rectEnumerator)
+        VisualLineEnumerator lines, Vector2 position, float inset, float height, Slice selection, int documentLength)
     {
-        _boxX = boxX;
-        _boxY = boxY;
-        _scrolledY = scrolledY;
+        _lines = lines;
+        _position = position;
+        _inset = inset;
         _height = height;
-        _rectEnumerator = rectEnumerator;
+        _selection = selection;
+        _documentLength = documentLength;
+        Current = default;
     }
 
-    // Intentionally omit GetEnumerator() => this: foreach copies value-type enumerators
-    // and disposes the copy, risking double-return of the underlying pooled NodeEnumerator buffer.
     public bool MoveNext()
     {
-        if (_height == 0f)
-            return false;
-
-        while (_rectEnumerator.MoveNext())
+        while (_lines.MoveNext())
         {
-            var raw = _rectEnumerator.Current;
-            if (ViewportGeometry.Intersects(raw.Y - _scrolledY, raw.Height, _height))
-                return true;
+            var line = _lines.Current;
+            if (line.StartIndex > _selection.End)
+                break;
+
+            var top = line.TopY - _inset;
+            if (!ViewportGeometry.Intersects(top, line.Height, _height) ||
+                !TryGetHorizontalBounds(line, out var left, out var right))
+            {
+                continue;
+            }
+
+            var clippedTop = Math.Max(0, top);
+            var clippedBottom = Math.Min(_height, line.BottomY - _inset);
+            Current = new TextRect(
+                _position.X + left, (float)(_position.Y + clippedTop), right - left, (float)(clippedBottom - clippedTop));
+            return true;
         }
 
         return false;
     }
 
-    private TextRect GetCurrentValue()
+    private bool TryGetHorizontalBounds(in VisualLine line, out float left, out float right)
     {
-        var raw = _rectEnumerator.Current;
-        var top = raw.Y - _scrolledY;
-        var clippedTop = Math.Max(0f, top);
-        return new TextRect(
-            _boxX + raw.X,
-            _boxY + clippedTop,
-            raw.Width,
-            Math.Min(_height, top + raw.Height) - clippedTop);
+        left = right = 0f;
+        if (_selection.Length == 0)
+        {
+            if (!line.ContainsIndex(_selection.Start, _documentLength))
+                return false;
+
+            left = right = VisualGlyphQuery.GetCharRectInLine(line, _selection.Start).X;
+            return true;
+        }
+
+        if (_selection.Start >= line.EndIndex || _selection.End <= line.StartIndex || line.CharLength == 0)
+            return false;
+
+        left = _selection.Start <= line.StartIndex ? 0f : VisualGlyphQuery.GetCharRectInLine(line, _selection.Start).X;
+        right = _selection.End >= line.EndIndex ? line.Width : VisualGlyphQuery.GetCharRectInLine(line, _selection.End).X;
+        return true;
     }
 
-    public void Dispose() => _rectEnumerator.Dispose();
+    public void Dispose() => _lines.Dispose();
 }
 
 public static class ViewportGeometry
 {
-    public static bool Intersects(float top, float height, float viewportHeight)
+    public static bool Intersects(double top, float height, float viewportHeight)
         => viewportHeight > 0f && top < viewportHeight &&
-            (height == 0f ? top >= 0f : top + height > 0f);
+            (height == 0f ? top >= 0f : top + height > 0);
 }
