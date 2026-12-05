@@ -1,6 +1,7 @@
 using HarfBuzzSharp;
 using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
+using HeadlessTextBox.Formatting.Measuring;
 using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Positioning.LineManaging;
 using HeadlessTextBox.Positioning.PositionCalculating;
@@ -161,6 +162,35 @@ public class TextBoxLayoutTests
         box.Scroll(100f);
 
         Assert.Equal(expectedTop, box.GetIndexAt(box.X, box.Y));
+    }
+
+    [Fact]
+    public void Scroll_AcrossMoreThan256Paragraphs_RetainsRecentLayouts()
+    {
+        const int paragraphCount = 300;
+        var text = string.Join("\n", Enumerable.Repeat("a", paragraphCount));
+        var format = new CountingMeasurableFormat();
+        var box = new TextBox(0, 0, 100, 20, text, new FormatTree(new FormatPiece(format, text.Length)));
+        Assert.Equal(0, box.GetIndexAt(0, 0));
+
+        for (var i = 1; i < paragraphCount; i++)
+        {
+            box.Scroll(20);
+            Assert.Equal(i * 2, box.GetIndexAt(0, 0));
+        }
+
+        var glyphRequests = format.GlyphRequests;
+        box.Scroll(-20);
+        Assert.Equal((paragraphCount - 2) * 2, box.GetIndexAt(0, 0));
+
+        const int oldestRetainedIndex = (paragraphCount - 256) * 2;
+        box.ScrollToCharacter(oldestRetainedIndex);
+        Assert.Equal(oldestRetainedIndex, box.GetIndexAt(0, 0));
+        Assert.Equal(glyphRequests, format.GlyphRequests);
+
+        box.ScrollToCharacter(oldestRetainedIndex - 2);
+        Assert.Equal(oldestRetainedIndex - 2, box.GetIndexAt(0, 0));
+        Assert.True(format.GlyphRequests > glyphRequests);
     }
 
     [Fact]
@@ -1076,6 +1106,27 @@ public class TextBoxLayoutTests
             new VisualLine(manager.GetLine(0), startIndex: 0, scaledTopY: 0, scale: -1));
         Assert.Throws<ArgumentException>("glyphs", () =>
             new LineView(line, glyphs.AsSpan(0, 1)));
+    }
+
+    private class CountingMeasurableFormat : IMeasurableFormat
+    {
+        private readonly TestMeasurableFormat _format = new();
+
+        public int GlyphRequests { get; private set; }
+
+        public uint GetGlyphId(char character)
+        {
+            GlyphRequests++;
+            return _format.GetGlyphId(character);
+        }
+
+        public GlyphMetrics GetGlyphMetrics(char character) => _format.GetGlyphMetrics(character);
+
+        public FormatExtents GetFontExtents() => _format.GetFontExtents();
+
+        public bool Equals(IMeasurableFormat? other) => ReferenceEquals(this, other);
+
+        public bool Equals(IFormat? other) => ReferenceEquals(this, other);
     }
 }
 

@@ -19,6 +19,7 @@ public class Document
         UpdateParagraphInLineDelegate = UpdateParagraphInLine;
 
     private readonly SourceBuffer _source;
+    private readonly ParagraphLayoutCache _layouts;
     private AvlNode<Paragraph, LengthSummary> _root;
     private float _width;
     private Locale? _locale;
@@ -38,7 +39,7 @@ public class Document
                 return;
 
             _width = value;
-            ClearLayout(_root);
+            _layouts.Clear();
         }
     }
 
@@ -51,22 +52,28 @@ public class Document
                 return;
 
             _locale = value;
-            ClearLayout(_root);
+            _layouts.Clear();
         }
     }
 
-    private Document(AvlNode<Paragraph, LengthSummary> root, SourceBuffer source, float width, Locale? locale)
+    private Document(
+        AvlNode<Paragraph, LengthSummary> root, SourceBuffer source, float width, Locale? locale,
+        ParagraphLayoutCache layouts)
     {
         _root = root;
         _source = source;
         _width = width;
         _locale = locale;
+        _layouts = layouts;
     }
 
-    public static Document Build(float width, SourceBuffer doc, Locale? locale = null)
+    /// <summary>Builds a lazy document that retains at most <paramref name="maxCachedParagraphs"/> layouts.</summary>
+    public static Document Build(float width, SourceBuffer doc, Locale? locale = null, int maxCachedParagraphs = 256)
     {
         FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
         ArgumentNullException.ThrowIfNull(doc);
+        if (maxCachedParagraphs < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxCachedParagraphs));
 
         using var paragraphs = new RentedList<Paragraph>(16);
         foreach (var slice in doc[..].GetTextSpan().EnumerateNewLines())
@@ -75,22 +82,19 @@ public class Document
         var root = AvlNode<Paragraph, LengthSummary>.BuildBalanced(paragraphs.AsSpan(), SummarizeParagraph);
         AssertException.ThrowIf(root is null, "Document.Build expected at least one paragraph.");
 
-        return new Document(root!, doc, width, locale);
-    }
-
-    private static void ClearLayout(AvlNode<Paragraph, LengthSummary> node)
-    {
-        node.Value.ClearLayout();
-        if (node.Left is { } left)
-            ClearLayout(left);
-        if (node.Right is { } right)
-            ClearLayout(right);
+        return new Document(root!, doc, width, locale, new ParagraphLayoutCache(maxCachedParagraphs));
     }
 
     private void EnsureLayout(Paragraph paragraph, int start)
     {
-        if (!paragraph.HasLayout)
-            paragraph.Update(Width, _source.Slice(start, paragraph.Length), 0, Locale);
+        if (paragraph.HasLayout)
+        {
+            _layouts.Touch(paragraph);
+            return;
+        }
+
+        paragraph.Update(Width, _source.Slice(start, paragraph.Length), 0, Locale);
+        _layouts.Add(paragraph);
     }
 
     /// <summary>
@@ -100,6 +104,7 @@ public class Document
     /// <paramref name="heightBelow"/> is zero. At the beginning of the document this is the
     /// containing line, regardless of <paramref name="heightAbove"/>.
     /// </summary>
+    /// <remarks>Complete enumeration before editing the source or changing the width or locale.</remarks>
     [MustDisposeResource]
     public VisualLineEnumerator EnumerateLines(int charIndex, double heightBelow, double heightAbove = 0)
         => new(this, charIndex, heightBelow, heightAbove);
@@ -379,7 +384,7 @@ public class Document
         }
     }
 
-    private static bool TryPopParagraphAt(
+    private bool TryPopParagraphAt(
         ref AvlNode<Paragraph, LengthSummary>? root,
         int index,
         out int poppedLength)
@@ -399,6 +404,7 @@ public class Document
 
         poppedLength = paragraph.Length;
         root = WeightedAvl.Pop(root, index, SummarizeParagraph);
+        _layouts.Forget(paragraph);
         return true;
     }
 
@@ -446,6 +452,7 @@ public class Document
         private bool _cursorStarted;
 
         private Paragraph? _paragraph;
+        private int _paragraphStart;
         private int _lineIndex;
         private int _lineStart;
         private long _lineTop;
@@ -458,6 +465,7 @@ public class Document
                 if (!_started || _paragraph is null)
                     throw new InvalidOperationException("Enumerator is not positioned on a valid element.");
 
+                RestoreLayout(_paragraph);
                 return new VisualLine(_paragraph.GetLine(_lineIndex), _lineStart, _lineTop, LayoutScale.Factor);
             }
         }
@@ -487,6 +495,7 @@ public class Document
             var (lineIndex, inLineIndex, lineTop) = paragraph.FindLineLocationWithIndex(offset);
             if (heightAbove == 0)
             {
+                _paragraphStart = paragraphStart;
                 (_paragraph, _lineIndex, _lineStart, _lineTop) = (paragraph, lineIndex, charIndex - inLineIndex, 0);
                 return;
             }
@@ -502,6 +511,7 @@ public class Document
             var y = Math.Max(0, -heightAbove - paragraphTop / (double)LayoutScale.Factor);
             var (firstLine, startInParagraph, topInParagraph) =
                 paragraph.FindLineLocationWithHeight(LayoutScale.ToScaledClamped(y, paragraph.ScaledHeight));
+            _paragraphStart = paragraphStart;
             (_paragraph, _lineIndex, _lineStart, _lineTop) =
                 (paragraph, firstLine, paragraphStart + startInParagraph, paragraphTop + topInParagraph);
         }
@@ -518,6 +528,7 @@ public class Document
                 return true;
             }
 
+            RestoreLayout(_paragraph);
             var line = _paragraph.GetLine(_lineIndex);
             _lineStart += line.CharLength;
             _lineTop += line.Height;
@@ -532,6 +543,13 @@ public class Document
             return _lineIndex < _paragraph.LineCount || MoveToNextParagraph(_paragraph);
         }
 
+        private void RestoreLayout(Paragraph paragraph)
+        {
+            // A second line query can evict this paragraph while the enumerator is paused.
+            if (!paragraph.HasLayout)
+                _document.EnsureLayout(paragraph, _paragraphStart);
+        }
+
         private bool MoveToNextParagraph(Paragraph paragraph)
         {
             // The ending paragraph can be empty, and a weighted seek requires a character.
@@ -544,7 +562,7 @@ public class Document
             // A caller can stop at the first line even when its query window spans multiple paragraphs.
             if (!_cursorStarted)
             {
-                _cursor = WeightedAvl.SeekCursor(_document._root, _lineStart - paragraph.Length, out _);
+                _cursor = WeightedAvl.SeekCursor(_document._root, _paragraphStart, out _);
                 AssertException.ThrowIf(!_cursor.MoveNext(), "Expected the current paragraph after seeking.");
                 _cursorStarted = true;
             }
@@ -556,7 +574,8 @@ public class Document
             }
 
             _paragraph = _cursor.Current;
-            _document.EnsureLayout(_paragraph, _lineStart);
+            _paragraphStart = _lineStart;
+            _document.EnsureLayout(_paragraph, _paragraphStart);
             _lineIndex = 0;
             return true;
         }

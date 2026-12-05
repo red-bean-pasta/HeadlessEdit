@@ -127,6 +127,89 @@ public class DocumentLayoutTests
     }
 
     [Fact]
+    public void Build_RejectsNonPositiveCacheCapacity()
+        => Assert.Throws<ArgumentOutOfRangeException>("maxCachedParagraphs",
+            () => Document.Build(100f, CreateSource("a"), maxCachedParagraphs: 0));
+
+    [Fact]
+    public void EnumerateLines_RetainsOneLayoutDuringALongWalkAboveAndBelowTheAnchor()
+    {
+        const int paragraphCount = 100;
+        var source = CreateSource(string.Join("\n", Enumerable.Repeat("a", paragraphCount)));
+        var document = Document.Build(100f, source, maxCachedParagraphs: 1);
+        var paragraphs = Enumerable.Range(0, paragraphCount)
+            .Select(i => WeightedAvl.Find(document.Root, i * 2).Value).ToArray();
+
+        using var lines = document.EnumerateLines(100, double.MaxValue, double.MaxValue);
+        for (var i = 0; i < paragraphs.Length; i++)
+        {
+            Assert.True(lines.MoveNext());
+            Assert.Equal((i * 2, (i - 50) * 20f), (lines.Current.StartIndex, lines.Current.TopY));
+            Assert.Same(paragraphs[i], Assert.Single(paragraphs, paragraph => paragraph.HasLayout));
+        }
+
+        Assert.False(lines.MoveNext());
+    }
+
+    [Fact]
+    public void EnumerateLines_RefreshesTheLayoutOnAHit()
+    {
+        var document = Document.Build(100f, CreateSource("aa\nbb\ncc"), maxCachedParagraphs: 2);
+        var first = WeightedAvl.Find(document.Root, 0).Value;
+        var second = WeightedAvl.Find(document.Root, 3).Value;
+        var third = WeightedAvl.Find(document.Root, 6).Value;
+
+        ReadLines(document, 0, 0);
+        ReadLines(document, 3, 0);
+        ReadLines(document, 0, 0);
+        ReadLines(document, 6, 0);
+
+        Assert.True(first.HasLayout);
+        Assert.False(second.HasLayout);
+        Assert.True(third.HasLayout);
+    }
+
+    [Fact]
+    public void EnumerateLines_ResumesAfterAnotherQueryEvictsItsCurrentParagraph()
+    {
+        var document = Document.Build(20f, CreateSource("xx\nabcd\nZZ"), maxCachedParagraphs: 1);
+        using var lines = document.EnumerateLines(3, double.MaxValue);
+        Assert.True(lines.MoveNext());
+        var firstLine = lines.Current;
+
+        ReadLines(document, 0, 0);
+        Assert.Equal((uint)'a', firstLine.Glyphs[0].Id);
+        Assert.Equal(3, lines.Current.StartIndex);
+
+        ReadLines(document, 8, 0);
+        Assert.True(lines.MoveNext());
+        Assert.Equal((5, 20f), (lines.Current.StartIndex, lines.Current.TopY));
+        Assert.True(lines.MoveNext());
+        Assert.Equal((8, 40f), (lines.Current.StartIndex, lines.Current.TopY));
+        Assert.False(lines.MoveNext());
+    }
+
+    [Fact]
+    public void Remove_WhenParagraphsMerge_ReleasesTheRemovedCacheEntry()
+    {
+        var source = CreateSource("aa\nbb\ncc\ndd");
+        var document = Document.Build(100f, source, maxCachedParagraphs: 3);
+        var removed = WeightedAvl.Find(document.Root, 0).Value;
+        var third = WeightedAvl.Find(document.Root, 6).Value;
+        var fourth = WeightedAvl.Find(document.Root, 9).Value;
+        ReadLines(document, 6, 0);
+        ReadLines(document, 9, 0);
+        ReadLines(document, 0, 0);
+
+        source.Remove(2, 1);
+        document.Remove(2, 1);
+        Assert.False(removed.HasLayout);
+        Assert.Equal(new[] { (0, 0f) }, ReadLines(document, 0, 0));
+        Assert.True(third.HasLayout);
+        Assert.True(fourth.HasLayout);
+    }
+
+    [Fact]
     public void Insert_SegmentsTextAcrossSourceBufferChunksAndNewlines()
     {
         var source = CreateSource("AB");
