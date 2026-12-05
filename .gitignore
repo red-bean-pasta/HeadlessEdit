@@ -1,13 +1,117 @@
-.idea/
-bin/
-obj/
+# ==============================================================================
+# .NET / C# / MSBuild / NuGet
+# ==============================================================================
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+artifacts/
+publish/
+out/
 
-*.DotSettings.user
-
+# Local MSBuild overrides
 /Directory.Build.props
+Directory.Build.props.user
+Directory.Build.targets.user
 
+# Visual Studio / MSBuild user & cache files
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.userprefs
+*.cache
+*.binlog
+BuildLog.*
+*.builds
+
+# NuGet
+*.nupkg
+*.snupkg
+**/packages/*
+!**/packages/build/
+*.nuget.props
+*.nuget.targets
+project.lock.json
+project.fragment.lock.json
+
+# Test results & code coverage
+[Tt]est[Rr]esult*/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.xml
+coverage*.json
+coverage*.info
+TestResult.xml
+*.VisualState.xml
+nunit-*.xml
+
+# ==============================================================================
+# Avalonia / Benchmarking / Profiling
+# ==============================================================================
+.avalonia-build-tasks/
+BenchmarkDotNet.Artifacts/
+*.perfview.xml
+*.etl
+*.nettrace
+*.gcdump
+*.speedscope.json
+
+# ==============================================================================
+# IDEs & Editors (Rider / JetBrains / VS Code / Vim / Emacs)
+# ==============================================================================
+.idea/
+*.sln.iml
+*.DotSettings.user
+_ReSharper*/
+*.[Rr]e[Ss]harper
+.vscode/
+*.swp
+*.swo
+*~
+
+# ==============================================================================
+# AI Agents & Local Tooling
+# ==============================================================================
+.agents/
+.agentspace/
+.agent/
+.claude/
+.codex/
+.cursor/
+.windsurf/
+.gemini/
+.aider*
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+*.local.md
 .local_share/
 
-.agentspace/
+# Environment / local secrets
+.env
+.env.*
+!.env.example
 
-BenchmarkDotNet.Artifacts/
+# ==============================================================================
+# OS Generated Files
+# ==============================================================================
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.Zone.Identifier
