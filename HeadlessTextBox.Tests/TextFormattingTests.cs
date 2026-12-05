@@ -264,7 +264,7 @@ public class TextFormattingTests
     public void Format_TrailingNewlineDocument_UpdatesTrailingEmptyParagraphHeightAcrossFormatUndoRedo()
     {
         var box = CreateBox("a\n", DefaultFormat);
-        Assert.Equal(40f, box.MeasureContentHeight());
+        Assert.Equal(40f, box.MeasureVisibleContentHeight());
         var initialTrailingRect = box.GetVisibleCharRect(2);
         Assert.Equal(20f, initialTrailingRect.Y);
         Assert.Equal(20f, initialTrailingRect.Height);
@@ -273,19 +273,19 @@ public class TextFormattingTests
         box.Buffer.UpdateCaret(0, 0, toLeft: false);
         box.Buffer.Format(1, 1, TallFormat);
 
-        Assert.Equal(60f, box.MeasureContentHeight());
+        Assert.Equal(60f, box.MeasureVisibleContentHeight());
         var tallTrailingRect = box.GetVisibleCharRect(2);
         Assert.Equal(30f, tallTrailingRect.Y);
         Assert.Equal(30f, tallTrailingRect.Height);
 
         box.Buffer.Undo();
-        Assert.Equal(40f, box.MeasureContentHeight());
+        Assert.Equal(40f, box.MeasureVisibleContentHeight());
         var revertedRect = box.GetVisibleCharRect(2);
         Assert.Equal(20f, revertedRect.Y);
         Assert.Equal(20f, revertedRect.Height);
 
         box.Buffer.Redo();
-        Assert.Equal(60f, box.MeasureContentHeight());
+        Assert.Equal(60f, box.MeasureVisibleContentHeight());
         var redoneRect = box.GetVisibleCharRect(2);
         Assert.Equal(30f, redoneRect.Y);
         Assert.Equal(30f, redoneRect.Height);
@@ -294,11 +294,11 @@ public class TextFormattingTests
         var selBox = CreateBox("a\n", DefaultFormat);
         selBox.Buffer.UpdateCaret(0, 2, toLeft: false);
         selBox.Buffer.Format(TallFormat);
-        Assert.Equal(60f, selBox.MeasureContentHeight());
+        Assert.Equal(60f, selBox.MeasureVisibleContentHeight());
         Assert.Equal(30f, selBox.GetVisibleCharRect(2).Height);
 
         selBox.Buffer.Undo();
-        Assert.Equal(40f, selBox.MeasureContentHeight());
+        Assert.Equal(40f, selBox.MeasureVisibleContentHeight());
         Assert.Equal(20f, selBox.GetVisibleCharRect(2).Height);
     }
 
@@ -575,15 +575,15 @@ public class TextFormattingTests
         buffer.ChangeFormat(5, 0, HighlightFormat); // valid zero-length no-op
 
         var locale = new Locale("en_US");
-        var doc = Document.Build(300f, buffer, locale);
-        Assert.Throws<ArgumentNullException>("doc", () => doc.UpdateFormat(0, 1, null!, 300f, locale));
+        var layoutSource = new SourceBuffer("Hello", new FormatTree(new FormatPiece(DefaultFormat, 5)));
+        var doc = Document.Build(300f, layoutSource, locale);
+        Assert.Throws<ArgumentOutOfRangeException>("start", () => doc.UpdateFormat(-1, 1));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(doc.Length, 1));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(2, int.MaxValue));
+        doc.UpdateFormat(0, 0);
 
-        var mismatchBuffer = new SourceBuffer("Hi", new FormatTree(new FormatPiece(DefaultFormat, 2)));
-        Assert.Throws<AssertException.AssertFailedException>(() => doc.UpdateFormat(0, 1, mismatchBuffer, 300f, locale));
-        Assert.Throws<ArgumentOutOfRangeException>("start", () => doc.UpdateFormat(-1, 1, buffer, 300f, locale));
-        Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(doc.Length, 1, buffer, 300f, locale));
-        Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(2, int.MaxValue, buffer, 300f, locale));
-        Assert.Same(doc, doc.UpdateFormat(0, 0, buffer, 300f, locale));
+        layoutSource.Remove(0, 1);
+        Assert.Throws<AssertException.AssertFailedException>(() => doc.UpdateFormat(0, 1));
 
         var textRecorder = new TextRecorder();
         var formatRecorder = new FormatRecorder();

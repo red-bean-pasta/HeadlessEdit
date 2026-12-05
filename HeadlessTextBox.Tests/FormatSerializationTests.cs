@@ -343,7 +343,7 @@ public class FormatSerializationTests
 
             var restoredBox = new TextBox(0f, 0f, width: 300f, height: 400f, serializedText, restoredTree);
             Assert.Equal(text, TextSerializer.Serialize(restoredBox.Content));
-            Assert.True(restoredBox.MeasureContentHeight() > 0f);
+            Assert.True(restoredBox.MeasureVisibleContentHeight() > 0f);
             Assert.Equal(12f, restoredBox.GetVisibleCharRect(2).Width);
 
             var glyphCount = 0;

@@ -2,7 +2,6 @@ using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Formatting;
 using HeadlessTextBox.Positioning;
 using HeadlessTextBox.Serialization;
-using HeadlessTextBox.Storage.WeightedTree;
 using HeadlessTextBox.Tests.Fixtures;
 using HeadlessTextBox.TextSegmentation;
 using Icu;
@@ -98,10 +97,15 @@ public class OwnershipAndSegmentationTests
             var buffer = new SourceBuffer(initial, new FormatTree(new FormatPiece(DefaultFormat, initial.Length)));
             var doc = Document.Build(50f, buffer);
 
-            Assert.Same(doc, doc.Remove(0, 0, buffer, 50f, null));
+            doc.Remove(0, 0);
+            Assert.Equal(initial.Length, doc.Length);
+
+            // Materialize the old layout so the edit also exercises incremental reflow.
+            using (var before = doc.EnumerateLines(0, double.MaxValue))
+                while (before.MoveNext()) { }
 
             buffer.Remove(start, length);
-            doc = doc.Remove(start, length, buffer, 50f, null);
+            doc.Remove(start, length);
 
             var expectedText = TextSerializer.Serialize(buffer);
             var fresh = Document.Build(
@@ -111,18 +115,26 @@ public class OwnershipAndSegmentationTests
                     : new FormatTree(new FormatPiece(DefaultFormat, expectedText.Length))));
 
             Assert.Equal(fresh.Length, doc.Length);
-            Assert.Equal(fresh.SubTreeHeightY, doc.SubTreeHeightY);
-            for (var i = 0; i <= expectedText.Length; i++)
-                Assert.Equal(VisualGlyphQuery.GetCharRect(fresh, i), VisualGlyphQuery.GetCharRect(doc, i));
+            using var expectedLines = fresh.EnumerateLines(0, double.MaxValue);
+            using var actualLines = doc.EnumerateLines(0, double.MaxValue);
+            while (expectedLines.MoveNext())
+            {
+                Assert.True(actualLines.MoveNext());
+                var expected = expectedLines.Current;
+                var actual = actualLines.Current;
+                Assert.Equal((expected.StartIndex, expected.EndIndex, expected.TopY, expected.Height, expected.Width),
+                    (actual.StartIndex, actual.EndIndex, actual.TopY, actual.Height, actual.Width));
+                Assert.Equal(expected.Glyphs.ToArray(), actual.Glyphs.ToArray());
+            }
+            Assert.False(actualLines.MoveNext());
         }
 
         // Fail loudly on invalid bounds or drifted SourceBuffer length.
         var checkBuffer = new SourceBuffer("abc", new FormatTree(new FormatPiece(DefaultFormat, 3)));
         var checkDoc = Document.Build(100f, checkBuffer);
-        Assert.Throws<ArgumentNullException>("doc", () => checkDoc.Remove(0, 1, null!, 100f, null));
-        Assert.Throws<ArgumentOutOfRangeException>("start", () => checkDoc.Remove(-1, 1, checkBuffer, 100f, null));
-        Assert.Throws<ArgumentOutOfRangeException>("length", () => checkDoc.Remove(1, 3, checkBuffer, 100f, null));
-        Assert.Throws<Utils.AssertException.AssertFailedException>(() => checkDoc.Remove(0, 1, checkBuffer, 100f, null));
+        Assert.Throws<ArgumentOutOfRangeException>("start", () => checkDoc.Remove(-1, 1));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => checkDoc.Remove(1, 3));
+        Assert.Throws<Utils.AssertException.AssertFailedException>(() => checkDoc.Remove(0, 1));
     }
 
     [Fact]
@@ -218,7 +230,6 @@ public class OwnershipAndSegmentationTests
         // line after the replacement. Normalize only once the transaction completes.
         box.Buffer.UpdateCaret(0, 24, toLeft: false);
         box.Buffer.Insert(string.Join('\n', Enumerable.Range(0, 8).Select(i => $"N{i}")) + "\n", DefaultFormat);
-        Assert.Equal(200f, box.MeasureContentHeight());
         Assert.Equal(24, box.GetIndexAt(box.X, box.Y));
 
         box.Buffer.Undo();
@@ -232,35 +243,27 @@ public class OwnershipAndSegmentationTests
         box.Buffer.Move(box.Content.Length);
         Assert.Equal(21, box.GetIndexAt(box.X, box.Y));
 
-        // Height-only ChangeSize skips Document rebuild and clamps the viewport.
-        var docField = typeof(TextBox).GetField("_document", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        var docBeforeHeightResize = docField.GetValue(box);
+        // Height-only resize clamps the viewport when it reaches the end.
         box.ChangeSize(box.Width, 60f);
-        Assert.Same(docBeforeHeightResize, docField.GetValue(box));
         Assert.Equal(60f, box.Height);
         Assert.Equal(21, box.GetIndexAt(box.X, box.Y));
 
         box.ChangeSize(box.Width, 100f);
-        Assert.Same(docBeforeHeightResize, docField.GetValue(box));
         Assert.Equal(15, box.GetIndexAt(box.X, box.Y));
         Assert.False(box.TryGetCharRect(0, out _));
 
-        // Width changes discard layout on the existing Document.
         box.ChangeSize(180f, 100f);
-        Assert.Same(docBeforeHeightResize, docField.GetValue(box));
+        Assert.Equal(180f, box.Width);
 
         // Shrinking content below current scroll returns the viewport to the document start.
         box.Buffer.UpdateCaret(0, box.Content.Length, toLeft: false);
         box.Buffer.Insert("End".AsSpan(), DefaultFormat);
-        Assert.Equal(20f, box.MeasureContentHeight());
+        Assert.Equal(20f, box.MeasureVisibleContentHeight());
         Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
         Assert.Equal("End", TextSerializer.Serialize(box.Content));
 
-        // Locale changes invalidate layout on the existing document.
-        var docBeforeLocale = docField.GetValue(box);
         box.Buffer.ChangeLocale(new Locale("ja_JP"));
         Assert.Equal("ja_JP", box.Locale.Id);
-        Assert.Same(docBeforeLocale, docField.GetValue(box));
 
         // TextManager(SourceBuffer) rejects null and fails loudly if external mutation drifts caret out of bounds.
         Assert.Throws<ArgumentNullException>("storage", () => new TextManager((SourceBuffer)null!));
@@ -278,71 +281,10 @@ public class OwnershipAndSegmentationTests
         Assert.Null(typeof(TextBox).GetMethod("EnumerateVisualGlyphs"));
         Assert.False(typeof(IDisposable).IsAssignableFrom(typeof(TextBox)));
         Assert.Null(typeof(SourceBuffer).GetProperty("Item", new[] { typeof(int) }));
-        Assert.Null(typeof(SourceRef).GetProperty("IsInitialized", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance));
 
         // Uninitialized SourceRef fails loudly inside its own accessors.
         Assert.Throws<InvalidOperationException>(() => default(SourceRef).GetTextSpan().Length);
         Assert.Throws<InvalidOperationException>(() => default(SourceRef).Slice(0, 0).Length);
         Assert.Throws<InvalidOperationException>(() => default(SourceRef)[..].Length);
     }
-    [Fact]
-    public void Document_HeightStaysUnknownUntilTrailingEmptyParagraphIsMeasured()
-    {
-        const string text = "a\n";
-        var source = new SourceBuffer(text, new FormatTree(new FormatPiece(DefaultFormat, text.Length)));
-        var document = Document.Build(100, source);
-        document.InvalidateLayout();
-
-        Assert.Equal(2, document.Length);
-        Assert.Null(document.Root.Summary.ScaledHeight);
-        document.PrepareParagraphLayout(0, source, 80, null);
-        Assert.Throws<InvalidOperationException>(() => document.SubTreeHeightY);
-
-        document.PrepareParagraphLayout(text.Length, source, 80, null);
-
-        Assert.Equal(40f, document.SubTreeHeightY);
-    }
-
-    [Fact]
-    public void TextBox_WidthAndLocaleChanges_LayOutOnlyParagraphsReachedFromAnchor()
-    {
-        const string paragraph = "abcd\n";
-        var text = string.Concat(Enumerable.Repeat(paragraph, 999)) + "last";
-        var box = new TextBox(0, 0, 100, 30, text, new FormatTree(new FormatPiece(DefaultFormat, text.Length)));
-        var field = typeof(TextBox).GetField("_document", System.Reflection.BindingFlags.NonPublic |
-            System.Reflection.BindingFlags.Instance)!;
-        var document = Assert.IsType<Document>(field.GetValue(box));
-        const int anchor = 500 * 5;
-        box.ScrollToCharacter(anchor);
-
-        box.ChangeSize(20, box.Height);
-
-        Assert.Same(document, field.GetValue(box));
-        Assert.False(WeightedAvl.Find(document.Root, 0).Value.HasLayout);
-        Assert.True(WeightedAvl.Find(document.Root, anchor).Value.HasLayout);
-        Assert.False(WeightedAvl.Find(document.Root, text.Length).Value.HasLayout);
-        Assert.Equal(anchor, box.GetIndexAt(box.X, box.Y));
-        Assert.False(box.TryGetCharRect(text.Length, out _));
-
-        using (var glyphs = box.EnumerateInScope().GetEnumerator())
-            Assert.True(glyphs.MoveNext());
-
-        box.Buffer.UpdateCaret(text.Length, 0, toLeft: false);
-        box.Buffer.Insert('z', DefaultFormat);
-        var end = text.Length + 1;
-        Assert.False(WeightedAvl.Find(document.Root, end).Value.HasLayout);
-
-        box.ScrollToCharacter(end);
-
-        Assert.True(WeightedAvl.Find(document.Root, end).Value.HasLayout);
-        Assert.True(box.TryGetCharRect(end - 1, out _));
-        Assert.False(WeightedAvl.Find(document.Root, 0).Value.HasLayout);
-
-        box.Buffer.ChangeLocale(new Locale("ja_JP"));
-
-        Assert.Same(document, field.GetValue(box));
-        Assert.False(WeightedAvl.Find(document.Root, anchor).Value.HasLayout);
-        Assert.True(box.TryGetCharRect(end - 1, out _));
-    }
-
 }

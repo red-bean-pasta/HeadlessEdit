@@ -415,7 +415,7 @@ public class WeightedTreeTests
     private static readonly WeightedNodeUpdater<FormatPiece, FormatPiece, int> ReplaceFormatDelegate =
         static (_, _, replacement) => (replacement, 0);
 
-    private static void AssertAvlBalanced<T, TSummary>(
+    internal static void AssertAvlBalanced<T, TSummary>(
         AvlNode<T, TSummary>? node,
         Func<T, TSummary, TSummary, TSummary> expectedSummary)
     {
@@ -799,28 +799,28 @@ public class DocumentBoundsRegressionTests
         var emptyBox = new TextBox(0f, 0f, 200f, 200f);
         emptyBox.Buffer.Insert("\n".AsSpan(), DefaultFormat);
         Assert.Equal("\n", TextSerializer.Serialize(emptyBox.Content));
-        Assert.Equal(40f, emptyBox.MeasureContentHeight());
+        Assert.Equal(40f, emptyBox.MeasureVisibleContentHeight());
 
         var trailingBox = new TextBox(0f, 0f, 200f, 200f, "a\n", new FormatTree(new FormatPiece(DefaultFormat, 2)));
         trailingBox.Buffer.UpdateCaret(2, 0, toLeft: false);
         trailingBox.Buffer.Insert("\n".AsSpan(), DefaultFormat);
         Assert.Equal("a\n\n", TextSerializer.Serialize(trailingBox.Content));
-        Assert.Equal(60f, trailingBox.MeasureContentHeight());
+        Assert.Equal(60f, trailingBox.MeasureVisibleContentHeight());
 
         trailingBox.Buffer.UpdateCaret(1, 2, toLeft: false); // "\n\n"
         trailingBox.Buffer.Delete();
         Assert.Equal("a", TextSerializer.Serialize(trailingBox.Content));
-        Assert.Equal(20f, trailingBox.MeasureContentHeight());
+        Assert.Equal(20f, trailingBox.MeasureVisibleContentHeight());
 
         var singleTrailing = new TextBox(0f, 0f, 200f, 200f, "a\n", new FormatTree(new FormatPiece(DefaultFormat, 2)));
         singleTrailing.Buffer.UpdateCaret(1, 0, toLeft: false);
         singleTrailing.Buffer.Delete();
         Assert.Equal("a", TextSerializer.Serialize(singleTrailing.Content));
-        Assert.Equal(20f, singleTrailing.MeasureContentHeight());
+        Assert.Equal(20f, singleTrailing.MeasureVisibleContentHeight());
     }
 
     [Fact]
-    public void Document_CompositionContractsAndMultiParagraphEdits_PreserveAvlAndHeightInvariants()
+    public void Document_CompositionContractsAndMultiParagraphEdits_PreserveAvlAndLengthInvariants()
     {
         Assert.Equal(typeof(object), typeof(Document).BaseType);
         Assert.DoesNotContain(
@@ -838,43 +838,23 @@ public class DocumentBoundsRegressionTests
         var buffer = new SourceBuffer(initialText, new FormatTree(new FormatPiece(DefaultFormat, initialText.Length)));
         var doc = Document.Build(200f, buffer);
 
-        static void AssertDocumentBalanced(AvlNode<Paragraph, ParagraphSummary>? node)
-        {
-            if (node is null)
-                return;
-
-            var leftDepth = node.Left?.Depth ?? 0;
-            var rightDepth = node.Right?.Depth ?? 0;
-            Assert.InRange(leftDepth - rightDepth, -1, 1);
-            Assert.Equal(Math.Max(leftDepth, rightDepth) + 1, node.Depth);
-
-            var leftLen = node.Left?.Summary.Length ?? 0;
-            var rightLen = node.Right?.Summary.Length ?? 0;
-            var leftH = node.Left?.Summary.ScaledHeight ?? 0;
-            var rightH = node.Right?.Summary.ScaledHeight ?? 0;
-            Assert.Equal(new ParagraphSummary(node.Value.Length + leftLen + rightLen, node.Value.ScaledHeight + leftH + rightH), node.Summary);
-
-            AssertDocumentBalanced(node.Left);
-            AssertDocumentBalanced(node.Right);
-        }
-
-        AssertDocumentBalanced(doc.Root);
+        WeightedTreeTests.AssertAvlBalanced(doc.Root, (paragraph, left, right) =>
+            new LengthSummary(paragraph.Length + left.Length + right.Length));
         Assert.Equal(initialText.Length, doc.Length);
-        Assert.Equal(240f, doc.SubTreeHeightY);
 
         // Inline insert inside paragraph 5 updates summary in place without breaking balance.
         buffer.Insert(21, "XYZ".AsSpan(), DefaultFormat);
-        doc = doc.Insert(21, 3, buffer, 200f, null);
-        AssertDocumentBalanced(doc.Root);
+        doc.Insert(21, 3);
+        WeightedTreeTests.AssertAvlBalanced(doc.Root, (paragraph, left, right) =>
+            new LengthSummary(paragraph.Length + left.Length + right.Length));
         Assert.Equal(buffer.Length, doc.Length);
-        Assert.Equal(240f, doc.SubTreeHeightY);
 
         // Multi-paragraph removal collapsing paragraphs 2..9 exercises Pop + Join rebalancing.
         var removedSpan = "2\nP03\nP04\nP05XYZ\nP06\nP07\nP08\nP09\nP1".AsSpan();
         buffer.Remove(9, removedSpan.Length);
-        doc = doc.Remove(9, removedSpan.Length, buffer, 200f, null);
-        AssertDocumentBalanced(doc.Root);
+        doc.Remove(9, removedSpan.Length);
+        WeightedTreeTests.AssertAvlBalanced(doc.Root, (paragraph, left, right) =>
+            new LengthSummary(paragraph.Length + left.Length + right.Length));
         Assert.Equal(buffer.Length, doc.Length);
-        Assert.Equal(80f, doc.SubTreeHeightY);
     }
 }

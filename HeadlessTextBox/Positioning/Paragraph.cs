@@ -3,7 +3,6 @@ using HeadlessTextBox.Compositing.Contracts;
 using HeadlessTextBox.Positioning.LineManaging;
 using HeadlessTextBox.Positioning.SpanEnumerating;
 using HeadlessTextBox.Storage.WeightedTree;
-using HeadlessTextBox.Utils;
 using Icu;
 
 namespace HeadlessTextBox.Positioning;
@@ -13,8 +12,6 @@ public class Paragraph : IWeighted
     public int CharCount { get; private set; }
     
     private LineManager? _lineManager;
-
-    public Paragraph() => _lineManager = new LineManager();
 
     public Paragraph(int length)
     {
@@ -49,23 +46,15 @@ public class Paragraph : IWeighted
     public float Height => LayoutScale.ToFloat(ScaledHeight);
     
     
-    public static Paragraph Empty => new();
-    
     public static Paragraph Build(
         float width,
         in SourceRef paragraph,
         Locale? locale)
     {
-        var p = new Paragraph();
-        p.Init(width, paragraph, locale);
-        return p;
+        var result = new Paragraph(paragraph.Length);
+        result.Update(width, paragraph, 0, locale);
+        return result;
     }
-    
-    private void Init(
-        float width,
-        in SourceRef paragraph,
-        Locale? locale) 
-        => Update(width, paragraph, 0, locale);
 
     public void Update(
         float lineWidth,
@@ -116,15 +105,6 @@ public class Paragraph : IWeighted
     public (int LineIndex, int InLineIndex, int TopScaledY) FindLineLocationWithIndex(int charIndex)
         => Layout.FindLineWithIndex(charIndex);
 
-    public VisualGlyphEnumerator GetEnumerator() => new(Layout.LinesAsSpan, Layout.GlyphsAsSpan);
-
-    /// <summary>
-    /// Returns a glyph enumerator starting at <paramref name="baseScaledY"/> in
-    /// <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) units.
-    /// </summary>
-    public VisualGlyphEnumerator GetEnumerator(int baseScaledY)
-        => new(Layout.LinesAsSpan, Layout.GlyphsAsSpan, baseScaledY);
-
     public VisualLine FindLineWithHeight(float y)
     {
         // Reject NaN and out-of-range values before scaling; raw (int)(y * scale) truncation
@@ -160,83 +140,5 @@ public class Paragraph : IWeighted
             charIndex - inLineIndex,
             rawTopY,
             LayoutScale.Factor);
-    }
-    
-    
-    public ref struct VisualGlyphEnumerator
-    {
-        private int _y;
-        
-        private int _lineIndex = 0;
-        private int _glyphIndex = -1;
-        private readonly ReadOnlySpan<Line> _lines;
-        private readonly ReadOnlySpan<LineGlyph> _glyphs;
-
-        
-        private ref readonly Line CurrentLine => ref _lines[_lineIndex];
-        private LineGlyph CurrentGlyph => _glyphs[CurrentLine.GlyphStart + _glyphIndex];
-        
-        public VisualGlyph Current => GetCurrentValue();
-        
-        
-        public VisualGlyphEnumerator(ReadOnlySpan<Line> lines, ReadOnlySpan<LineGlyph> glyphs, int baseScaledY = 0)
-        {
-            _lines = lines;
-            _glyphs = glyphs;
-            _lineIndex = 0;
-            _glyphIndex = -1;
-            _y = baseScaledY + (_lines.Length > 0 ? _lines[_lineIndex].AboveBaseline : 0);
-        }
-
-        public VisualGlyphEnumerator GetEnumerator() => this;
-
-        
-        public bool MoveNext()
-        {
-            while (_lineIndex < _lines.Length)
-            {
-                if (_glyphIndex == -1)
-                    ValidateCurrentLineGlyphRange();
-
-                _glyphIndex++;
-                if (_glyphIndex < CurrentLine.GlyphLength)
-                    return true;
-
-                if (_lineIndex + 1 >= _lines.Length)
-                    return false;
-
-                _y += CurrentLine.BelowBaseline;
-                _lineIndex++;
-                _y += CurrentLine.AboveBaseline;
-                _glyphIndex = -1;
-            }
-
-            return false;
-        }
-
-        private void ValidateCurrentLineGlyphRange()
-        {
-            ref readonly var line = ref CurrentLine;
-            AssertException.ThrowIf(
-                (uint)line.GlyphStart > (uint)_glyphs.Length ||
-                (uint)line.GlyphLength > (uint)(_glyphs.Length - line.GlyphStart),
-                "Line glyph range exceeds glyph buffer bounds.");
-        }
-
-        private VisualGlyph GetCurrentValue()
-        {
-            if ((uint)_lineIndex >= (uint)_lines.Length || (uint)_glyphIndex >= (uint)CurrentLine.GlyphLength)
-                throw new InvalidOperationException("Enumerator is not positioned on a valid element.");
-
-            const float scale = LayoutScale.Factor;
-            var (id, cluster, x, xOffset, yOffset) = CurrentGlyph;
-            return new VisualGlyph(
-                id,
-                x / scale,
-                _y / scale,
-                xOffset / scale,
-                yOffset / scale
-            );
-        }
     }
 }

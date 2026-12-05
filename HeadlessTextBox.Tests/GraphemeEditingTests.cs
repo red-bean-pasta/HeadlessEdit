@@ -408,7 +408,11 @@ public class GraphemeEditingTests
         var markDoc = Document.Build(400f, new SourceBuffer("ae\u0301b", new FormatTree(new FormatPiece(DefaultFormat, 4))), locale);
         var shortBuffer = new SourceBuffer("hi", new FormatTree(new FormatPiece(DefaultFormat, 2)));
         Assert.Throws<ArgumentOutOfRangeException>("storage", () =>
-            VisualGlyphQuery.GetIndexAt(markDoc, shortBuffer, locale, 5f, 5f));
+        {
+            using var lines = markDoc.EnumerateLines(0, 0);
+            Assert.True(lines.MoveNext());
+            VisualGlyphQuery.GetIndexAt(lines.Current, shortBuffer, locale, 5f);
+        });
     }
 
     [Fact]

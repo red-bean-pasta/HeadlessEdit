@@ -177,9 +177,9 @@ public class BufferAndPruningTests
         var f2 = new TestMeasurableFormat(14f);
         var storage = new SourceBuffer();
         var document = Document.Build(400f, storage);
-        storage.TextInserted += (start, len) => document = document.Insert(start, len, storage, 400f, null);
-        storage.TextRemoved += (start, len) => document = document.Remove(start, len, storage, 400f, null);
-        storage.FormatChanged += (start, len) => document = document.UpdateFormat(start, len, storage, 400f, null);
+        storage.TextInserted += document.Insert;
+        storage.TextRemoved += document.Remove;
+        storage.FormatChanged += document.UpdateFormat;
         var manager = new RecordManager(3);
 
         // Exceed 8,192 TextRefBuffer & FormatBuffer entries to force multi-chunk pruning.
@@ -502,7 +502,7 @@ public class BufferAndPruningTests
                 new FormatPiece[] { new(f1, 1) },
                 forceNewRecord: b == 0);
             storage.Remove(pos, 1);
-            document = document.Remove(pos, 1, storage, 400f, null);
+            document.Remove(pos, 1);
         }
 
         var expectedAfterBackspace = expectedBeforeBackspace[..^3];
@@ -759,7 +759,7 @@ public class BufferAndPruningTests
         box.Buffer.Insert("d".AsSpan(), f2);
         box.Buffer.Insert("\n".AsSpan(), f1);
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
-        Assert.Equal(40f, box.MeasureContentHeight());
+        Assert.Equal(40f, box.MeasureVisibleContentHeight());
 
         // Single-char Delete at index 0 ('a', f1) and Backspace at index 3 ('d', f2).
         box.Buffer.UpdateCaret(0, 0, toLeft: false);
@@ -779,7 +779,7 @@ public class BufferAndPruningTests
         box.Buffer.Undo(); // restores 'a'
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
         Assert.Equal(10f, box.GetVisibleCharRect(0).Width);
-        Assert.Equal(40f, box.MeasureContentHeight());
+        Assert.Equal(40f, box.MeasureVisibleContentHeight());
 
         // 1-char forward selection via Delete and 1-char backward selection via Backspace.
         box.Buffer.UpdateCaret(1, 1, toLeft: false); // selects 'b' forward
@@ -801,7 +801,7 @@ public class BufferAndPruningTests
         box.Buffer.UpdateCaret(1, 4, toLeft: false); // selects "bcd\n"
         box.Buffer.Backspace();
         Assert.Equal("a", TextSerializer.Serialize(box.Content));
-        Assert.Equal(20f, box.MeasureContentHeight());
+        Assert.Equal(20f, box.MeasureVisibleContentHeight());
 
         box.Buffer.Undo();
         Assert.Equal("abcd\n", TextSerializer.Serialize(box.Content));
@@ -809,11 +809,11 @@ public class BufferAndPruningTests
         Assert.Equal(15f, box.GetVisibleCharRect(1).Width);
         Assert.Equal(10f, box.GetVisibleCharRect(2).Width);
         Assert.Equal(15f, box.GetVisibleCharRect(3).Width);
-        Assert.Equal(40f, box.MeasureContentHeight());
+        Assert.Equal(40f, box.MeasureVisibleContentHeight());
 
         box.Buffer.Redo();
         Assert.Equal("a", TextSerializer.Serialize(box.Content));
-        Assert.Equal(20f, box.MeasureContentHeight());
+        Assert.Equal(20f, box.MeasureVisibleContentHeight());
 
         // Multi-ref alternating-format RecordManager undo/redo exercises skipFormat in UndoRedoHelper.InsertRefsWithFormats.
         var buffer = new SourceBuffer();
