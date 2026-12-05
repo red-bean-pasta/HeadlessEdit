@@ -84,7 +84,7 @@ public class LayoutBenchmarks
             TextWrapping.Wrap,
             maxWidth: LayoutWidth);
 
-        var headlessHeight = MeasureLayoutHeight(Document.Build(LayoutWidth, _fontSourceBuffer, _locale));
+        var headlessHeight = MeasureLayoutHeight(new Document(LayoutWidth, _fontSourceBuffer, _locale));
         if (headlessHeight <= 0f)
             throw new InvalidOperationException("HeadlessTextBox produced non-positive layout height.");
         if (_rtkTextBlock.MeasuredHeight <= 0f)
@@ -116,14 +116,14 @@ public class LayoutBenchmarks
     [Benchmark(Baseline = true)]
     public float HeadlessTextBox_HarfBuzz_ColdLayout()
     {
-        var doc = Document.Build(LayoutWidth, _fontSourceBuffer, _locale);
+        var doc = new Document(LayoutWidth, _fontSourceBuffer, _locale);
         return MeasureLayoutHeight(doc);
     }
 
     [Benchmark]
     public float HeadlessTextBox_Measurable_ColdLayout()
     {
-        var doc = Document.Build(LayoutWidth, _measurableSourceBuffer, _locale);
+        var doc = new Document(LayoutWidth, _measurableSourceBuffer, _locale);
         return MeasureLayoutHeight(doc);
     }
 

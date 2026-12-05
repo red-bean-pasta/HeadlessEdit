@@ -16,7 +16,7 @@ public class DocumentLayoutTests
     [Fact]
     public void EnumerateLines_UsesTheContainingLineAsOriginAcrossWrapsAndParagraphs()
     {
-        var document = Document.Build(20f, CreateSource("abcd\nEFGH\nij\nkl"));
+        var document = new Document(20f, CreateSource("abcd\nEFGH\nij\nkl"));
 
         Assert.Equal(new[] { (7, 0f), (10, 20f) }, ReadLines(document, 8, 40));
         Assert.Equal(new[] { (2, -40f), (5, -20f), (7, 0f), (10, 20f) }, ReadLines(document, 8, 40, 40));
@@ -33,7 +33,7 @@ public class DocumentLayoutTests
     [InlineData("a\r\n", 3, 20f)]
     public void EnumerateLines_FindsTheLineAtEndOfDocument(string text, int start, float height)
     {
-        var document = Document.Build(100f, CreateSource(text));
+        var document = new Document(100f, CreateSource(text));
 
         using var lines = document.EnumerateLines(text.Length, double.MaxValue);
         Assert.True(lines.MoveNext());
@@ -49,7 +49,7 @@ public class DocumentLayoutTests
     [InlineData(double.PositiveInfinity)]
     public void EnumerateLines_RejectsInvalidHeights(double height)
     {
-        var document = Document.Build(100f, CreateSource("a"));
+        var document = new Document(100f, CreateSource("a"));
 
         Assert.Throws<ArgumentOutOfRangeException>("heightBelow", () =>
         {
@@ -65,7 +65,7 @@ public class DocumentLayoutTests
     [Fact]
     public void EnumerateLines_RejectsInvalidIndicesAndNullDocument()
     {
-        var document = Document.Build(100f, CreateSource("a"));
+        var document = new Document(100f, CreateSource("a"));
 
         Assert.Throws<ArgumentOutOfRangeException>("charIndex", () =>
         {
@@ -84,7 +84,7 @@ public class DocumentLayoutTests
     [Fact]
     public void EnumerateLines_LaysOutOnlyParagraphsReachedAndReflowsAfterWidthOrLocaleChanges()
     {
-        var document = Document.Build(100f, CreateSource("abcd\nEFGH\nij\nkl\nmn"));
+        var document = new Document(100f, CreateSource("abcd\nEFGH\nij\nkl\nmn"));
         var first = WeightedAvl.Find(document.Root, 0).Value;
         var previous = WeightedAvl.Find(document.Root, 5).Value;
         var anchor = WeightedAvl.Find(document.Root, 10).Value;
@@ -127,16 +127,16 @@ public class DocumentLayoutTests
     }
 
     [Fact]
-    public void Build_RejectsNonPositiveCacheCapacity()
+    public void Constructor_RejectsNonPositiveCacheCapacity()
         => Assert.Throws<ArgumentOutOfRangeException>("maxCachedParagraphs",
-            () => Document.Build(100f, CreateSource("a"), maxCachedParagraphs: 0));
+            () => new Document(100f, CreateSource("a"), maxCachedParagraphs: 0));
 
     [Fact]
     public void EnumerateLines_RetainsOneLayoutDuringALongWalkAboveAndBelowTheAnchor()
     {
         const int paragraphCount = 100;
         var source = CreateSource(string.Join("\n", Enumerable.Repeat("a", paragraphCount)));
-        var document = Document.Build(100f, source, maxCachedParagraphs: 1);
+        var document = new Document(100f, source, maxCachedParagraphs: 1);
         var paragraphs = Enumerable.Range(0, paragraphCount)
             .Select(i => WeightedAvl.Find(document.Root, i * 2).Value).ToArray();
 
@@ -154,7 +154,7 @@ public class DocumentLayoutTests
     [Fact]
     public void EnumerateLines_RefreshesTheLayoutOnAHit()
     {
-        var document = Document.Build(100f, CreateSource("aa\nbb\ncc"), maxCachedParagraphs: 2);
+        var document = new Document(100f, CreateSource("aa\nbb\ncc"), maxCachedParagraphs: 2);
         var first = WeightedAvl.Find(document.Root, 0).Value;
         var second = WeightedAvl.Find(document.Root, 3).Value;
         var third = WeightedAvl.Find(document.Root, 6).Value;
@@ -169,31 +169,47 @@ public class DocumentLayoutTests
         Assert.True(third.HasLayout);
     }
 
-    [Fact]
-    public void EnumerateLines_ResumesAfterAnotherQueryEvictsItsCurrentParagraph()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EnumerateLines_ThrowsWhenItsCurrentLayoutIsCleared(bool changeWidth, bool advance)
     {
-        var document = Document.Build(20f, CreateSource("xx\nabcd\nZZ"), maxCachedParagraphs: 1);
+        var document = new Document(20f, CreateSource("xx\nabcd\nZZ"), maxCachedParagraphs: 1);
         using var lines = document.EnumerateLines(3, double.MaxValue);
         Assert.True(lines.MoveNext());
         var firstLine = lines.Current;
 
-        ReadLines(document, 0, 0);
-        Assert.Equal((uint)'a', firstLine.Glyphs[0].Id);
-        Assert.Equal(3, lines.Current.StartIndex);
+        if (changeWidth)
+            document.Width = 40f;
+        else
+            ReadLines(document, 0, 0);
 
-        ReadLines(document, 8, 0);
-        Assert.True(lines.MoveNext());
-        Assert.Equal((5, 20f), (lines.Current.StartIndex, lines.Current.TopY));
-        Assert.True(lines.MoveNext());
-        Assert.Equal((8, 40f), (lines.Current.StartIndex, lines.Current.TopY));
-        Assert.False(lines.MoveNext());
+        // The ref struct cannot be captured in an Assert.Throws delegate.
+        InvalidOperationException? failure = null;
+        try
+        {
+            if (advance)
+                lines.MoveNext();
+            else
+                _ = lines.Current;
+        }
+        catch (InvalidOperationException exception)
+        {
+            failure = exception;
+        }
+
+        Assert.NotNull(failure);
+        Assert.Equal(3, firstLine.StartIndex);
+        Assert.Equal((uint)'a', firstLine.Glyphs[0].Id);
     }
 
     [Fact]
     public void Remove_WhenParagraphsMerge_ReleasesTheRemovedCacheEntry()
     {
         var source = CreateSource("aa\nbb\ncc\ndd");
-        var document = Document.Build(100f, source, maxCachedParagraphs: 3);
+        var document = new Document(100f, source, maxCachedParagraphs: 3);
         var removed = WeightedAvl.Find(document.Root, 0).Value;
         var third = WeightedAvl.Find(document.Root, 6).Value;
         var fourth = WeightedAvl.Find(document.Root, 9).Value;
@@ -213,7 +229,7 @@ public class DocumentLayoutTests
     public void Insert_SegmentsTextAcrossSourceBufferChunksAndNewlines()
     {
         var source = CreateSource("AB");
-        var document = Document.Build(float.MaxValue, source);
+        var document = new Document(float.MaxValue, source);
         Assert.Equal(new[] { (0, 0f) }, ReadLines(document, 0, double.MaxValue));
 
         var withoutNewline = new string('x', 70_000);
@@ -234,7 +250,7 @@ public class DocumentLayoutTests
     {
         const string text = "AA\nBB\nCC\n";
         var source = CreateSource(text);
-        var document = Document.Build(300f, source);
+        var document = new Document(300f, source);
         Assert.Equal(new[] { (0, 0f), (3, 20f), (6, 40f), (9, 60f) }, ReadLines(document, 0, double.MaxValue));
 
         var tall = new TestMeasurableFormat(ascender: 24f, descender: -6f, lineGap: 0f);

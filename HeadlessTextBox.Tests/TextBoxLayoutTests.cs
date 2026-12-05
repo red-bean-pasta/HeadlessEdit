@@ -831,7 +831,7 @@ public class TextBoxLayoutTests
             Assert.Throws<ArgumentOutOfRangeException>("width", () => new TextBox(0f, 0f, invalid, 100f, "AB", tree));
             Assert.Throws<ArgumentOutOfRangeException>("height", () => new TextBox(0f, 0f, 100f, invalid));
             Assert.Throws<ArgumentOutOfRangeException>("height", () => new TextBox(0f, 0f, 100f, invalid, "AB", tree));
-            Assert.Throws<ArgumentOutOfRangeException>("width", () => Document.Build(invalid, new SourceBuffer("AB", tree)));
+            Assert.Throws<ArgumentOutOfRangeException>("width", () => new Document(invalid, new SourceBuffer("AB", tree)));
         }
 
         foreach (var nonFinite in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
@@ -840,7 +840,7 @@ public class TextBoxLayoutTests
             Assert.Throws<ArgumentOutOfRangeException>("y", () => new TextBox(0f, nonFinite, 100f, 100f));
         }
 
-        Assert.Throws<ArgumentNullException>("doc", () => Document.Build(100f, null!));
+        Assert.Throws<ArgumentNullException>("doc", () => new Document(100f, null!));
 
         var box = new TextBox(0f, 0f, 100f, 50f, "AB", tree);
         foreach (var invalid in invalidFloats)

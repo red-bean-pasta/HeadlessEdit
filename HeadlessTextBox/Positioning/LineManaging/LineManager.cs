@@ -17,7 +17,6 @@ public class LineManager
     public int LastLineWidth => LastLine.Width;
     public int LastLineGlyphCount => LastLine.GlyphLength;
     public IReadOnlyList<Line> Lines => _lines;
-    public ReadOnlySpan<Line> LinesAsSpan => CollectionsMarshal.AsSpan(_lines);
     public IReadOnlyList<LineGlyph> Glyphs => _glyphs;
     public ReadOnlySpan<LineGlyph> GlyphsAsSpan => CollectionsMarshal.AsSpan(_glyphs);
 

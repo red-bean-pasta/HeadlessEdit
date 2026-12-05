@@ -69,7 +69,7 @@ public class TextBox
 
         _storage = new SourceBuffer(text, format);
         Buffer = new TextManager(_storage, undoStackSize, locale);
-        _document = Document.Build(width, _storage, Buffer.Locale);
+        _document = new Document(width, _storage, Buffer.Locale);
 
         _storage.TextInserted += OnTextInserted;
         _storage.TextRemoved += OnTextRemoved;

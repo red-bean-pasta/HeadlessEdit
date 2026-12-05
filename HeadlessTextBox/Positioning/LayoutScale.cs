@@ -13,18 +13,12 @@ public static class LayoutScale
     public const int Factor = 64;
 
     /// <summary>
-    /// Converts a scaled integer coordinate in <see cref="Factor"/> (<c>1/64</c> pixel) units to <see langword="float"/> pixels.
-    /// </summary>
-    public static float ToFloat(int scaled) => (float)scaled / Factor;
-
-    /// <summary>
     /// Converts a non-negative pixel coordinate into scaled integer units (<c>1/64</c> pixel) using floor
     /// (matching half-open <c>[top, bottom)</c> line intervals) and caps at <paramref name="maxScaled"/>.
     /// </summary>
     /// <remarks>
     /// Computing in <see langword="double"/> and comparing before casting avoids <see langword="int"/>
-    /// overflow on large spans (e.g. <see cref="float.MaxValue"/> / <see cref="float.PositiveInfinity"/>)
-    /// and absorbs IEEE-754 upward rounding of <see cref="ToFloat"/> above 2^24 scaled units.
+    /// overflow on large spans (e.g. <see cref="float.MaxValue"/> / <see cref="float.PositiveInfinity"/>).
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     /// Thrown when <paramref name="value"/> is negative or <see cref="double.NaN"/>, or when <paramref name="maxScaled"/> is negative.

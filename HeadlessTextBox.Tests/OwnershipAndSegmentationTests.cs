@@ -95,7 +95,7 @@ public class OwnershipAndSegmentationTests
         foreach (var (initial, start, length) in cases)
         {
             var buffer = new SourceBuffer(initial, new FormatTree(new FormatPiece(DefaultFormat, initial.Length)));
-            var doc = Document.Build(50f, buffer);
+            var doc = new Document(50f, buffer);
 
             doc.Remove(0, 0);
             Assert.Equal(initial.Length, doc.Length);
@@ -108,7 +108,7 @@ public class OwnershipAndSegmentationTests
             doc.Remove(start, length);
 
             var expectedText = TextSerializer.Serialize(buffer);
-            var fresh = Document.Build(
+            var fresh = new Document(
                 50f,
                 new SourceBuffer(expectedText, expectedText.Length == 0
                     ? FormatTree.Empty
@@ -131,7 +131,7 @@ public class OwnershipAndSegmentationTests
 
         // Fail loudly on invalid bounds or drifted SourceBuffer length.
         var checkBuffer = new SourceBuffer("abc", new FormatTree(new FormatPiece(DefaultFormat, 3)));
-        var checkDoc = Document.Build(100f, checkBuffer);
+        var checkDoc = new Document(100f, checkBuffer);
         Assert.Throws<ArgumentOutOfRangeException>("start", () => checkDoc.Remove(-1, 1));
         Assert.Throws<ArgumentOutOfRangeException>("length", () => checkDoc.Remove(1, 3));
         Assert.Throws<Utils.AssertException.AssertFailedException>(() => checkDoc.Remove(0, 1));

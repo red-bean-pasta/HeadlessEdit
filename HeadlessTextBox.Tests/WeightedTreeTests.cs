@@ -836,7 +836,7 @@ public class DocumentBoundsRegressionTests
 
         var initialText = string.Join('\n', Enumerable.Range(0, 12).Select(i => $"P{i:D2}"));
         var buffer = new SourceBuffer(initialText, new FormatTree(new FormatPiece(DefaultFormat, initialText.Length)));
-        var doc = Document.Build(200f, buffer);
+        var doc = new Document(200f, buffer);
 
         WeightedTreeTests.AssertAvlBalanced(doc.Root, (paragraph, left, right) =>
             new LengthSummary(paragraph.Length + left.Length + right.Length));

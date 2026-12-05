@@ -176,7 +176,7 @@ public class BufferAndPruningTests
         var f1 = new TestMeasurableFormat(10f);
         var f2 = new TestMeasurableFormat(14f);
         var storage = new SourceBuffer();
-        var document = Document.Build(400f, storage);
+        var document = new Document(400f, storage);
         storage.TextInserted += document.Insert;
         storage.TextRemoved += document.Remove;
         storage.FormatChanged += document.UpdateFormat;
@@ -488,7 +488,7 @@ public class BufferAndPruningTests
         }
 
         var expectedBeforeBackspace = TextSerializer.Serialize(storage);
-        var document = Document.Build(400f, storage);
+        var document = new Document(400f, storage);
 
         for (var b = 0; b < 3; b++)
         {

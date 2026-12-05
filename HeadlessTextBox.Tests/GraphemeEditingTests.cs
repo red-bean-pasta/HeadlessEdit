@@ -405,7 +405,7 @@ public class GraphemeEditingTests
         Assert.Equal(lastLineStart + 5, chunkBox.GetIndexAt((lastLineStart + 4) * 10f + 1f, 5f)); // right half
 
         // 6. Mismatched SourceBuffer bounds fail loudly.
-        var markDoc = Document.Build(400f, new SourceBuffer("ae\u0301b", new FormatTree(new FormatPiece(DefaultFormat, 4))), locale);
+        var markDoc = new Document(400f, new SourceBuffer("ae\u0301b", new FormatTree(new FormatPiece(DefaultFormat, 4))), locale);
         var shortBuffer = new SourceBuffer("hi", new FormatTree(new FormatPiece(DefaultFormat, 2)));
         Assert.Throws<ArgumentOutOfRangeException>("storage", () =>
         {

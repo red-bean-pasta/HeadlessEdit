@@ -576,7 +576,7 @@ public class TextFormattingTests
 
         var locale = new Locale("en_US");
         var layoutSource = new SourceBuffer("Hello", new FormatTree(new FormatPiece(DefaultFormat, 5)));
-        var doc = Document.Build(300f, layoutSource, locale);
+        var doc = new Document(300f, layoutSource, locale);
         Assert.Throws<ArgumentOutOfRangeException>("start", () => doc.UpdateFormat(-1, 1));
         Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(doc.Length, 1));
         Assert.Throws<ArgumentOutOfRangeException>("length", () => doc.UpdateFormat(2, int.MaxValue));

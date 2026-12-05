@@ -43,18 +43,6 @@ public class Paragraph : IWeighted
     /// Total height of the paragraph in <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) fixed-point units.
     /// </summary>
     public int ScaledHeight => Layout.Height;
-    public float Height => LayoutScale.ToFloat(ScaledHeight);
-    
-    
-    public static Paragraph Build(
-        float width,
-        in SourceRef paragraph,
-        Locale? locale)
-    {
-        var result = new Paragraph(paragraph.Length);
-        result.Update(width, paragraph, 0, locale);
-        return result;
-    }
 
     public void Update(
         float lineWidth,
@@ -105,40 +93,6 @@ public class Paragraph : IWeighted
     public (int LineIndex, int InLineIndex, int TopScaledY) FindLineLocationWithIndex(int charIndex)
         => Layout.FindLineWithIndex(charIndex);
 
-    public VisualLine FindLineWithHeight(float y)
-    {
-        // Reject NaN and out-of-range values before scaling; raw (int)(y * scale) truncation
-        // would otherwise silently accept (-1/64, 0) and (Height, Height + 1/64).
-        if (!(y >= 0f && y <= Height))
-            throw new ArgumentOutOfRangeException(nameof(y));
-
-        return FindLineWithScaledHeight(LayoutScale.ToScaledClamped(y, ScaledHeight));
-    }
-
-    /// <summary>
-    /// Finds the line at <paramref name="scaledY"/>, where <paramref name="scaledY"/> is in
-    /// <see cref="LayoutScale.Factor"/> (<c>1/64</c> pixel) units.
-    /// </summary>
-    public VisualLine FindLineWithScaledHeight(int scaledY)
-    {
-        var (lineIndex, startIndex, rawTopY) = FindLineLocationWithHeight(scaledY);
-        return new VisualLine(
-            Layout.GetLine(lineIndex),
-            startIndex,
-            rawTopY,
-            LayoutScale.Factor);
-    }
-
     public (int LineIndex, int StartCharIndex, int TopScaledY) FindLineLocationWithHeight(int scaledY)
         => Layout.FindLineWithHeight(scaledY);
-
-    public VisualLine FindLineWithIndex(int charIndex)
-    {
-        var (lineIndex, inLineIndex, rawTopY) = Layout.FindLineWithIndex(charIndex);
-        return new VisualLine(
-            Layout.GetLine(lineIndex),
-            charIndex - inLineIndex,
-            rawTopY,
-            LayoutScale.Factor);
-    }
 }
