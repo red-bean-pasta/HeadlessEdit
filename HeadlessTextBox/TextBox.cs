@@ -11,8 +11,8 @@ namespace HeadlessTextBox;
 
 /// <summary>
 /// Owns viewport geometry, text storage (<see cref="SourceBuffer"/>), editing state (<see cref="TextManager"/>),
-/// and layout tree (<see cref="Document"/>), synchronizing layout with primitive storage mutations and clamping
-/// scroll after each editing transaction.
+/// and layout tree (<see cref="Document"/>), keeping paragraph boundaries in sync with storage mutations
+/// and clamping the viewport on demand after edits and resizes.
 /// </summary>
 public class TextBox
 {
@@ -23,6 +23,7 @@ public class TextBox
     private readonly Document _document;
     
     private ViewportAnchor _viewportAnchor;
+    private bool _viewportAnchorDirty;
 
     public float X { get; private set; }
     public float Y { get; private set; }
@@ -96,12 +97,17 @@ public class TextBox
         if (change.InsertedText is { } inserted && index >= inserted.Start)
             index += inserted.Length;
 
-        SetViewportTop(new(index, _viewportAnchor.OffsetInLine));
+        // Keep tracking the character across edits without shaping intermediate viewport layouts.
+        _viewportAnchor = new(index, _viewportAnchor.OffsetInLine);
+        _viewportAnchorDirty = true;
     }
 
 
     public TextBoxGlyphEnumerable EnumerateInScope()
-        => new(_document, _viewportAnchor.CharIndex, _viewportAnchor.OffsetInLine, new(X, Y), Height);
+    {
+        var anchor = ResolveViewportAnchor();
+        return new(_document, anchor.CharIndex, anchor.OffsetInLine, new(X, Y), Height);
+    }
 
 
     public void ChangeSize(float newWidth, float newHeight)
@@ -109,9 +115,12 @@ public class TextBox
         FloatValidation.ThrowIfNegativeOrNotFinite(newWidth, nameof(newWidth));
         FloatValidation.ThrowIfNegativeOrNotFinite(newHeight, nameof(newHeight));
 
+        if (newWidth == Width && newHeight == Height)
+            return;
+
         _document.Width = newWidth;
         Height = newHeight;
-        SetViewportTop(_viewportAnchor);
+        _viewportAnchorDirty = true;
     }
 
     public void ChangePosition(float x, float y)
@@ -130,7 +139,15 @@ public class TextBox
         FloatValidation.ThrowIfNotFinite(offset, nameof(offset));
 
         if (offset != 0f)
-            SetViewportTop(_viewportAnchor, offset);
+            SetViewportTop(ResolveViewportAnchor(), offset);
+    }
+
+    private ViewportAnchor ResolveViewportAnchor()
+    {
+        if (_viewportAnchorDirty)
+            SetViewportTop(_viewportAnchor);
+
+        return _viewportAnchor;
     }
 
     private void SetViewportTop(ViewportAnchor anchor, double distance = 0)
@@ -171,6 +188,7 @@ public class TextBox
 
         // Fill the viewport from EOF, using preceding lines if needed.
         _viewportAnchor = endY < bottomY ? AnchorAtEnd(lastLineStart, lastLineHeight) : top;
+        _viewportAnchorDirty = false;
     }
 
     private ViewportAnchor AnchorAtEnd(int lastLineStart, double lastLineHeight)
@@ -205,8 +223,9 @@ public class TextBox
         FloatValidation.ThrowIfNotFinite(x, nameof(x));
         FloatValidation.ThrowIfNotFinite(y, nameof(y));
 
-        var targetY = (double)y - Y + _viewportAnchor.OffsetInLine;
-        var line = FindLineAt(_viewportAnchor.CharIndex, targetY);
+        var anchor = ResolveViewportAnchor();
+        var targetY = (double)y - Y + anchor.OffsetInLine;
+        var line = FindLineAt(anchor.CharIndex, targetY);
         return VisualGlyphQuery.GetIndexAt(line, _storage, Locale, x - X);
     }
 
@@ -259,7 +278,7 @@ public class TextBox
 
         if (Height > 0f)
         {
-            var anchor = _viewportAnchor;
+            var anchor = ResolveViewportAnchor();
             using var lines = _document.EnumerateLines(anchor.CharIndex, (double)anchor.OffsetInLine + Height);
             while (lines.MoveNext())
             {
@@ -289,6 +308,7 @@ public class TextBox
     public TextBoxSelectionRectEnumerable GetSelectionRects(int start, int length)
     {
         WeightedTreeBounds.ValidateRange(start, length, _document.Length, nameof(start), nameof(length));
-        return new(_document, _viewportAnchor.CharIndex, _viewportAnchor.OffsetInLine, new(X, Y), Height, new(start, length));
+        var anchor = ResolveViewportAnchor();
+        return new(_document, anchor.CharIndex, anchor.OffsetInLine, new(X, Y), Height, new(start, length));
     }
 }

@@ -77,12 +77,13 @@ public class IncrementalEditingBenchmarks
     }
 
     [Benchmark(Baseline = true)]
-    public int HeadlessTextBox_IncrementalTypeAndBackspace()
+    public float HeadlessTextBox_IncrementalTypeAndBackspace()
     {
         _textBox.Buffer.UpdateCaret(_midCaretPos, 0, toLeft: false, snapToGrapheme: false);
         _textBox.Buffer.InsertInherit('a', _font16);
+        var checksum = HeadlessTextBox_ViewportEnumerateGlyphs();
         _textBox.Buffer.Backspace();
-        return _textBox.Content.Length;
+        return checksum + HeadlessTextBox_ViewportEnumerateGlyphs();
     }
 
     [Benchmark]
@@ -115,24 +116,39 @@ public class IncrementalEditingBenchmarks
     }
 
     [Benchmark]
-    public int HeadlessTextBox_SplitAndMergeParagraph()
+    public float HeadlessTextBox_SplitAndMergeParagraph()
     {
         _textBox.Buffer.UpdateCaret(_midCaretPos, 0, toLeft: false, snapToGrapheme: false);
         _textBox.Buffer.InsertInherit('\n', _font16);
+        var checksum = HeadlessTextBox_ViewportEnumerateGlyphs();
         _textBox.Buffer.Backspace();
-        return _textBox.Content.Length;
+        return checksum + HeadlessTextBox_ViewportEnumerateGlyphs();
     }
 
     [Benchmark]
-    public int HeadlessTextBox_ToggleFormat_SingleParagraph()
+    public float HeadlessTextBox_ToggleFormat_SingleParagraph()
     {
         _textBox.Buffer.Format(_midCaretPos, _formatSpanLength, _font20);
+        var checksum = HeadlessTextBox_ViewportEnumerateGlyphs();
         _textBox.Buffer.Format(_midCaretPos, _formatSpanLength, _font16);
-        return _textBox.Content.Length;
+        return checksum + HeadlessTextBox_ViewportEnumerateGlyphs();
     }
 
     [Benchmark]
     public int HeadlessTextBox_UndoRedo_10Edits()
+    {
+        UndoRedoBurst();
+        return _textBox.Content.Length;
+    }
+
+    [Benchmark]
+    public float HeadlessTextBox_UndoRedo_10Edits_AndEnumerateViewport()
+    {
+        UndoRedoBurst();
+        return HeadlessTextBox_ViewportEnumerateGlyphs();
+    }
+
+    private void UndoRedoBurst()
     {
         _textBox.Buffer.UpdateCaret(_midCaretPos, 0, toLeft: false, snapToGrapheme: false);
         for (var i = 0; i < UndoBurstCount; i++)
@@ -143,7 +159,6 @@ public class IncrementalEditingBenchmarks
             _textBox.Buffer.Redo();
         for (var i = 0; i < UndoBurstCount; i++)
             _textBox.Buffer.Undo();
-        return _textBox.Content.Length;
     }
 
     [Benchmark]

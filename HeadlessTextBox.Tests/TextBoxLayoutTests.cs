@@ -207,6 +207,39 @@ public class TextBoxLayoutTests
     }
 
     [Fact]
+    public void ChangeSize_BurstDefersLayoutUntilReadAndClampsToEnd()
+    {
+        const string text = "ab\ncd\nef";
+        var format = new CountingMeasurableFormat();
+        var box = new TextBox(0, 0, 10, 40, text, new FormatTree(new FormatPiece(format, text.Length)));
+        box.ScrollToCharacter(6);
+        Assert.Equal(6, box.GetIndexAt(0, 0));
+        var glyphRequests = format.GlyphRequests;
+
+        box.ChangeSize(20, 20);
+        box.ChangeSize(100, 40);
+
+        Assert.Equal(glyphRequests, format.GlyphRequests);
+        Assert.Equal(3, box.GetIndexAt(0, 0));
+        Assert.Equal(20f, box.GetVisibleCharRect(6).Y);
+        Assert.True(format.GlyphRequests > glyphRequests);
+    }
+
+    [Fact]
+    public void ChangeSize_SameDimensionsDoesNotScheduleViewportLayout()
+    {
+        const string text = "abc\ndef";
+        var format = new CountingMeasurableFormat();
+        var box = new TextBox(0, 0, 100, 40, text, new FormatTree(new FormatPiece(format, text.Length)));
+
+        box.ChangeSize(box.Width, box.Height);
+
+        Assert.Equal(0, format.GlyphRequests);
+        Assert.Equal(0, box.GetIndexAt(0, 0));
+        Assert.Equal(3, format.GlyphRequests); // The hit test only needs the first paragraph.
+    }
+
+    [Fact]
     public void ChangeSize_WhenEarlierParagraphsRewrap_PreservesAnchoredLine()
     {
         const string text = "ABCD\nEFGH\nIJKL\nMNOP";
@@ -289,6 +322,7 @@ public class TextBoxLayoutTests
         box.Buffer.Format(3, 3, new TestMeasurableFormat(ascender: 3f, descender: -1f, lineGap: 0f));
         Assert.Equal(box.Y - 5f, box.GetVisibleCharRect(6).Y);
         Assert.Equal(6, box.GetIndexAt(box.X, box.Y));
+        Assert.False(box.TryGetCharRect(3, out _));
     }
 
     [Fact]
@@ -346,6 +380,68 @@ public class TextBoxLayoutTests
 
         Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
         Assert.Equal(box.Y - 5f, box.GetVisibleCharRect(3).Y);
+    }
+
+    [Theory]
+    [InlineData(nameof(TextBox.EnumerateInScope))]
+    [InlineData(nameof(TextBox.GetIndexAt))]
+    [InlineData(nameof(TextBox.TryGetCharRect))]
+    [InlineData(nameof(TextBox.GetSelectionRects))]
+    public void EditBurst_DefersLayoutAndClampsOnFirstViewportRead(string read)
+    {
+        const string text = "aa\nbb\ncc\ndd\nee";
+        var format = new CountingMeasurableFormat();
+        var box = new TextBox(0, 0, 100, 40, text, new FormatTree(new FormatPiece(format, text.Length)));
+        box.ScrollToCharacter(9);
+        var glyphRequests = format.GlyphRequests;
+
+        box.Buffer.UpdateCaret(7, 0, toLeft: false);
+        box.Buffer.Paste("x", format);
+        box.Buffer.Undo();
+        box.Buffer.Redo();
+        box.Buffer.Undo();
+        box.Buffer.UpdateCaret(8, text.Length - 8, toLeft: false);
+        box.Buffer.Delete();
+
+        Assert.Equal(8, box.Content.Length);
+        Assert.Equal(glyphRequests, format.GlyphRequests);
+
+        // After deleting the last two lines, the viewport starts at "bb" so it still ends at EOF.
+        switch (read)
+        {
+            case nameof(TextBox.EnumerateInScope):
+                Assert.True(TryGetFirstGlyph(box, out var glyph));
+                Assert.Equal((uint)'b', glyph.Id);
+                break;
+            case nameof(TextBox.GetIndexAt):
+                Assert.Equal(3, box.GetIndexAt(0, 0));
+                break;
+            case nameof(TextBox.TryGetCharRect):
+                Assert.True(box.TryGetCharRect(3, out var bounds));
+                Assert.Equal(0f, bounds.Y);
+                break;
+            case nameof(TextBox.GetSelectionRects):
+                Assert.Equal(0f, Assert.Single(CollectSelectionRects(box, 3, 1)).Y);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(read), read, null);
+        }
+
+        Assert.True(format.GlyphRequests > glyphRequests);
+    }
+
+    [Fact]
+    public void Scroll_AfterDeletingLastLines_ClampsBeforeApplyingOffset()
+    {
+        const string text = "aa\nbb\ncc\ndd\nee";
+        var box = CreateTextBox(text, height: 40f);
+        box.ScrollToCharacter(9);
+        box.Buffer.UpdateCaret(8, text.Length - 8, toLeft: false);
+        box.Buffer.Delete();
+
+        box.Scroll(-20f);
+
+        Assert.Equal(0, box.GetIndexAt(box.X, box.Y));
     }
 
     [Fact]
