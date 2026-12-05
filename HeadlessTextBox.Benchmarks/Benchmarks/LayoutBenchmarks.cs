@@ -15,6 +15,7 @@ namespace HeadlessTextBox.Benchmarks.Benchmarks;
 public class LayoutBenchmarks
 {
     private const float LayoutWidth = 600f;
+    private const float ViewportHeight = 400f;
     private const int HitTestCount = 100;
 
     [Params(1_000, 10_000, 50_000)]
@@ -61,7 +62,7 @@ public class LayoutBenchmarks
             0f,
             0f,
             LayoutWidth,
-            400f,
+            ViewportHeight,
             _text,
             CorpusGenerator.BuildUniformFormatTree(_text.Length, _fontFormat),
             undoStackSize: 16,
@@ -92,9 +93,13 @@ public class LayoutBenchmarks
         if (_avaloniaTextLayout.Height <= 0.0)
             throw new InvalidOperationException("Avalonia TextLayout produced non-positive layout height.");
 
+        // Pointer hit-testing targets the visible viewport; clamp Y to ViewportHeight so we
+        // measure in-view clicks rather than linear off-screen walks from the viewport anchor.
         var maxHitY = MathF.Min(
-            headlessHeight,
-            MathF.Min(_rtkTextBlock.MeasuredHeight, (float)_avaloniaTextLayout.Height));
+            ViewportHeight,
+            MathF.Min(
+                headlessHeight,
+                MathF.Min(_rtkTextBlock.MeasuredHeight, (float)_avaloniaTextLayout.Height)));
         var rng = new Random(777);
         _hitPoints = new Vector2[HitTestCount];
         for (var i = 0; i < HitTestCount; i++)
