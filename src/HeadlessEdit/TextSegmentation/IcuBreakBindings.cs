@@ -1,0 +1,146 @@
+using System.Runtime.InteropServices;
+using HeadlessEdit.Utils;
+using Icu;
+
+namespace HeadlessEdit.TextSegmentation;
+
+internal sealed unsafe class IcuBreakBindings
+{
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate IntPtr UbrkOpenDelegate(
+        int type,
+        [MarshalAs(UnmanagedType.LPStr)] string locale,
+        char* text,
+        int textLen,
+        out ErrorCode status);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate void UbrkSetTextDelegate(
+        IcuBreakIteratorHandle breakIterator,
+        char* text,
+        int textLength,
+        out ErrorCode errorCode);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate int UbrkFirstDelegate(IcuBreakIteratorHandle breakIterator);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate int UbrkNextDelegate(IcuBreakIteratorHandle breakIterator);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate int UbrkPrecedingDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate int UbrkFollowingDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate byte UbrkIsBoundaryDelegate(IcuBreakIteratorHandle breakIterator, int offset);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate int UbrkGetRuleStatusDelegate(IcuBreakIteratorHandle breakIterator);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate byte UHasBinaryPropertyDelegate(int codePoint, int property);
+
+    // ICU uchar.h: UProperty.UCHAR_TERMINAL_PUNCTUATION = 28 (stable ABI constant across ICU releases).
+    private const int UCharTerminalPunctuation = 28;
+
+    private static readonly object Sync = new();
+    private static volatile IcuBreakBindings? _cached;
+    private readonly UHasBinaryPropertyDelegate _hasBinaryProperty;
+
+    private IcuBreakBindings(
+        IntPtr libraryHandle,
+        object sessionToken,
+        UbrkOpenDelegate open,
+        UbrkSetTextDelegate setText,
+        UbrkFirstDelegate first,
+        UbrkNextDelegate next,
+        UbrkPrecedingDelegate preceding,
+        UbrkFollowingDelegate following,
+        UbrkIsBoundaryDelegate isBoundary,
+        UbrkGetRuleStatusDelegate getRuleStatus,
+        UHasBinaryPropertyDelegate hasBinaryProperty,
+        delegate* unmanaged[Cdecl]<IntPtr, void> closePtr)
+    {
+        LibraryHandle = libraryHandle;
+        SessionToken = sessionToken;
+        Open = open;
+        SetText = setText;
+        First = first;
+        Next = next;
+        Preceding = preceding;
+        Following = following;
+        IsBoundary = isBoundary;
+        GetRuleStatus = getRuleStatus;
+        _hasBinaryProperty = hasBinaryProperty;
+        ClosePtr = closePtr;
+    }
+
+    public IntPtr LibraryHandle { get; }
+    public object SessionToken { get; }
+    public UbrkOpenDelegate Open { get; }
+    public UbrkSetTextDelegate SetText { get; }
+    public UbrkFirstDelegate First { get; }
+    public UbrkNextDelegate Next { get; }
+    public UbrkPrecedingDelegate Preceding { get; }
+    public UbrkFollowingDelegate Following { get; }
+    public UbrkIsBoundaryDelegate IsBoundary { get; }
+    public UbrkGetRuleStatusDelegate GetRuleStatus { get; }
+    public delegate* unmanaged[Cdecl]<IntPtr, void> ClosePtr { get; }
+
+    public bool IsTerminalPunctuation(int codePoint)
+        => _hasBinaryProperty(codePoint, UCharTerminalPunctuation) != 0;
+
+    public static IcuBreakBindings GetCurrent()
+    {
+        var cached = _cached;
+        if (cached is not null && IcuHooks.IsSessionActive(cached.LibraryHandle, cached.SessionToken))
+            return cached;
+
+        lock (Sync)
+        {
+            cached = _cached;
+            if (cached is not null && IcuHooks.IsSessionActive(cached.LibraryHandle, cached.SessionToken))
+                return cached;
+
+            var (libraryHandle, sessionToken, version) = IcuHooks.GetActiveSessionWithVersion();
+            var open = Marshal.GetDelegateForFunctionPointer<UbrkOpenDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_open"));
+            var setText = Marshal.GetDelegateForFunctionPointer<UbrkSetTextDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_setText"));
+            var first = Marshal.GetDelegateForFunctionPointer<UbrkFirstDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_first"));
+            var next = Marshal.GetDelegateForFunctionPointer<UbrkNextDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_next"));
+            var preceding = Marshal.GetDelegateForFunctionPointer<UbrkPrecedingDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_preceding"));
+            var following = Marshal.GetDelegateForFunctionPointer<UbrkFollowingDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_following"));
+            var isBoundary = Marshal.GetDelegateForFunctionPointer<UbrkIsBoundaryDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_isBoundary"));
+            var getRuleStatus = Marshal.GetDelegateForFunctionPointer<UbrkGetRuleStatusDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_getRuleStatus"));
+            var hasBinaryProperty = Marshal.GetDelegateForFunctionPointer<UHasBinaryPropertyDelegate>(
+                IcuHooks.GetExportAddress(libraryHandle, version, "u_hasBinaryProperty"));
+            var closePtr = (delegate* unmanaged[Cdecl]<IntPtr, void>)
+                IcuHooks.GetExportAddress(libraryHandle, version, "ubrk_close");
+
+            var created = new IcuBreakBindings(
+                libraryHandle,
+                sessionToken,
+                open,
+                setText,
+                first,
+                next,
+                preceding,
+                following,
+                isBoundary,
+                getRuleStatus,
+                hasBinaryProperty,
+                closePtr);
+            _cached = created;
+            return created;
+        }
+    }
+}

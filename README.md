@@ -1,33 +1,78 @@
-# HeadlessTextBox
-A headless text box engine written in C#. It handles text storage, editing, positioning, rich text metadata, and undo/redo history, but **not** rendering. It expects a custom renderer on top, and is intended for projects such as game UI, terminal-like interfaces, custom editors, or other non-standard UI systems.
+# HeadlessEdit
+A headless text box engine written in C#. It handles text storage, editing, positioning, rich text metadata, viewport geometry, and undo/redo history, but **not rendering**. It expects a custom renderer on top, and is intended for projects such as game UI, terminal-like interfaces, custom editors, or other non-standard UI systems.
 
-## Status
-> This project has not been fully tested or debugged yet. Expect bugs, missing edge cases, and API changes.
+> **Development stage:** In Development · **Alpha** · Beta · Stable
+
+> **AI Involvement:** None · **Implementation** · Architecture · Vibe  
+> *Core foundation, APIs, and abstractions authored manually; AI assisted later with debugging, tests, and performance tuning.*
 
 
 ## Features
-- Text storage based on a piece table and weighted tree, allowing efficient indexing and editing
-- Position cache based on paragraphs as the invalidation unit, reducing repositioning work after edits
-- Rich text styling metadata
-- Word wrapping and line breaking based on the system ICU implementation
+- Text storage based on a **piece table** and **weighted AVL tree**, allowing $O(\log N)$ indexing and editing.
+- **Lazy, viewport-anchored** paragraph layout with deferred edit invalidation.
+- Bounded LRU paragraph cache.
+- **Rich text styling** metadata with formatting-aware glyph positioning.
+- **Word wrapping, line breaking, and grapheme-aware** editing based on system ICU.
 - Glyph positioning with support for:
-  - Common font types such as `.ttf` and `.otf`, using HarfBuzz
-  - Non-standard font types such as bitmap fonts, using manually provided metrics
-- Rich text formatting support in glyph positioning
-- Undo and redo support
-- Storage tree compaction without destroying undo/redo history
-- Serialization for text and rich text formatting
-- Low-allocation implementation
+  - Common font types such as `.ttf` and `.otf`, using HarfBuzz.
+  - **Non-standard font types** such as bitmap fonts, using manually provided metrics.
+- Viewport-relative hit-testing, selection rectangle queries, and scrolling.
+- **Undo and redo** support with edit coalescing.
+- **Storage tree compaction** without destroying undo/redo history.
+- **Serialization** for text and rich text formatting.
+- **Low-allocation** implementation, including zero-allocation viewport glyph enumeration.
+
+
+## Performance
+Local BenchmarkDotNet runs show strong throughput and low memory allocations across editing, layout, and viewport queries. See [Benchmarks/README.md](src/Benchmarks/README.md) for full tables, methodology, and reference comparisons against `AvaloniaEdit`, Avalonia `TextLayout`, and `Topten.RichTextKit`.
+
+- **Large-buffer editing (1M chars):**
+  - 200 random insert/remove ops: **~32 µs**.
+  - 200 middle-document keystrokes: **~16 µs**.
+- **Incremental editing & rendering (1,000 paragraphs, ~430 KB):** **~101 µs / 36.6 KB**.
+- **Live width resize (1,000 paragraphs):** **~229 µs / 188 KB**.
+- **40-op undo/redo burst (1,000 paragraphs):** **~27 µs / 3.5 KB** (**~77 µs / 21 KB** including a viewport render).
+- **Viewport queries:**
+  - Stream visible glyphs: **~20 µs / 0 B**.
+  - In-viewport hit-testing: **~1.1 µs / 0 B** per query.
+
+
+## Quick Start
+```csharp
+using HeadlessEdit;
+
+// Implement IFontFormat (HarfBuzz) or IMeasurableFormat (e.g., bitmap fonts)
+var box = new TextBox(x: 0f, y: 0f, width: 600f, height: 400f);
+
+box.Buffer.Paste("Hello, HeadlessEdit!", myFontFormat);
+box.UpdateCaret(clickX, clickY); // viewport-relative hit-testing
+box.Scroll(deltaY);
+
+foreach (var glyph in box.EnumerateInScope())
+{
+    // Render glyph.Id at (glyph.X + glyph.XOffset, glyph.Y + glyph.YOffset)
+}
+```
+
+### Trying It Locally
+```bash
+# Run the interactive Avalonia/Skia demo workbench
+dotnet run --project HeadlessEdit.Workbench
+
+# Run the unit test suite
+dotnet test
+```
 
 
 ## Why?
 This project started as an attempt to separate text storage and positioning from rendering, since many available solutions are coupled to rendering backends or UI frameworks, or only address one part of the problem.
-HeadlessTextBox is not intended to replace full text layout and rendering frameworks. It is meant to provide the editable text model underneath a custom renderer.
+HeadlessEdit is not intended to replace full text layout and rendering frameworks. It is meant to provide the editable text model underneath a custom renderer.
 
 
 ## Requirements
 - C#
 - .NET 6.0 or newer
+- System ICU libraries available at runtime (used via `icu.net`)
 
 
 ## Limitations
@@ -42,10 +87,10 @@ These features are not currently supported, and may or may not be implemented in
 
 
 ## Not Implemented
-HeadlessTextBox does not provide rendering or application-level UI behavior, including:
+HeadlessEdit does not provide rendering or application-level UI behavior, including:
 - Text rendering
 - Caret rendering
 - Selection rendering
+- Scrollbar rendering
 - Clipboard integration
-- Input handling
-- Scrolling or viewport management
+- Keyboard/mouse input handling
