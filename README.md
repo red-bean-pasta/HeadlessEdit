@@ -57,7 +57,7 @@ foreach (var glyph in box.EnumerateInScope())
 ### Trying It Locally
 ```bash
 # Run the interactive Avalonia/Skia demo workbench
-dotnet run --project HeadlessEdit.Workbench
+dotnet run --project src/Workbench
 
 # Run the unit test suite
 dotnet test
