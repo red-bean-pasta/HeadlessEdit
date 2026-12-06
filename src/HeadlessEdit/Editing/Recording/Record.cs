@@ -47,7 +47,7 @@ public class TextRefBuffer: AddBuffer<TextBufferRef>
 {
     public TextBufferRef LastRef => LastItem;
     
-    public TextRefBuffer(int chunkSize = 64 * 1024 / 8) : base(chunkSize)
+    public TextRefBuffer(int chunkSize = 512) : base(chunkSize)
     {}
 
     public void ExtendLastRef(int length)
@@ -59,14 +59,14 @@ public class TextRefBuffer: AddBuffer<TextBufferRef>
 
 public class TextBuffer: AddBuffer<char>
 {
-    public TextBuffer(int chunkSize = 64 * 1024) : base(chunkSize)
+    public TextBuffer(int chunkSize = 4 * 1024) : base(chunkSize)
     {}
 }
 
 
 public class FormatBuffer : AddBuffer<FormatBufferPiece>
 {
-    public FormatBuffer(int size = 64 * 1024 / 8) : base(size)
+    public FormatBuffer(int size = 512) : base(size)
     {}
 
     public (int Start, int Count) AppendFormat(FormatBufferPiece format) 

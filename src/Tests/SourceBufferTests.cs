@@ -3,6 +3,7 @@ using HeadlessEdit.Compositing.Storage;
 using HeadlessEdit.Formatting;
 using HeadlessEdit.Serialization;
 using HeadlessEdit.Tests.Fixtures;
+using HeadlessEdit.TextStoring;
 using HeadlessEdit.Utils;
 using Xunit;
 
@@ -121,8 +122,8 @@ public class SourceBufferTests
         Assert.Equal("lo___W", dest.ToString());
         Assert.Throws<ArgumentException>("destination", () => buffer.CopyTextTo(0, 2, new char[1]));
 
-        // Crossing a 65,536-char TextAddBuffer chunk boundary returns false for TryGetContiguousText.
-        buffer.Insert(buffer.Length, new string('a', 65_530).AsSpan(), f);
+        // Fill the rest of the first Add chunk after the three underscores.
+        buffer.Insert(buffer.Length, new string('a', TextAddBuffer.DefaultChunkSize - 3).AsSpan(), f);
         var boundaryOffset = buffer.Length;
         buffer.Insert(boundaryOffset, "TAIL_CHUNK".AsSpan(), f);
         Assert.False(buffer.TryGetContiguousText(boundaryOffset - 2, 4, out _));

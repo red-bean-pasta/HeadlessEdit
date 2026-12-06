@@ -6,6 +6,7 @@ using HeadlessEdit.Positioning;
 using HeadlessEdit.Positioning.LineManaging;
 using HeadlessEdit.Serialization;
 using HeadlessEdit.Tests.Fixtures;
+using HeadlessEdit.TextStoring;
 using HeadlessEdit.Utils;
 using Icu;
 using Xunit;
@@ -395,11 +396,11 @@ public class GraphemeEditingTests
         Assert.Equal(152, fragmented.GetIndexAt(1511f, 5f)); // right half of "e\u0301" -> skips 151
         Assert.Equal(153, fragmented.GetIndexAt(1526f, 5f));
 
-        // 5. Cross 65,536-char TextAddBuffer chunk boundary on a single visual line (both ASCII and non-ASCII hits).
+        // 5. Cross a TextAddBuffer chunk boundary on a single visual line (both ASCII and non-ASCII hits).
         var chunkBox = CreateBox(string.Empty, width: 1_000_000f);
-        chunkBox.Buffer.Paste(new string('a', 65_530).AsSpan(), DefaultFormat);
-        chunkBox.Buffer.Paste("bcde\u0301fg".AsSpan(), DefaultFormat); // forces new chunk starting at 65,530
-        var lastLineStart = 65_530;
+        const int lastLineStart = TextAddBuffer.DefaultChunkSize - 6;
+        chunkBox.Buffer.Paste(new string('a', lastLineStart).AsSpan(), DefaultFormat);
+        chunkBox.Buffer.Paste("bcde\u0301fg".AsSpan(), DefaultFormat); // too long for the six slots left in the first chunk
         Assert.Equal(lastLineStart + 1, chunkBox.GetIndexAt((lastLineStart + 1) * 10f - 1f, 5f));
         Assert.Equal(lastLineStart + 3, chunkBox.GetIndexAt((lastLineStart + 4) * 10f, 5f)); // midpoint of "e\u0301" [3,5) -> left half
         Assert.Equal(lastLineStart + 5, chunkBox.GetIndexAt((lastLineStart + 4) * 10f + 1f, 5f)); // right half

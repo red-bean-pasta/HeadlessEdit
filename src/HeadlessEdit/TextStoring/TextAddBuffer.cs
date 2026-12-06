@@ -4,6 +4,8 @@ namespace HeadlessEdit.TextStoring;
 
 public class TextAddBuffer : AddBuffer<char>
 {
-    public TextAddBuffer(int chunkSize = 64 * 1024) : base(chunkSize) 
+    public const int DefaultChunkSize = 8 * 1024;
+
+    public TextAddBuffer(int chunkSize = DefaultChunkSize) : base(chunkSize)
     { }
 }

@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using HeadlessEdit.Compositing.Contracts;
 using HeadlessEdit.Compositing.Storage;
 using HeadlessEdit.Editing;
@@ -7,6 +10,7 @@ using HeadlessEdit.Positioning;
 using HeadlessEdit.Serialization;
 using HeadlessEdit.Storage;
 using HeadlessEdit.Tests.Fixtures;
+using HeadlessEdit.TextStoring;
 using HeadlessEdit.Utils;
 using Xunit;
 
@@ -45,7 +49,7 @@ public class BufferAndPruningTests
     public void TextStorage_Compact_ConsolidatesFragmentedChunksAndPreservesOpenEnumeration()
     {
         var storage = new TextStorage("abcdef");
-        var first = new string('x', 65_536);
+        var first = new string('x', TextAddBuffer.DefaultChunkSize);
         var second = new string('y', 512);
         storage.Insert(2, first);
         storage.Insert(2 + first.Length, second);
@@ -83,6 +87,30 @@ public class BufferAndPruningTests
     }
 
     [Fact]
+    public void TextStorage_Compact_DefersAddChunkAllocationUntilNextInsert()
+    {
+        var storage = new TextStorage(string.Empty);
+        var addedField = typeof(TextStorage).GetField("_added", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var chunksField = typeof(AddBuffer<char>).GetField("Chunks", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        List<char[]> GetAddedChunks() => (List<char[]>)chunksField.GetValue(addedField.GetValue(storage))!;
+
+        storage.Compact();
+        Assert.Empty(GetAddedChunks());
+
+        storage.Insert(0, "first");
+        Assert.Single(GetAddedChunks());
+
+        storage.Compact();
+        Assert.Empty(GetAddedChunks());
+        Assert.Equal("first", TextSerializer.Serialize(storage));
+
+        storage.Insert(5, " second");
+        Assert.Single(GetAddedChunks());
+        Assert.Equal("first second", TextSerializer.Serialize(storage));
+    }
+
+    [Fact]
     public void SourceBuffer_Compact_PreservesFormatPiecesWithoutRaisingEvents()
     {
         var regular = new TestMeasurableFormat(charWidth: 10f);
@@ -117,19 +145,65 @@ public class BufferAndPruningTests
     }
 
     [Fact]
+    public void AddBuffer_EmptyOperations_KeepChunksUnallocatedUntilFirstAppend()
+    {
+        var buffer = new OffsetAddBuffer(chunkSize: 4);
+        Assert.Equal(0, buffer.ChunkCount);
+        Assert.Equal(0, buffer.Length);
+        Assert.Equal(0, buffer.BaseOffset);
+
+        Assert.Equal((0, 0), buffer.Append(ReadOnlySpan<char>.Empty));
+        buffer.Prune(0);
+        Assert.True(buffer.TryGetSpan(0, 0, out var span));
+        Assert.True(span.IsEmpty);
+        Assert.True(buffer.GetSpan(0, 0).IsEmpty);
+        Assert.True(buffer.IsContiguous(0, 0));
+        Assert.False(buffer.EnumerateChunks(0, 0).MoveNext());
+        Assert.False(buffer.EnumerateChunks(0, 0, reverse: true).MoveNext());
+        Assert.Equal(-1, buffer.LocateChunk(0));
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.GetMemory(0, 1));
+        Assert.Equal(0, buffer.ChunkCount);
+
+        Assert.Equal((0, 1), buffer.Append('a'));
+        Assert.Equal(1, buffer.ChunkCount);
+        Assert.Equal("a", buffer.GetSpan(0, 1).ToString());
+
+        buffer.Prune(buffer.Length);
+        Assert.Equal(1, buffer.ChunkCount);
+        Assert.Equal((1, 0), buffer.Append(ReadOnlySpan<char>.Empty));
+        Assert.Equal((1, 2), buffer.Append("bc".AsSpan()));
+        Assert.Equal(1, buffer.ChunkCount);
+        Assert.Equal("bc", buffer.GetSpan(1, 2).ToString());
+    }
+
+    [Fact]
+    public void AddBuffer_DefaultChunks_StayBelowLargeObjectHeapThreshold()
+    {
+        AssertSmallChunk(new TextAddBuffer(), 'a');
+        AssertSmallChunk(new TextBuffer(), 'a');
+        AssertSmallChunk(new TextRefBuffer(), new TextBufferRef(0, 0, 1));
+        AssertSmallChunk(new FormatBuffer(), new FormatBufferPiece(0, 1, new TestMeasurableFormat(10f)));
+
+        static void AssertSmallChunk<T>(AddBuffer<T> buffer, T item)
+        {
+            buffer.Append(item);
+            Assert.True(MemoryMarshal.TryGetArray(buffer.GetMemory(0, 1), out var segment));
+            // Count the array header as well as the element storage.
+            var chunkBytes = 3 * IntPtr.Size + segment.Array!.Length * Unsafe.SizeOf<T>();
+            Assert.InRange(chunkBytes, 1, 84_999);
+        }
+    }
+
+    [Fact]
     public void AddBuffer_AppendLargeSpans_AllocatesSufficientChunkWithoutGhostChunks()
     {
-        var buffer = new AddBuffer<char>(4);
-
-        var (emptyStart, emptyLength) = buffer.Append(ReadOnlySpan<char>.Empty);
-        Assert.Equal(0, emptyStart);
-        Assert.Equal(0, emptyLength);
-        Assert.Equal(0, buffer.Length);
+        var buffer = new OffsetAddBuffer(chunkSize: 4);
 
         var (s1, l1) = buffer.Append("ABCDEFGH".AsSpan());
         Assert.Equal(0, s1);
         Assert.Equal(8, l1);
         Assert.Equal(8, buffer.Length);
+        Assert.Equal(1, buffer.ChunkCount);
         Assert.Equal("ABCDEFGH", buffer.GetSpan(0, 8).ToString());
         Assert.True(buffer.IsContiguous(0, 8));
 
@@ -266,7 +340,7 @@ public class BufferAndPruningTests
         capOneBox.Buffer.Redo();
         Assert.Equal(10f, capOneBox.GetVisibleCharRect(0).Width);
 
-        // Small capacity (3) crossing multiple 65,536-char chunks in TextBuffer.
+        // Small capacity (3) crossing multiple oversized TextBuffer chunks.
         var capThreeBuf = new SourceBuffer();
         var capThree = new TextManager(capThreeBuf, undoStackSize: 3);
         var bigA = new string('A', 40_000);
@@ -311,7 +385,7 @@ public class BufferAndPruningTests
         storage.FormatChanged += document.UpdateFormat;
         var manager = new RecordManager(3);
 
-        // Exceed 8,192 TextRefBuffer & FormatBuffer entries to force multi-chunk pruning.
+        // Append enough TextRefBuffer and FormatBuffer entries to force repeated chunk pruning.
         const int totalEdits = 8_250;
         for (var i = 0; i < totalEdits; i++)
         {
@@ -462,10 +536,11 @@ public class BufferAndPruningTests
         var prefix = "ORIG:";
         var storage = new TextStorage(prefix);
 
-        // First exercise an exact 65,536-char TextAddBuffer boundary where TextTree coalesces into one Add piece.
-        var exactBoundaryA = new string('x', 65_530);
-        var exactBoundaryB = "012345"; // fills chunk 0 to 65,536
-        var exactBoundaryC = "6789";   // starts chunk 1 at 65,536 and coalesces with [0, 65536) in TextTree
+        // TextTree coalesces the inserts into one Add piece even across a full chunk boundary.
+        const int boundary = TextAddBuffer.DefaultChunkSize;
+        const string exactBoundaryB = "012345";
+        const string exactBoundaryC = "6789";
+        var exactBoundaryA = new string('x', boundary - exactBoundaryB.Length);
         storage.Insert(storage.Length, exactBoundaryA.AsSpan());
         storage.Insert(storage.Length, exactBoundaryB.AsSpan());
         storage.Insert(storage.Length, exactBoundaryC.AsSpan());
@@ -479,7 +554,7 @@ public class BufferAndPruningTests
             while (enumerator.MoveNext())
                 smallSpanLengths.Add(enumerator.Current.Length);
         }
-        Assert.Equal(new[] { 5, 65_536, 4 }, smallSpanLengths);
+        Assert.Equal(new[] { prefix.Length, boundary, exactBoundaryC.Length }, smallSpanLengths);
 
         // Append additional multi-chunk payloads sequentially at the end, mixing Original + multiple Add chunks.
         var bigA = new string('A', 40_000);
@@ -496,7 +571,7 @@ public class BufferAndPruningTests
 
         // SlicedEnumerate and CopyTo across Original -> chunk 0 -> chunk 1 -> chunk 2 boundaries.
         var sliceStart = 2;
-        var sliceLength = 150_000;
+        var sliceLength = expectedFull.Length - sliceStart - 2;
         var slicedChunks = new List<string>();
         using (var sliced = storage.SlicedEnumerate(sliceStart, sliceLength))
         {
@@ -540,12 +615,12 @@ public class BufferAndPruningTests
         var f1 = new TestMeasurableFormat(10f);
         var f2 = new TestMeasurableFormat(16f);
         var sourceBuffer = new SourceBuffer("01", new FormatTree(new FormatPiece(f1, 2)));
-        sourceBuffer.Insert(sourceBuffer.Length, new string('M', 65_530).AsSpan(), f1);
+        sourceBuffer.Insert(sourceBuffer.Length, new string('M', boundary - 6).AsSpan(), f1);
         sourceBuffer.Insert(sourceBuffer.Length, "abcdef".AsSpan(), f2);
         sourceBuffer.Insert(sourceBuffer.Length, "ghij".AsSpan(), f2);
 
         var sbTail = new List<(char Char, IFormat Format)>();
-        using (var sbEnum = sourceBuffer.SlicedEnumerate(65_530, 12))
+        using (var sbEnum = sourceBuffer.SlicedEnumerate(boundary - 6, 12))
         {
             while (sbEnum.MoveNext())
                 sbTail.Add((sbEnum.Current.Char, sbEnum.Current.Format));
@@ -561,18 +636,22 @@ public class BufferAndPruningTests
 
         // TextManager sequential Paste (no UpdateCaret(0, 0) workaround) with undoStackSize 1 and 3.
         var capOneBox = new TextBox(0f, 0f, 400f, 400f, undoStackSize: 1);
-        capOneBox.Buffer.Paste(new string('a', 65_530).AsSpan(), f1);
-        capOneBox.Buffer.Paste("012345".AsSpan(), f2);
-        capOneBox.Buffer.Paste("6789".AsSpan(), f2);
-        capOneBox.Buffer.Format(65_532, 6, f1);
+        var capOnePrefix = new string('a', boundary - exactBoundaryB.Length);
+        capOneBox.Buffer.Paste(capOnePrefix.AsSpan(), f1);
+        capOneBox.Buffer.Paste(exactBoundaryB.AsSpan(), f2);
+        capOneBox.Buffer.Paste(exactBoundaryC.AsSpan(), f2);
+        capOneBox.Buffer.Format(boundary - 4, 6, f1);
 
-        Assert.Equal(10f, capOneBox.GetVisibleCharRect(65_536).Width);
+        capOneBox.ScrollToCharacter(boundary);
+        Assert.Equal(10f, capOneBox.GetVisibleCharRect(boundary).Width);
         capOneBox.Buffer.Undo(); // undoes Format across chunk boundary
-        Assert.Equal(16f, capOneBox.GetVisibleCharRect(65_536).Width);
+        capOneBox.ScrollToCharacter(boundary);
+        Assert.Equal(16f, capOneBox.GetVisibleCharRect(boundary).Width);
         capOneBox.Buffer.Undo(); // stack capacity 1: nothing further to undo
-        Assert.Equal(new string('a', 65_530) + "0123456789", TextSerializer.Serialize(capOneBox.Content));
+        Assert.Equal(capOnePrefix + exactBoundaryB + exactBoundaryC, TextSerializer.Serialize(capOneBox.Content));
         capOneBox.Buffer.Redo();
-        Assert.Equal(10f, capOneBox.GetVisibleCharRect(65_536).Width);
+        capOneBox.ScrollToCharacter(boundary);
+        Assert.Equal(10f, capOneBox.GetVisibleCharRect(boundary).Width);
 
         var capThreeBuf = new SourceBuffer();
         var capThree = new TextManager(capThreeBuf, undoStackSize: 3);
@@ -713,7 +792,7 @@ public class BufferAndPruningTests
             new IFormat[] { f1, f1, f1, f1, f2, f2, f3, f3, f1, f1 },
             CollectFormats(multiFmtSeed));
 
-        // 3. Single merged insert crossing BOTH TextBuffer (65,536) and TextRefBuffer (8,191 -> 8,192).
+        // 3. A merged insert spans oversized TextBuffer chunks and crosses a TextRefBuffer boundary.
         var mergedStorage = new SourceBuffer();
         var mergedManager = new RecordManager(capacity: 8);
         for (var i = 0; i < 8_191; i++)
@@ -1007,9 +1086,13 @@ public class BufferAndPruningTests
 
     private class OffsetAddBuffer : AddBuffer<char>
     {
-        public OffsetAddBuffer(int chunkSize, int baseOffset) : base(chunkSize)
+        public OffsetAddBuffer(int chunkSize, int baseOffset = 0) : base(chunkSize)
         {
+            if (baseOffset == 0)
+                return;
+
             // A full prune leaves an empty buffer at the given global offset.
+            AddNewChunk();
             LastChunkSum = baseOffset;
             Prune(baseOffset);
         }

@@ -29,7 +29,7 @@ public class AddBuffer<T>
     
     
     public int BaseOffset => _baseOffset;
-    public int Length => LastChunkSum;
+    public int Length => ChunkSums.Count == 0 ? _baseOffset : LastChunkSum;
 
 
     public AddBuffer(int chunkSize) 
@@ -38,7 +38,6 @@ public class AddBuffer<T>
             throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
 
         ChunkSize = chunkSize;
-        AddNewChunk();
     }
 
 
@@ -99,7 +98,7 @@ public class AddBuffer<T>
     
     public (int Start, int Count) Append(T value) 
     {
-        var start = LastChunkSum;
+        var start = Length;
         const int length = 1;
         ValidateAppendLength(start, length);
         EnsureCapacity(length);
@@ -112,7 +111,7 @@ public class AddBuffer<T>
     
     public (int Start, int Length) Append(ReadOnlySpan<T> values)
     {
-        var start = LastChunkSum;
+        var start = Length;
         var length = values.Length;
         if (length == 0)
             return (start, 0);
@@ -134,6 +133,12 @@ public class AddBuffer<T>
 
     private void EnsureCapacity(int count)
     {
+        if (Chunks.Count == 0)
+        {
+            AddNewChunk(count);
+            return;
+        }
+
         if (count <= LastChunk.Length - InChunkNextPosition)
             return;
 
@@ -162,10 +167,14 @@ public class AddBuffer<T>
     /// </summary>
     public void Prune(int minValidOffset)
     {
-        if (minValidOffset < _baseOffset || minValidOffset > Length)
+        var length = Length;
+        if (minValidOffset < _baseOffset || minValidOffset > length)
             throw new ArgumentOutOfRangeException(nameof(minValidOffset));
 
-        if (minValidOffset == Length)
+        if (Chunks.Count == 0)
+            return;
+
+        if (minValidOffset == length)
         {
             if (Chunks.Count > 1)
             {
@@ -184,7 +193,7 @@ public class AddBuffer<T>
             }
 
             InChunkNextPosition = 0;
-            _baseOffset = Length;
+            _baseOffset = length;
             return;
         }
 
@@ -227,7 +236,7 @@ public class AddBuffer<T>
 
     protected int FindChunk(int start)
     {
-        if (start < _baseOffset)
+        if (Chunks.Count == 0 || start < _baseOffset)
             return -1;
         if (Chunks.Count == 1)
             return start < ChunkSums[0] ? 0 : -1;
