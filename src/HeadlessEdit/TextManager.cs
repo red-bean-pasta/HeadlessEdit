@@ -64,6 +64,13 @@ public class TextManager
     }
 
 
+    /// <summary>
+    /// Compacts the backing text storage while preserving the caret and undo/redo history.
+    /// Raises no change events.
+    /// </summary>
+    /// <remarks>Compacting fragmented storage copies the full document text.</remarks>
+    public void Compact() => _storage.Compact();
+
     public void ChangeLocale(Locale newLocale)
     {
         ArgumentNullException.ThrowIfNull(newLocale);

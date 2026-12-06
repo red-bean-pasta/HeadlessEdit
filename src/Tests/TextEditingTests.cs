@@ -21,6 +21,67 @@ public class TextEditingTests
     }
 
     [Fact]
+    public void Compact_PreservesTextFormatsAndCaretThroughUndoAndRedo()
+    {
+        var regular = DefaultTestFormat;
+        var wide = new TestMeasurableFormat(charWidth: 20f);
+        var storage = new SourceBuffer("XYZ", new FormatTree(new FormatPiece(regular, 3)));
+        var manager = new TextManager(storage);
+        manager.UpdateCaret(0, 0, toLeft: false);
+        manager.Insert('A', regular);
+        manager.Paste("BC", wide);
+        manager.Backspace();
+        manager.Delete();
+        manager.Format(1, 1, regular);
+
+        var changes = 0;
+        manager.Changed += _ => changes++;
+        manager.Compact();
+        Assert.Equal(0, changes);
+        Assert.True(storage.TryGetContiguousText(0, storage.Length, out _));
+        AssertState("ABYZ", 2);
+
+        manager.Undo();
+        AssertState("ABYZ", 2, wideStart: 1, wideLength: 1);
+        manager.Undo();
+        AssertState("ABXYZ", 2, wideStart: 1, wideLength: 1);
+        Assert.False(storage.TryGetContiguousText(0, storage.Length, out _));
+        var beforeSecondCompact = changes;
+        manager.Compact();
+        Assert.Equal(beforeSecondCompact, changes);
+        Assert.True(storage.TryGetContiguousText(0, storage.Length, out _));
+        AssertState("ABXYZ", 2, wideStart: 1, wideLength: 1);
+        manager.Undo();
+        AssertState("ABCXYZ", 3, wideStart: 1, wideLength: 2);
+        manager.Undo();
+        AssertState("AXYZ", 1);
+        manager.Undo();
+        AssertState("XYZ", 0);
+
+        manager.Redo();
+        AssertState("AXYZ", 1);
+        manager.Redo();
+        AssertState("ABCXYZ", 3, wideStart: 1, wideLength: 2);
+        manager.Redo();
+        AssertState("ABXYZ", 2, wideStart: 1, wideLength: 1);
+        manager.Redo();
+        AssertState("ABYZ", 2, wideStart: 1, wideLength: 1);
+        manager.Redo();
+        AssertState("ABYZ", 2);
+
+        void AssertState(string text, int caret, int wideStart = 0, int wideLength = 0)
+        {
+            Assert.Equal(text, TextSerializer.Serialize(manager.Content));
+            Assert.Equal(new Caret(caret, 0), manager.Caret);
+            for (var index = 0; index < text.Length; index++)
+            {
+                Assert.True(storage.TryGetFormatAt(index, out var format));
+                Assert.Same(index >= wideStart && index < wideStart + wideLength ? wide : regular, format);
+            }
+        }
+    }
+
+    [Fact]
     public void Insert_AddsCharacters_AndUpdatesSerializedText()
     {
         var box = CreateTextBox("ABC");

@@ -5,6 +5,7 @@ using HeadlessEdit.Formatting.Measuring;
 using HeadlessEdit.Positioning;
 using HeadlessEdit.Positioning.LineManaging;
 using HeadlessEdit.Positioning.PositionCalculating;
+using HeadlessEdit.Serialization;
 using HeadlessEdit.Tests.Fixtures;
 using Xunit;
 
@@ -23,6 +24,39 @@ public class TextBoxLayoutTests
         var format = new TestMeasurableFormat(charWidth: 10f);
         var formatTree = new FormatTree(new FormatPiece(format, text.Length));
         return new TextBox(x, y, width, height, text, formatTree);
+    }
+
+    [Fact]
+    public void BufferCompact_PreservesVisibleGlyphsAndAllowsFurtherEdits()
+    {
+        var box = CreateTextBox("abc\ndef");
+        var format = new TestMeasurableFormat(charWidth: 15f);
+        var originalGlyphs = SnapshotGlyphs(box);
+        box.Buffer.UpdateCaret(1, 0, toLeft: false);
+        box.Buffer.Paste("X\nY", format);
+        var editedGlyphs = SnapshotGlyphs(box);
+        Assert.Equal("aX\nYbc\ndef", TextSerializer.Serialize(box.Content));
+
+        box.Buffer.Compact();
+        Assert.Equal(editedGlyphs, SnapshotGlyphs(box));
+        box.Buffer.Undo();
+        Assert.Equal("abc\ndef", TextSerializer.Serialize(box.Content));
+        Assert.Equal(originalGlyphs, SnapshotGlyphs(box));
+        box.Buffer.Redo();
+        Assert.Equal("aX\nYbc\ndef", TextSerializer.Serialize(box.Content));
+        Assert.Equal(editedGlyphs, SnapshotGlyphs(box));
+
+        box.Buffer.Insert('!', format);
+        Assert.Equal("aX\nY!bc\ndef", TextSerializer.Serialize(box.Content));
+        Assert.Equal(editedGlyphs.Count + 1, SnapshotGlyphs(box).Count);
+
+        static List<VisualGlyph> SnapshotGlyphs(TextBox textBox)
+        {
+            var glyphs = new List<VisualGlyph>();
+            foreach (var glyph in textBox.EnumerateInScope())
+                glyphs.Add(glyph);
+            return glyphs;
+        }
     }
 
     [Fact]

@@ -61,6 +61,11 @@ public class SourceBuffer
 
 
     // Buffer manipulation
+    /// <summary>
+    /// Compacts the backing text storage while preserving text and formatting. Raises no change events.
+    /// </summary>
+    public void Compact() => _text.Compact();
+
     public IFormat Insert(
         int index, 
         ReadOnlySpan<char> text)

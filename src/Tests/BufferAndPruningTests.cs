@@ -16,6 +16,100 @@ namespace HeadlessEdit.Tests;
 public class BufferAndPruningTests
 {
     [Fact]
+    public void TextStorage_Compact_HandlesEmptyDeletedAndAlreadyContiguousText()
+    {
+        var empty = new TextStorage(string.Empty);
+        empty.Compact();
+        Assert.Equal(0, empty.Length);
+
+        var storage = new TextStorage("original");
+        Assert.True(storage.TryGetContiguousSpan(0, storage.Length, out var before));
+        storage.Compact();
+        Assert.True(storage.TryGetContiguousSpan(0, storage.Length, out var after));
+        Assert.True(before == after);
+
+        storage.Insert(0, "added");
+        storage.Remove(0, storage.Length);
+        storage.Compact();
+        Assert.Equal(0, storage.Length);
+        Assert.True(storage.TryGetContiguousSpan(0, 0, out var cleared));
+        Assert.True(cleared.IsEmpty);
+
+        storage.Insert(0, "fresh");
+        Span<char> copied = stackalloc char[5];
+        storage.CopyTo(0, copied.Length, copied);
+        Assert.Equal("fresh", copied.ToString());
+    }
+
+    [Fact]
+    public void TextStorage_Compact_ConsolidatesFragmentedChunksAndPreservesOpenEnumeration()
+    {
+        var storage = new TextStorage("abcdef");
+        var first = new string('x', 65_536);
+        var second = new string('y', 512);
+        storage.Insert(2, first);
+        storage.Insert(2 + first.Length, second);
+        storage.Insert(storage.Length - 1, "tail");
+        storage.Remove(1, 2);
+        var expected = "a" + first[1..] + second + "cdetailf";
+        Assert.Equal(expected, TextSerializer.Serialize(storage));
+        Assert.False(storage.TryGetContiguousSpan(0, storage.Length, out _));
+        Assert.False(storage.TryGetContiguousSpan(first.Length - 1, 2, out _));
+
+        using var before = storage.SlicedEnumerate(0, storage.Length);
+        storage.Compact();
+        Assert.True(storage.TryGetContiguousSpan(0, storage.Length, out var compacted));
+        Assert.Equal(expected, compacted.ToString());
+
+        var originalPieces = new List<string>();
+        while (before.MoveNext())
+            originalPieces.Add(before.Current.ToString());
+        Assert.Equal(expected, string.Concat(originalPieces));
+
+        storage.Insert(storage.Length - 5, "!");
+        storage.Remove(storage.Length - 5, 4);
+        Span<char> copied = stackalloc char[5];
+        storage.CopyTo(storage.Length - copied.Length, copied.Length, copied);
+        Assert.Equal("cde!f", copied.ToString());
+
+        using var after = storage.SlicedEnumerate(storage.Length - 3, 3);
+        Assert.True(after.MoveNext());
+        Assert.Equal("e", after.Current.ToString());
+        Assert.True(after.MoveNext());
+        Assert.Equal("!", after.Current.ToString());
+        Assert.True(after.MoveNext());
+        Assert.Equal("f", after.Current.ToString());
+        Assert.False(after.MoveNext());
+    }
+
+    [Fact]
+    public void SourceBuffer_Compact_PreservesFormatPiecesWithoutRaisingEvents()
+    {
+        var regular = new TestMeasurableFormat(charWidth: 10f);
+        var wide = new TestMeasurableFormat(charWidth: 20f);
+        var buffer = new SourceBuffer();
+        buffer.Insert(0, "ac", regular);
+        buffer.Insert(1, "b", wide);
+        var eventCount = 0;
+        buffer.TextInserted += (_, _) => eventCount++;
+        buffer.TextRemoved += (_, _) => eventCount++;
+        buffer.FormatChanged += (_, _) => eventCount++;
+
+        buffer.Compact();
+
+        Assert.Equal(0, eventCount);
+        Assert.True(buffer.TryGetContiguousText(0, buffer.Length, out var text));
+        Assert.Equal("abc", text.ToString());
+        using var formats = buffer.SliceEnumerateFormatPieces(0, buffer.Length);
+        foreach (var format in new[] { regular, wide, regular })
+        {
+            Assert.True(formats.MoveNext());
+            Assert.Equal(new FormatPiece(format, 1), formats.Current);
+        }
+        Assert.False(formats.MoveNext());
+    }
+
+    [Fact]
     public void AddBuffer_InvalidChunkSize_Throws()
     {
         Assert.Throws<ArgumentOutOfRangeException>("chunkSize", () => new AddBuffer<char>(0));
