@@ -99,30 +99,37 @@ public class AddBuffer<T>
     
     public (int Start, int Count) Append(T value) 
     {
-        EnsureCapacity(1);
-
         var start = LastChunkSum;
-        var length = 1;
+        const int length = 1;
+        ValidateAppendLength(start, length);
+        EnsureCapacity(length);
+
         LastChunk[InChunkNextPosition] = value;
         InChunkNextPosition += length;
-        LastChunkSum += length;
+        LastChunkSum = start + length;
         return (start, length);
     }
     
     public (int Start, int Length) Append(ReadOnlySpan<T> values)
     {
-        if (values.IsEmpty)
-            return (LastChunkSum, 0);
-
-        EnsureCapacity(values.Length);
-
         var start = LastChunkSum;
         var length = values.Length;
-        
+        if (length == 0)
+            return (start, 0);
+
+        ValidateAppendLength(start, length);
+        EnsureCapacity(length);
+
         values.CopyTo(LastChunk.AsSpan(InChunkNextPosition));
-        InChunkNextPosition += values.Length;
-        LastChunkSum += values.Length;
+        InChunkNextPosition += length;
+        LastChunkSum = start + length;
         return (start, length);
+    }
+
+    private static void ValidateAppendLength(int start, int count)
+    {
+        if (count > int.MaxValue - start)
+            throw new OverflowException("Appending would exceed the maximum AddBuffer offset.");
     }
 
     private void EnsureCapacity(int count)
@@ -218,7 +225,15 @@ public class AddBuffer<T>
 
     private int GetChunkStart(int chunkIndex) => chunkIndex == 0 ? _baseOffset : ChunkSums[chunkIndex - 1];
 
-    protected int FindChunk(int start) => ChunkSums.FindFirstGreater(start);
+    protected int FindChunk(int start)
+    {
+        if (start < _baseOffset)
+            return -1;
+        if (Chunks.Count == 1)
+            return start < ChunkSums[0] ? 0 : -1;
+
+        return ChunkSums.FindFirstGreater(start);
+    }
 
     public ref struct ChunkEnumerator
     {

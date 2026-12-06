@@ -54,6 +54,41 @@ public class BufferAndPruningTests
     }
 
     [Fact]
+    public void AddBuffer_AppendOverflow_PreservesBufferState()
+    {
+        var buffer = new OffsetAddBuffer(chunkSize: 2, baseOffset: int.MaxValue - 2);
+
+        Assert.Equal((int.MaxValue - 2, 1), buffer.Append('A'));
+        Assert.Throws<OverflowException>(() => buffer.Append("XY".AsSpan()));
+        Assert.Equal(int.MaxValue - 1, buffer.Length);
+
+        Assert.Equal((int.MaxValue - 1, 1), buffer.Append('B'));
+        Assert.Throws<OverflowException>(() => buffer.Append('C'));
+        Assert.Equal(int.MaxValue, buffer.Length);
+        Assert.Equal(int.MaxValue - 2, buffer.BaseOffset);
+        Assert.Equal(1, buffer.ChunkCount);
+        Assert.Equal((int.MaxValue, 0), buffer.Append(ReadOnlySpan<char>.Empty));
+        Assert.Equal("AB", buffer.GetSpan(buffer.BaseOffset, 2).ToString());
+    }
+
+    [Fact]
+    public void AddBuffer_FindChunk_RejectsOffsetsOutsideLiveRange()
+    {
+        var buffer = new OffsetAddBuffer(chunkSize: 2, baseOffset: 10);
+        Assert.Equal(-1, buffer.LocateChunk(10));
+
+        buffer.Append("ab".AsSpan());
+        Assert.Equal(-1, buffer.LocateChunk(9));
+        Assert.Equal(0, buffer.LocateChunk(10));
+        Assert.Equal(-1, buffer.LocateChunk(12));
+
+        buffer.Append('c');
+        Assert.Equal(-1, buffer.LocateChunk(9));
+        Assert.Equal(1, buffer.LocateChunk(12));
+        Assert.Equal(-1, buffer.LocateChunk(13));
+    }
+
+    [Fact]
     public void AddBuffer_PruneAndBoundsValidation_PreserveGlobalOffsetsAndFailLoudly()
     {
         var buffer = new AddBuffer<string>(3);
@@ -874,5 +909,19 @@ public class BufferAndPruningTests
         Assert.Throws<ArgumentOutOfRangeException>("start", () => buffer.TryGetSpan(7, 0, out _));
         Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.TryGetSpan(0, -1, out _));
         Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.TryGetSpan(5, 2, out _));
+    }
+
+    private class OffsetAddBuffer : AddBuffer<char>
+    {
+        public OffsetAddBuffer(int chunkSize, int baseOffset) : base(chunkSize)
+        {
+            // A full prune leaves an empty buffer at the given global offset.
+            LastChunkSum = baseOffset;
+            Prune(baseOffset);
+        }
+
+        public int ChunkCount => Chunks.Count;
+
+        public int LocateChunk(int start) => FindChunk(start);
     }
 }
