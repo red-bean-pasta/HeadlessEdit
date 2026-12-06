@@ -1,11 +1,8 @@
-using System.Text;
 using Avalonia.Media;
-using Avalonia.Media.TextFormatting;
 using AvaloniaEdit.Document;
 using BenchmarkDotNet.Attributes;
 using HeadlessEdit.Benchmarks.Infrastructure;
 using Icu;
-using Topten.RichTextKit;
 
 namespace HeadlessEdit.Benchmarks.Benchmarks;
 
@@ -23,14 +20,14 @@ public class IncrementalEditingBenchmarks
     private Locale _locale = null!;
     private BenchmarkFontFormat _font16 = null!;
     private BenchmarkFontFormat _font20 = null!;
-    private RichTextKitFontMapper _rtkFontMapper = null!;
-    private Style _rtkStyle = null!;
     private Typeface _avaloniaTypeface;
 
     private TextBox _textBox = null!;
+    private AvaloniaParagraphCache _avaloniaCache = null!;
     private TextDocument _avaloniaEditDoc = null!;
-    private StringBuilder _mutableText = null!;
     private int _midCaretPos;
+    private int _midParagraphIndex;
+    private int _midParagraphOffset;
     private int _formatSpanLength;
 
     [GlobalSetup]
@@ -42,17 +39,14 @@ public class IncrementalEditingBenchmarks
         _locale = new Locale("en-US");
         _font16 = new BenchmarkFontFormat(16);
         _font20 = new BenchmarkFontFormat(20);
-        _rtkFontMapper = new RichTextKitFontMapper();
-        _rtkStyle = new Style { FontFamily = "Liberation Sans", FontSize = 16f };
         _avaloniaTypeface = new Typeface(AvaloniaHeadlessBootstrap.BenchmarkFontFamily);
 
         var initialText = CorpusGenerator.GenerateParagraphs(ParagraphCount, targetCharsPerParagraph: 400);
         var formats = CorpusGenerator.BuildUniformFormatTree(initialText.Length, _font16);
 
         _textBox = new TextBox(0f, 0f, BoxWidth, BoxHeight, initialText, formats, undoStackSize: 256, _locale);
-
+        _avaloniaCache = new AvaloniaParagraphCache(initialText, _avaloniaTypeface, 16.0, BoxWidth, BoxHeight);
         _avaloniaEditDoc = new TextDocument(initialText);
-        _mutableText = new StringBuilder(initialText);
 
         var midRaw = initialText.Length / 2;
         var nextNewline = initialText.IndexOf('\n', midRaw);
@@ -66,14 +60,19 @@ public class IncrementalEditingBenchmarks
         if (!_textBox.TryGetCharRect(_midCaretPos, out var editLine) ||
             editLine.Y < 0f || editLine.Y + editLine.Height > BoxHeight)
             throw new InvalidOperationException("The benchmark edit position is outside the viewport.");
+
+        (_midParagraphIndex, _midParagraphOffset) = _avaloniaCache.LocateCharacter(_midCaretPos);
+        _avaloniaCache.CenterViewportOnParagraph(_midParagraphIndex);
+        if (_avaloniaCache.EnumerateViewportGlyphs() <= 0f)
+            throw new InvalidOperationException("AvaloniaParagraphCache produced no visible viewport glyphs.");
     }
 
     [GlobalCleanup]
     public void Cleanup()
     {
+        _avaloniaCache.Dispose();
         _font16.Dispose();
         _font20.Dispose();
-        _rtkFontMapper.Dispose();
     }
 
     [Benchmark(Baseline = true)]
@@ -87,32 +86,12 @@ public class IncrementalEditingBenchmarks
     }
 
     [Benchmark]
-    public float RichTextKit_EditAndFullRelayout()
+    public float AvaloniaParagraphCache_IncrementalTypeAndBackspace()
     {
-        _mutableText[_midCaretPos] = _mutableText[_midCaretPos] == 'a' ? 'b' : 'a';
-        var tb = new TextBlock
-        {
-            MaxWidth = BoxWidth,
-            FontMapper = _rtkFontMapper
-        };
-        tb.AddText(_mutableText.ToString(), _rtkStyle);
-        tb.Layout();
-        return tb.MeasuredHeight;
-    }
-
-    [Benchmark]
-    public double Avalonia_EditAndFullRelayout()
-    {
-        _mutableText[_midCaretPos] = _mutableText[_midCaretPos] == 'a' ? 'b' : 'a';
-        using var layout = new TextLayout(
-            _mutableText.ToString(),
-            _avaloniaTypeface,
-            16.0,
-            foreground: null,
-            Avalonia.Media.TextAlignment.Left,
-            TextWrapping.Wrap,
-            maxWidth: BoxWidth);
-        return layout.Height;
+        _avaloniaCache.InsertChar(_midParagraphIndex, _midParagraphOffset, 'a');
+        var checksum = _avaloniaCache.EnumerateViewportGlyphs();
+        _avaloniaCache.RemoveChar(_midParagraphIndex, _midParagraphOffset);
+        return checksum + _avaloniaCache.EnumerateViewportGlyphs();
     }
 
     [Benchmark]
@@ -185,11 +164,26 @@ public class IncrementalEditingBenchmarks
     }
 
     [Benchmark]
+    public float AvaloniaParagraphCache_ViewportEnumerateGlyphs()
+    {
+        return _avaloniaCache.EnumerateViewportGlyphs();
+    }
+
+    [Benchmark]
     public float HeadlessEdit_ResizeWidth_AndEnumerateViewport()
     {
         _textBox.ChangeSize(ResizeWidth, BoxHeight);
         var checksum = HeadlessEdit_ViewportEnumerateGlyphs();
         _textBox.ChangeSize(BoxWidth, BoxHeight);
         return checksum + HeadlessEdit_ViewportEnumerateGlyphs();
+    }
+
+    [Benchmark]
+    public float AvaloniaParagraphCache_ResizeWidth_AndEnumerateViewport()
+    {
+        _avaloniaCache.ChangeWidth(ResizeWidth);
+        var checksum = _avaloniaCache.EnumerateViewportGlyphs();
+        _avaloniaCache.ChangeWidth(BoxWidth);
+        return checksum + _avaloniaCache.EnumerateViewportGlyphs();
     }
 }

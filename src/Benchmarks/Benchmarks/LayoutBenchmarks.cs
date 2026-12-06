@@ -85,13 +85,23 @@ public class LayoutBenchmarks
             TextWrapping.Wrap,
             maxWidth: LayoutWidth);
 
-        var headlessHeight = MeasureLayoutHeight(new Document(LayoutWidth, _fontSourceBuffer, _locale));
-        if (headlessHeight <= 0f)
-            throw new InvalidOperationException("HeadlessEdit produced non-positive layout height.");
-        if (_rtkTextBlock.MeasuredHeight <= 0f)
-            throw new InvalidOperationException("RichTextKit produced non-positive layout height.");
-        if (_avaloniaTextLayout.Height <= 0.0)
-            throw new InvalidOperationException("Avalonia TextLayout produced non-positive layout height.");
+        var (headlessHeight, headlessLines) = MeasureLayout(new Document(LayoutWidth, _fontSourceBuffer, _locale));
+        var rtkLines = _rtkTextBlock.LineCount;
+        var avaloniaLines = _avaloniaTextLayout.TextLines.Count;
+
+        if (headlessHeight <= 0f || headlessLines <= 0)
+            throw new InvalidOperationException("HeadlessEdit produced invalid layout output.");
+        if (_rtkTextBlock.MeasuredHeight <= 0f || rtkLines <= 0)
+            throw new InvalidOperationException("RichTextKit produced invalid layout output.");
+        if (_avaloniaTextLayout.Height <= 0.0 || avaloniaLines <= 0)
+            throw new InvalidOperationException("Avalonia TextLayout produced invalid layout output.");
+
+        VerifyLineCountParity(headlessLines, avaloniaLines, rtkLines);
+        Console.WriteLine(
+            $"[LayoutParity chars={DocumentChars}] " +
+            $"HeadlessEdit={headlessLines} lines ({headlessHeight:F1}px), " +
+            $"Avalonia={avaloniaLines} lines ({_avaloniaTextLayout.Height:F1}px), " +
+            $"RichTextKit={rtkLines} lines ({_rtkTextBlock.MeasuredHeight:F1}px)");
 
         // Pointer hit-testing targets the visible viewport; clamp Y to ViewportHeight so we
         // measure in-view clicks rather than linear off-screen walks from the viewport anchor.
@@ -134,12 +144,38 @@ public class LayoutBenchmarks
 
     private static float MeasureLayoutHeight(Document document)
     {
+        return MeasureLayout(document).Height;
+    }
+
+    private static (float Height, int LineCount) MeasureLayout(Document document)
+    {
         // Building the paragraph tree is lazy, so a cold layout must visit every line.
         using var lines = document.EnumerateLines(0, double.MaxValue);
         var bottom = 0f;
+        var count = 0;
         while (lines.MoveNext())
+        {
             bottom = lines.Current.BottomY;
-        return bottom;
+            count++;
+        }
+
+        return (bottom, count);
+    }
+
+    private static void VerifyLineCountParity(int headlessLines, int avaloniaLines, int rtkLines)
+    {
+        var minLines = Math.Min(headlessLines, Math.Min(avaloniaLines, rtkLines));
+        var maxLines = Math.Max(headlessLines, Math.Max(avaloniaLines, rtkLines));
+        var divergence = (maxLines - minLines) / (double)minLines;
+
+        // Different engines use slightly different word-break/rounding rules, so exact equality
+        // isn't expected, but >10% divergence indicates a mismatched font, width, or wrap mode.
+        if (divergence > 0.10)
+        {
+            throw new InvalidOperationException(
+                $"Layout line counts diverged by {divergence:P1}: " +
+                $"HeadlessEdit={headlessLines}, Avalonia={avaloniaLines}, RichTextKit={rtkLines}.");
+        }
     }
 
     [Benchmark]

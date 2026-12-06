@@ -20,20 +20,20 @@ A headless text box engine written in C#. It handles text storage, editing, posi
 - **Undo and redo** support with edit coalescing.
 - **Storage tree compaction** without destroying undo/redo history.
 - **Serialization** for text and rich text formatting.
-- **Low-allocation** implementation, including zero-allocation viewport glyph enumeration.
+- **Low-allocation incremental & viewport paths**, including zero-allocation viewport glyph enumeration.
 
 
 ## Performance
-Local BenchmarkDotNet runs show strong throughput and low memory allocations across editing, layout, and viewport queries. See [Benchmarks/README.md](src/Benchmarks/README.md) for full tables, methodology, and reference comparisons against `AvaloniaEdit`, Avalonia `TextLayout`, and `Topten.RichTextKit`.
+Local full-precision BenchmarkDotNet runs (`DefaultJob`) show fast incremental editing and low-allocation viewport queries. See [src/Benchmarks/README.md](src/Benchmarks/README.md) for full tables with `Error`/`StdDev`, parity checks, and comparison caveats.
 
 - **Large-buffer editing (1M chars):**
-  - 200 random insert/remove ops: **~32 µs**.
-  - 200 middle-document keystrokes: **~16 µs**.
-- **Incremental editing & rendering (1,000 paragraphs, ~430 KB):** **~101 µs / 36.6 KB**.
-- **Live width resize (1,000 paragraphs):** **~229 µs / 188 KB**.
-- **40-op undo/redo burst (1,000 paragraphs):** **~27 µs / 3.5 KB** (**~77 µs / 21 KB** including a viewport render).
+  - 200 random insert/remove ops: **~31.5 µs**.
+  - 200 middle-document keystrokes: **~15.8 µs**.
+- **Incremental editing & rendering (1,000 paragraphs, ~430 KB):** **~101 µs / 36.7 KB** (**1.59× faster** and **~2× fewer allocations** than a paragraph-cached Avalonia `TextLayout` baseline).
+- **Live width resize (1,000 paragraphs):** **~218 µs / 188 KB** (**2.48× faster** than the paragraph-cached Avalonia baseline).
+- **40-op undo/redo burst (1,000 paragraphs):** **~27 µs / 3.5 KB** (**~75 µs / 21 KB** including a viewport render).
 - **Viewport queries:**
-  - Stream visible glyphs: **~20 µs / 0 B**.
+  - Stream visible glyphs: **~21 µs / 0 B**.
   - In-viewport hit-testing: **~1.1 µs / 0 B** per query.
 
 
