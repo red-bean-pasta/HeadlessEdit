@@ -176,18 +176,16 @@ public class AddBuffer<T>
 
         if (minValidOffset == length)
         {
-            if (Chunks.Count > 1)
+            // Reuse a regular tail chunk and defer allocation when the oversized tail is dropped.
+            var keepTail = LastChunk.Length <= ChunkSize;
+            var dropCount = Chunks.Count - (keepTail ? 1 : 0);
+            if (dropCount > 0)
             {
-                var dropCount = Chunks.Count - 1;
                 Chunks.RemoveRange(0, dropCount);
                 ChunkSums.RemoveRange(0, dropCount);
             }
 
-            if (LastChunk.Length > ChunkSize)
-            {
-                Chunks[0] = new T[ChunkSize];
-            }
-            else if (InChunkNextPosition > 0 && RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            if (keepTail && InChunkNextPosition > 0 && RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
                 Array.Clear(LastChunk, 0, InChunkNextPosition);
             }

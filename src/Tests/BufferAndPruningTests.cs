@@ -222,6 +222,27 @@ public class BufferAndPruningTests
     }
 
     [Fact]
+    public void AddBuffer_PruneOversizedTail_DefersAllocatingItsReplacement()
+    {
+        var buffer = new OffsetAddBuffer(chunkSize: 4);
+        buffer.Append("abcd".AsSpan());
+        buffer.Append("efghi".AsSpan());
+        var end = buffer.Length;
+
+        buffer.Prune(end);
+        Assert.Equal(0, buffer.ChunkCount);
+        Assert.Equal(end, buffer.BaseOffset);
+        Assert.Equal(end, buffer.Length);
+        Assert.Equal((end, 0), buffer.Append(ReadOnlySpan<char>.Empty));
+        buffer.Prune(end);
+        Assert.Equal(0, buffer.ChunkCount);
+
+        Assert.Equal((end, 1), buffer.Append('j'));
+        Assert.Equal(1, buffer.ChunkCount);
+        Assert.Equal("j", buffer.GetSpan(end, 1).ToString());
+    }
+
+    [Fact]
     public void AddBuffer_AppendOverflow_PreservesBufferState()
     {
         var buffer = new OffsetAddBuffer(chunkSize: 2, baseOffset: int.MaxValue - 2);
@@ -294,7 +315,7 @@ public class BufferAndPruningTests
         buffer.Prune(4);
         Assert.Equal(3, buffer.BaseOffset);
 
-        // Full prune at Length drops all dead chunks, resets oversized tail chunk, and stays monotonic.
+        // Full prune at Length drops all chunks when the tail is oversized and preserves the offset.
         buffer.Prune(buffer.Length);
         Assert.Equal(9, buffer.BaseOffset);
         Assert.Equal(9, buffer.Length);
