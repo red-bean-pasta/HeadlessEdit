@@ -6,7 +6,6 @@ using HeadlessEdit.Formatting;
 using HeadlessEdit.Storage.WeightedTree;
 using HeadlessEdit.TextSegmentation;
 using HeadlessEdit.Utils;
-using Icu;
 using JetBrains.Annotations;
 
 namespace HeadlessEdit;
@@ -27,7 +26,8 @@ public class TextManager
     /// </summary>
     public SourceRef Content => _storage[..];
 
-    public Locale Locale { get; private set; }
+    /// <summary>The locale used for text segmentation. An empty string selects the ICU root locale.</summary>
+    public string Locale { get; private set; }
     public Caret Caret => _caret;
 
     /// <summary>
@@ -38,7 +38,7 @@ public class TextManager
 
     public TextManager(
         int undoStackSize = 256,
-        Locale? locale = null)
+        string? locale = null)
         : this(new SourceBuffer(), undoStackSize, locale)
     { }
 
@@ -46,21 +46,21 @@ public class TextManager
         string text,
         FormatTree format,
         int undoStackSize = 256,
-        Locale? locale = null)
+        string? locale = null)
         : this(new SourceBuffer(text, format), undoStackSize, locale)
     { }
 
     public TextManager(
         SourceBuffer storage,
         int undoStackSize = 256,
-        Locale? locale = null)
+        string? locale = null)
     {
         ArgumentNullException.ThrowIfNull(storage);
 
         _storage = storage;
         _caret = new Caret(storage.Length, 0);
         _undoRedoManager = new RecordManager(undoStackSize);
-        Locale = locale ?? new Locale();
+        Locale = IcuBreakIterator.ResolveLocale(locale);
     }
 
 
@@ -71,7 +71,7 @@ public class TextManager
     /// <remarks>Compacting fragmented storage copies the full document text.</remarks>
     public void Compact() => _storage.Compact();
 
-    public void ChangeLocale(Locale newLocale)
+    public void ChangeLocale(string newLocale)
     {
         ArgumentNullException.ThrowIfNull(newLocale);
         Locale = newLocale;

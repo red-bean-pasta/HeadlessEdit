@@ -1,7 +1,6 @@
 using System.Buffers;
 using HeadlessEdit.Compositing.Contracts;
 using HeadlessEdit.Storage.WeightedTree;
-using Icu;
 
 namespace HeadlessEdit.TextSegmentation;
 
@@ -11,7 +10,7 @@ namespace HeadlessEdit.TextSegmentation;
 /// </summary>
 public static class GraphemeBoundaryHelper
 {
-    public static int FindNextBoundary(SourceBuffer source, int index, Locale? locale = null)
+    public static int FindNextBoundary(SourceBuffer source, int index, string? locale = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (index < 0 || index >= source.Length)
@@ -31,7 +30,7 @@ public static class GraphemeBoundaryHelper
         }
     }
 
-    public static int FindPreviousBoundary(SourceBuffer source, int index, Locale? locale = null)
+    public static int FindPreviousBoundary(SourceBuffer source, int index, string? locale = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (index <= 0 || index > source.Length)
@@ -53,7 +52,7 @@ public static class GraphemeBoundaryHelper
         }
     }
 
-    public static int SnapToBoundary(SourceBuffer source, int index, Locale? locale, bool toEnd)
+    public static int SnapToBoundary(SourceBuffer source, int index, string? locale, bool toEnd)
     {
         ArgumentNullException.ThrowIfNull(source);
         WeightedTreeBounds.ValidateIndex(index, source.Length, nameof(index));

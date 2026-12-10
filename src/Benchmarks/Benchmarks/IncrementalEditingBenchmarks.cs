@@ -2,7 +2,6 @@ using Avalonia.Media;
 using AvaloniaEdit.Document;
 using BenchmarkDotNet.Attributes;
 using HeadlessEdit.Benchmarks.Infrastructure;
-using Icu;
 
 namespace HeadlessEdit.Benchmarks.Benchmarks;
 
@@ -17,7 +16,7 @@ public class IncrementalEditingBenchmarks
     [Params(20, 200, 1_000)]
     public int ParagraphCount { get; set; }
 
-    private Locale _locale = null!;
+    private string _locale = null!;
     private BenchmarkFontFormat _font16 = null!;
     private BenchmarkFontFormat _font20 = null!;
     private Typeface _avaloniaTypeface;
@@ -36,7 +35,7 @@ public class IncrementalEditingBenchmarks
         IcuBootstrap.EnsureInitialized();
         AvaloniaHeadlessBootstrap.EnsureInitialized();
 
-        _locale = new Locale("en-US");
+        _locale = "en-US";
         _font16 = new BenchmarkFontFormat(16);
         _font20 = new BenchmarkFontFormat(20);
         _avaloniaTypeface = new Typeface(AvaloniaHeadlessBootstrap.BenchmarkFontFamily);

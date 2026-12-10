@@ -3,7 +3,6 @@ using System.Text;
 using HeadlessEdit.Compositing.Contracts;
 using HeadlessEdit.Storage.WeightedTree;
 using HeadlessEdit.Utils;
-using Icu;
 
 namespace HeadlessEdit.TextSegmentation;
 
@@ -15,7 +14,7 @@ public static unsafe class TextRangeResolver
     public static bool TryFindWordAt(
         SourceBuffer source,
         int caretIndex,
-        Locale? locale,
+        string? locale,
         bool preferLeft,
         out Slice wordRange)
     {
@@ -51,7 +50,7 @@ public static unsafe class TextRangeResolver
     public static bool TryFindClauseAt(
         SourceBuffer source,
         int caretIndex,
-        Locale? locale,
+        string? locale,
         out Slice clauseRange)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -182,7 +181,7 @@ public static unsafe class TextRangeResolver
     public static bool TryFindWordAt(
         ReadOnlySpan<char> text,
         int caretIndex,
-        Locale? locale,
+        string? locale,
         bool preferLeft,
         out Slice wordRange)
     {
@@ -256,7 +255,7 @@ public static unsafe class TextRangeResolver
     public static bool TryFindClauseAt(
         ReadOnlySpan<char> text,
         int caretIndex,
-        Locale? locale,
+        string? locale,
         out Slice clauseRange)
     {
         WeightedTreeBounds.ValidateIndex(caretIndex, text.Length, nameof(caretIndex));

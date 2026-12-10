@@ -8,7 +8,6 @@ using HeadlessEdit.Serialization;
 using HeadlessEdit.Tests.Fixtures;
 using HeadlessEdit.TextStoring;
 using HeadlessEdit.Utils;
-using Icu;
 using Xunit;
 
 namespace HeadlessEdit.Tests;
@@ -22,24 +21,24 @@ public class GraphemeEditingTests
     private static (SourceBuffer Buffer, TextManager Manager) CreateManager(
         string text,
         IFormat? format = null,
-        Locale? locale = null)
+        string? locale = null)
     {
         var fmt = format ?? DefaultFormat;
         var tree = text.Length == 0
             ? FormatTree.Empty
             : new FormatTree(new FormatPiece(fmt, text.Length));
         var buffer = new SourceBuffer(text, tree);
-        var manager = new TextManager(buffer, locale: locale ?? new Locale("en_US"));
+        var manager = new TextManager(buffer, locale: locale ?? "en_US");
         return (buffer, manager);
     }
 
-    private static TextBox CreateBox(string text, IFormat? format = null, float width = 400f, Locale? locale = null)
+    private static TextBox CreateBox(string text, IFormat? format = null, float width = 400f, string? locale = null)
     {
         var fmt = format ?? DefaultFormat;
         var tree = text.Length == 0
             ? FormatTree.Empty
             : new FormatTree(new FormatPiece(fmt, text.Length));
-        return new TextBox(0f, 0f, width, 400f, text, tree, locale: locale ?? new Locale("en_US"));
+        return new TextBox(0f, 0f, width, 400f, text, tree, locale: locale ?? "en_US");
     }
 
     public static IEnumerable<object[]> GraphemeSequenceCases()
@@ -281,7 +280,7 @@ public class GraphemeEditingTests
     [Fact]
     public void HitTesting_GetIndexInLine_SplitsMultiGraphemeLigatureCluster_AndStraddlingGroups()
     {
-        var locale = new Locale("en_US");
+        var locale = "en_US";
         const int scale = LayoutScale.Factor;
 
         // Single HarfBuzz ligature cluster [0, 2) spanning 2 graphemes ("fi"): splits evenly at midpoints 5f and 15f.
@@ -336,7 +335,7 @@ public class GraphemeEditingTests
     [Fact]
     public void HitTesting_GetIndexAt_HandlesCombiningMarksCrLfFlagsFragmentedPiecesChunksAndLongLines()
     {
-        var locale = new Locale("en_US");
+        var locale = "en_US";
 
         // 1. ASCII char adjacent to combining mark ('a' + "e\u0301" + 'b') and format-split 'e' + '\u0301'.
         var markBox = CreateBox("ae\u0301b");

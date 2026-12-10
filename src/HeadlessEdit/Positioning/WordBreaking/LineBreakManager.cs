@@ -1,6 +1,5 @@
 using HeadlessEdit.TextSegmentation;
 using HeadlessEdit.Utils;
-using Icu;
 
 namespace HeadlessEdit.Positioning.WordBreaking;
 
@@ -15,13 +14,13 @@ public static unsafe class LineBreakerManager
     /// Callers must keep <paramref name="pinnedText"/> pinned throughout iteration and must not
     /// interleave another enumeration for the same locale on the same thread.
     /// </summary>
-    public static BreakEnumerator Enumerate(Locale? locale, char* pinnedText, int textLength)
+    public static BreakEnumerator Enumerate(string? locale, char* pinnedText, int textLength)
     {
         IcuBreakIterator.ValidateTextInput(pinnedText, textLength);
         return GetOrCreateForCurrentThread(locale).Enumerate(pinnedText, textLength);
     }
 
     // White-box test seam exposing the thread-local mutable LineBreaker instance.
-    internal static LineBreaker GetOrCreateForCurrentThread(Locale? locale)
+    internal static LineBreaker GetOrCreateForCurrentThread(string? locale)
         => IcuThreadCache<LineBreaker, LineBreaker>.GetOrCreate(locale, static loc => new LineBreaker(loc));
 }

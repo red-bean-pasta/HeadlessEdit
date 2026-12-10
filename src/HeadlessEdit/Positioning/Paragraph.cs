@@ -4,7 +4,6 @@ using HeadlessEdit.Positioning.LineManaging;
 using HeadlessEdit.Positioning.SpanEnumerating;
 using HeadlessEdit.Storage.WeightedTree;
 using HeadlessEdit.Utils;
-using Icu;
 
 namespace HeadlessEdit.Positioning;
 
@@ -59,7 +58,7 @@ public class Paragraph : IWeighted
     /// </summary>
     public int ScaledHeight => Layout.Height;
 
-    public void Update(float lineWidth, in SourceRef paragraph, Locale? locale)
+    public void Update(float lineWidth, in SourceRef paragraph, string? locale)
     {
         FloatValidation.ThrowIfNegativeOrNotFinite(lineWidth, nameof(lineWidth));
         if (paragraph.Length != CharCount)

@@ -1,5 +1,4 @@
 using HeadlessEdit.Utils;
-using Icu;
 
 namespace HeadlessEdit.TextSegmentation;
 
@@ -11,12 +10,12 @@ internal static class IcuThreadCache
     private readonly struct WordBreakerTag { }
     private readonly struct CharacterBreakerTag { }
 
-    public static IcuBreakIterator GetOrCreateWordBreaker(Locale? locale)
+    public static IcuBreakIterator GetOrCreateWordBreaker(string? locale)
         => IcuThreadCache<WordBreakerTag, IcuBreakIterator>.GetOrCreate(
             locale,
             static loc => new IcuBreakIterator(IcuBreakIteratorType.Word, loc));
 
-    public static IcuBreakIterator GetOrCreateCharacterBreaker(Locale? locale)
+    public static IcuBreakIterator GetOrCreateCharacterBreaker(string? locale)
         => IcuThreadCache<CharacterBreakerTag, IcuBreakIterator>.GetOrCreate(
             locale,
             static loc => new IcuBreakIterator(IcuBreakIteratorType.Character, loc));
@@ -46,7 +45,7 @@ internal static class IcuThreadCache<TTag, TValue>
     [ThreadStatic]
     private static ThreadState? _threadState;
 
-    public static TValue GetOrCreate(Locale? locale, Func<Locale, TValue> factory)
+    public static TValue GetOrCreate(string? locale, Func<string, TValue> factory)
     {
         var (libraryHandle, sessionToken) = IcuHooks.GetActiveSession();
 
@@ -59,15 +58,13 @@ internal static class IcuThreadCache<TTag, TValue>
             _threadState = state;
         }
 
-        var resolvedLocale = locale ?? new Locale();
-        if (resolvedLocale.Id is null)
-            throw new ArgumentException("Locale Id cannot be null.", nameof(locale));
+        var resolvedLocale = IcuBreakIterator.ResolveLocale(locale);
 
-        if (state.Entries.TryGetValue(resolvedLocale.Id, out var existing))
+        if (state.Entries.TryGetValue(resolvedLocale, out var existing))
             return existing;
 
         var created = factory(resolvedLocale);
-        state.Entries.Add(resolvedLocale.Id, created);
+        state.Entries.Add(resolvedLocale, created);
         return created;
     }
 }

@@ -3,7 +3,6 @@ using HeadlessEdit.Positioning.SpanEnumerating;
 using HeadlessEdit.Storage.Avl;
 using HeadlessEdit.Storage.WeightedTree;
 using HeadlessEdit.Utils;
-using Icu;
 using JetBrains.Annotations;
 
 namespace HeadlessEdit.Positioning;
@@ -22,7 +21,7 @@ public class Document
     private readonly ParagraphLayoutCache _layouts;
     private AvlNode<Paragraph, LengthSummary> _root;
     private float _width;
-    private Locale? _locale;
+    private string? _locale;
 
     // White-box test seam exposing the internal paragraph AVL tree root.
     internal AvlNode<Paragraph, LengthSummary> Root => _root;
@@ -43,12 +42,12 @@ public class Document
         }
     }
 
-    public Locale? Locale
+    public string? Locale
     {
         get => _locale;
         set
         {
-            if (Equals(_locale, value))
+            if (string.Equals(_locale, value, StringComparison.Ordinal))
                 return;
 
             _locale = value;
@@ -57,7 +56,7 @@ public class Document
     }
 
     /// <summary>Builds a lazy document that retains at most <paramref name="maxCachedParagraphs"/> layouts.</summary>
-    public Document(float width, SourceBuffer doc, Locale? locale = null, int maxCachedParagraphs = 256)
+    public Document(float width, SourceBuffer doc, string? locale = null, int maxCachedParagraphs = 256)
     {
         FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
         ArgumentNullException.ThrowIfNull(doc);

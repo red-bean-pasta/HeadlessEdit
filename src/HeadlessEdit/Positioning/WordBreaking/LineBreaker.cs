@@ -1,5 +1,4 @@
 using HeadlessEdit.TextSegmentation;
-using Icu;
 
 namespace HeadlessEdit.Positioning.WordBreaking;
 
@@ -12,8 +11,9 @@ public sealed unsafe class LineBreaker
 {
     private readonly IcuBreakIterator _iterator;
 
-    public LineBreaker(Locale locale)
+    public LineBreaker(string locale)
     {
+        ArgumentNullException.ThrowIfNull(locale);
         _iterator = new IcuBreakIterator(IcuBreakIteratorType.Line, locale);
     }
 

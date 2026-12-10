@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -7,7 +8,6 @@ using HeadlessEdit.Positioning.WordBreaking;
 using HeadlessEdit.TextSegmentation;
 using HeadlessEdit.Tests.Fixtures;
 using HeadlessEdit.Utils;
-using Icu;
 using Xunit;
 
 namespace HeadlessEdit.Tests;
@@ -47,9 +47,9 @@ public class LineBreakerTests
     [Fact]
     public void Validation_FailsLoudlyOnInvalidArgumentsAndDefaultEnumerator()
     {
-        Assert.Throws<ArgumentNullException>(() => new LineBreaker(null!));
+        Assert.Throws<ArgumentNullException>("locale", () => new LineBreaker(null!));
 
-        var breaker = new LineBreaker(new Locale("en_US"));
+        var breaker = new LineBreaker("en_US");
         unsafe
         {
             const string sample = "Hello";
@@ -58,12 +58,12 @@ public class LineBreakerTests
                 var p = ptr;
                 Assert.Throws<ArgumentOutOfRangeException>(() => breaker.Enumerate(p, -1));
                 Assert.Throws<ArgumentOutOfRangeException>(() =>
-                    LineBreakerManager.Enumerate(new Locale("en_US"), p, -1));
+                    LineBreakerManager.Enumerate("en_US", p, -1));
             }
 
             Assert.Throws<ArgumentNullException>(() => breaker.Enumerate(null, 1));
             Assert.Throws<ArgumentNullException>(() =>
-                LineBreakerManager.Enumerate(new Locale("en_US"), null, 1));
+                LineBreakerManager.Enumerate("en_US", null, 1));
         }
 
         Assert.Throws<InvalidOperationException>(() =>
@@ -74,9 +74,62 @@ public class LineBreakerTests
     }
 
     [Fact]
+    public unsafe void RootLocale_EnumeratesLineWordAndCharacterBreaks()
+    {
+        const string text = "AB";
+        var breaker = new LineBreaker("");
+        fixed (char* ptr = text)
+        {
+            var line = breaker.Enumerate(ptr, text.Length);
+            Assert.True(line.MoveNext());
+            Assert.Equal(new Slice(0, 2), line.Current);
+            Assert.False(line.MoveNext());
+
+            var managedLine = LineBreakerManager.Enumerate("", ptr, text.Length);
+            Assert.True(managedLine.MoveNext());
+            Assert.Equal(new Slice(0, 2), managedLine.Current);
+            Assert.False(managedLine.MoveNext());
+
+            var word = WordBreakerManager.Enumerate("", ptr, text.Length);
+            Assert.True(word.MoveNext());
+            Assert.Equal(new Slice(0, 2), word.Current.Slice);
+            Assert.True(word.Current.IsWord);
+            Assert.False(word.MoveNext());
+
+            var character = CharacterBreakerManager.Enumerate("", ptr, text.Length);
+            Assert.True(character.MoveNext());
+            Assert.Equal(new Slice(0, 1), character.Current);
+            Assert.True(character.MoveNext());
+            Assert.Equal(new Slice(1, 1), character.Current);
+            Assert.False(character.MoveNext());
+        }
+    }
+
+    [Fact]
+    public void ThreadLocalCache_OmittedLocaleResolvesToCurrentCultureOnEachLookup()
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ja-JP");
+            var japanese = LineBreakerManager.GetOrCreateForCurrentThread(null);
+            Assert.Same(LineBreakerManager.GetOrCreateForCurrentThread("ja-JP"), japanese);
+
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            var root = LineBreakerManager.GetOrCreateForCurrentThread(null);
+            Assert.Same(LineBreakerManager.GetOrCreateForCurrentThread(""), root);
+            Assert.NotSame(japanese, root);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Fact]
     public void Enumerate_EmptyTextAndNullZeroLength_YieldsNoSlices()
     {
-        var locale = new Locale("en_US");
+        var locale = "en_US";
         unsafe
         {
             var nullZeroCount = 0;
@@ -98,7 +151,7 @@ public class LineBreakerTests
     [Fact]
     public void Enumerate_EarlyTermination_DoesNotCorruptSubsequentEnumeration()
     {
-        var locale = new Locale("en_US");
+        var locale = "en_US";
         const string firstText = "alpha beta gamma delta";
         const string secondText = "one two three";
         var expectedSecond = CollectBreakSlicesWithManager(locale, secondText);
@@ -123,7 +176,7 @@ public class LineBreakerTests
     public void BreakEnumerator_RootsSafeHandleAcrossGc_WhenLineBreakerIsUnreferenced()
     {
         const string text = "First second third fourth fifth sixth seventh eighth";
-        var locale = new Locale("en_US");
+        var locale = "en_US";
         var expected = CollectBreakSlicesWithManager(locale, text);
         var actual = new List<Slice>();
 
@@ -157,9 +210,9 @@ public class LineBreakerTests
     [Fact]
     public void ThreadLocalCache_ReusesPerThreadAndLocale_AndIsolatesAcrossThreadsAndLocales()
     {
-        var enUs1 = LineBreakerManager.GetOrCreateForCurrentThread(new Locale("en_US"));
-        var enUs2 = LineBreakerManager.GetOrCreateForCurrentThread(new Locale("en_US"));
-        var jaJp = LineBreakerManager.GetOrCreateForCurrentThread(new Locale("ja_JP"));
+        var enUs1 = LineBreakerManager.GetOrCreateForCurrentThread("en_US");
+        var enUs2 = LineBreakerManager.GetOrCreateForCurrentThread(new string("en_US".AsSpan()));
+        var jaJp = LineBreakerManager.GetOrCreateForCurrentThread("ja_JP");
         var default1 = LineBreakerManager.GetOrCreateForCurrentThread(null);
         var default2 = LineBreakerManager.GetOrCreateForCurrentThread(null);
 
@@ -171,9 +224,9 @@ public class LineBreakerTests
         LineBreaker? workerB = null;
 
         var threadA = new Thread(() =>
-            workerA = LineBreakerManager.GetOrCreateForCurrentThread(new Locale("en_US")));
+            workerA = LineBreakerManager.GetOrCreateForCurrentThread("en_US"));
         var threadB = new Thread(() =>
-            workerB = LineBreakerManager.GetOrCreateForCurrentThread(new Locale("en_US")));
+            workerB = LineBreakerManager.GetOrCreateForCurrentThread("en_US"));
 
         threadA.Start();
         threadB.Start();
@@ -203,7 +256,7 @@ public class LineBreakerTests
         };
 
         var baselines = samples
-            .Select(text => CollectBreakSlicesWithManager(new Locale("en_US"), text))
+            .Select(text => CollectBreakSlicesWithManager("en_US", text))
             .ToArray();
 
         const int iterationsPerThread = 200;
@@ -220,7 +273,7 @@ public class LineBreakerTests
                 {
                     var text = samples[threadIndex];
                     var expected = baselines[threadIndex];
-                    var locale = new Locale("en_US");
+                    var locale = "en_US";
 
                     startBarrier.SignalAndWait();
 
@@ -365,7 +418,7 @@ public class LineBreakerTests
         WeakReference<IcuBreakIteratorHandle>? weakHandle = null;
         var worker = new Thread(() =>
         {
-            var locale = new Locale("en_US");
+            var locale = "en_US";
             var slices = CollectBreakSlicesWithManager(locale, "Thread local ICU cleanup test");
             Assert.NotEmpty(slices);
 
@@ -381,7 +434,7 @@ public class LineBreakerTests
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static unsafe BreakEnumerator StartDetachedEnumeration(
-        Locale locale,
+        string locale,
         char* ptr,
         int textLength,
         out WeakReference<LineBreaker> weakBreaker,
@@ -403,7 +456,7 @@ public class LineBreakerTests
         return new WeakReference<IcuBreakIteratorHandle>(handle);
     }
 
-    private static List<Slice> CollectBreakSlicesWithManager(Locale locale, string text)
+    private static List<Slice> CollectBreakSlicesWithManager(string locale, string text)
     {
         var result = new List<Slice>();
         unsafe
@@ -421,7 +474,7 @@ public class LineBreakerTests
     {
         var format = new TestMeasurableFormat(charWidth: 10f);
         var formatTree = new FormatTree(new FormatPiece(format, text.Length));
-        var box = new TextBox(0f, 0f, width, 400f, text, formatTree, locale: new Locale("en_US"));
+        var box = new TextBox(0f, 0f, width, 400f, text, formatTree, locale: "en_US");
 
         var rects = new TextRect[text.Length + 1];
         for (var i = 0; i <= text.Length; i++)

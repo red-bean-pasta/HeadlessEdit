@@ -1,3 +1,4 @@
+using System.Globalization;
 using HeadlessEdit.Utils;
 using Icu;
 
@@ -21,21 +22,21 @@ internal sealed unsafe class IcuBreakIterator
     private readonly IcuBreakBindings _bindings;
     private readonly IcuBreakIteratorHandle _handle;
 
-    public IcuBreakIterator(IcuBreakIteratorType type, Locale locale)
+    internal static string ResolveLocale(string? locale) => locale ?? CultureInfo.CurrentCulture.Name;
+
+    public IcuBreakIterator(IcuBreakIteratorType type, string locale)
     {
         ArgumentNullException.ThrowIfNull(locale);
-        if (locale.Id is null)
-            throw new ArgumentException("Locale Id cannot be null.", nameof(locale));
 
         var bindings = IcuBreakBindings.GetCurrent();
-        var rawHandle = bindings.Open((int)type, locale.Id, null, 0, out var status);
+        var rawHandle = bindings.Open((int)type, locale, null, 0, out var status);
         if (rawHandle == IntPtr.Zero)
         {
             var detail = IsFailure(status)
                 ? $"status {status}"
                 : "ICU returned a null break iterator handle";
             throw new InvalidOperationException(
-                $"ICU {GetTypeName(type)} breaker initialization failed for locale '{locale.Id}': {detail}.");
+                $"ICU {GetTypeName(type)} breaker initialization failed for locale '{locale}': {detail}.");
         }
 
         var safeHandle = new IcuBreakIteratorHandle(
@@ -48,7 +49,7 @@ internal sealed unsafe class IcuBreakIterator
         {
             safeHandle.Dispose();
             throw new InvalidOperationException(
-                $"ICU {GetTypeName(type)} breaker initialization failed for locale '{locale.Id}': {status}.");
+                $"ICU {GetTypeName(type)} breaker initialization failed for locale '{locale}': {status}.");
         }
 
         _type = type;

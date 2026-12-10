@@ -4,7 +4,6 @@ using HeadlessEdit.Compositing.Contracts;
 using HeadlessEdit.Positioning.LineManaging;
 using HeadlessEdit.TextSegmentation;
 using HeadlessEdit.Utils;
-using Icu;
 
 namespace HeadlessEdit.Positioning;
 
@@ -142,7 +141,7 @@ public static class VisualGlyphQuery
         }
     }
 
-    public static int GetIndexAt(in VisualLine line, SourceBuffer storage, Locale? locale, float x)
+    public static int GetIndexAt(in VisualLine line, SourceBuffer storage, string? locale, float x)
     {
         ArgumentNullException.ThrowIfNull(storage);
         if (float.IsNaN(x))
@@ -178,7 +177,7 @@ public static class VisualGlyphQuery
         float scale,
         int lineStartIndex,
         SourceBuffer storage,
-        Locale? locale,
+        string? locale,
         float x)
     {
         ArgumentNullException.ThrowIfNull(storage);
@@ -197,7 +196,7 @@ public static class VisualGlyphQuery
         LineClusters clusters,
         int lineStartIndex,
         SourceBuffer storage,
-        Locale? locale,
+        string? locale,
         float x)
     {
         if (!clusters.TryFindAtX(x, out var hitCluster))
@@ -261,7 +260,7 @@ public static class VisualGlyphQuery
         LineClusters clusters,
         int lineStartIndex,
         SourceBuffer storage,
-        Locale? locale,
+        string? locale,
         float x,
         ClusterSpan hitCluster)
     {
@@ -287,7 +286,7 @@ public static class VisualGlyphQuery
     private static unsafe int MatchInPinnedLineText(
         ReadOnlySpan<char> lineText,
         LineClusters clusters,
-        Locale? locale,
+        string? locale,
         float x,
         ClusterSpan hitCluster)
     {

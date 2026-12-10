@@ -7,7 +7,6 @@ using HeadlessEdit.Positioning.SpanEnumerating;
 using HeadlessEdit.Positioning.WordBreaking;
 using HeadlessEdit.TextSegmentation;
 using HeadlessEdit.Utils;
-using Icu;
 
 namespace HeadlessEdit.Positioning.LineManaging;
 
@@ -25,7 +24,7 @@ public static class LinePositionHelper
         float width,
         in SourceRef source,
         LineManager lines,
-        Locale? locale,
+        string? locale,
         int scale)
     {
         FloatValidation.ThrowIfNegativeOrNotFinite(width, nameof(width));
@@ -62,7 +61,7 @@ public static class LinePositionHelper
         float width,
         in SourceRef visibleSource,
         LineManager lines,
-        Locale? locale,
+        string? locale,
         int scale,
         ref ScopedFontCache fontCache)
     {
@@ -287,7 +286,7 @@ public static class LinePositionHelper
 
     
     private static unsafe RentedArray<int> GetBreakPoints(
-        Locale? locale,
+        string? locale,
         in SourceRef sourceRef)
     {
         var breakPoints = new RentedArray<int>(sourceRef.Length);

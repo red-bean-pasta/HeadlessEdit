@@ -5,7 +5,6 @@ using HeadlessEdit.Formatting;
 using HeadlessEdit.Positioning;
 using HeadlessEdit.Storage.WeightedTree;
 using HeadlessEdit.Utils;
-using Icu;
 
 namespace HeadlessEdit;
 
@@ -35,7 +34,7 @@ public class TextBox
     /// </summary>
     public SourceRef Content => _storage[..];
 
-    public Locale Locale => Buffer.Locale;
+    public string Locale => Buffer.Locale;
     public Caret Caret => Buffer.Caret;
 
 
@@ -45,7 +44,7 @@ public class TextBox
         float width,
         float height,
         int undoStackSize = 256,
-        Locale? locale = null
+        string? locale = null
     ) : this(x, y, width, height, string.Empty, new FormatTree(), undoStackSize, locale)
     { }
 
@@ -57,7 +56,7 @@ public class TextBox
         string text,
         FormatTree format,
         int undoStackSize = 256,
-        Locale? locale = null)
+        string? locale = null)
     {
         FloatValidation.ThrowIfNotFinite(x, nameof(x));
         FloatValidation.ThrowIfNotFinite(y, nameof(y));

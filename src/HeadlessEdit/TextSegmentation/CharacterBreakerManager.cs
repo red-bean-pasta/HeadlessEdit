@@ -1,5 +1,3 @@
-using Icu;
-
 namespace HeadlessEdit.TextSegmentation;
 
 /// <summary>
@@ -7,13 +5,13 @@ namespace HeadlessEdit.TextSegmentation;
 /// </summary>
 public static unsafe class CharacterBreakerManager
 {
-    public static BreakEnumerator Enumerate(Locale? locale, char* pinnedText, int textLength)
+    public static BreakEnumerator Enumerate(string? locale, char* pinnedText, int textLength)
     {
         IcuBreakIterator.ValidateTextInput(pinnedText, textLength);
         return GetOrCreateForCurrentThread(locale).Enumerate(pinnedText, textLength);
     }
 
     // Internal access to the thread-local mutable IcuBreakIterator for direct boundary queries in TextManager.
-    internal static IcuBreakIterator GetOrCreateForCurrentThread(Locale? locale)
+    internal static IcuBreakIterator GetOrCreateForCurrentThread(string? locale)
         => IcuThreadCache.GetOrCreateCharacterBreaker(locale);
 }

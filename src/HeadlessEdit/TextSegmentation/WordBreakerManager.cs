@@ -1,5 +1,3 @@
-using Icu;
-
 namespace HeadlessEdit.TextSegmentation;
 
 /// <summary>
@@ -7,12 +5,12 @@ namespace HeadlessEdit.TextSegmentation;
 /// </summary>
 public static unsafe class WordBreakerManager
 {
-    public static WordBreakEnumerator Enumerate(Locale? locale, char* pinnedText, int textLength)
+    public static WordBreakEnumerator Enumerate(string? locale, char* pinnedText, int textLength)
     {
         IcuBreakIterator.ValidateTextInput(pinnedText, textLength);
         return GetOrCreateForCurrentThread(locale).EnumerateWords(pinnedText, textLength);
     }
 
-    private static IcuBreakIterator GetOrCreateForCurrentThread(Locale? locale)
+    private static IcuBreakIterator GetOrCreateForCurrentThread(string? locale)
         => IcuThreadCache.GetOrCreateWordBreaker(locale);
 }

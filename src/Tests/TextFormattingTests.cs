@@ -8,7 +8,6 @@ using HeadlessEdit.Serialization;
 using HeadlessEdit.Tests.Fixtures;
 using HeadlessEdit.TextSegmentation;
 using HeadlessEdit.Utils;
-using Icu;
 using Xunit;
 using UndoRecord = HeadlessEdit.Editing.Recording.Record;
 
@@ -25,7 +24,7 @@ public class TextFormattingTests
     private static (SourceBuffer Buffer, TextManager Manager) CreateManager(
         string text,
         IFormat? initialFormat = null,
-        Locale? locale = null)
+        string? locale = null)
     {
         var fmt = initialFormat ?? DefaultFormat;
         var tree = text.Length == 0
@@ -36,7 +35,7 @@ public class TextFormattingTests
         return (buffer, manager);
     }
 
-    private static TextBox CreateBox(string text, IFormat? initialFormat = null, Locale? locale = null, float width = 400f)
+    private static TextBox CreateBox(string text, IFormat? initialFormat = null, string? locale = null, float width = 400f)
     {
         var fmt = initialFormat ?? DefaultFormat;
         var tree = text.Length == 0
@@ -93,10 +92,10 @@ public class TextFormattingTests
         string expectedFormatted,
         bool useClause,
         bool preferLeft = true,
-        Locale? locale = null,
+        string? locale = null,
         bool snapToGrapheme = true)
     {
-        var (buffer, manager) = CreateManager(text, DefaultFormat, locale ?? new Locale("en_US"));
+        var (buffer, manager) = CreateManager(text, DefaultFormat, locale ?? "en_US");
         manager.UpdateCaret(caretIndex, 0, toLeft: false, snapToGrapheme: snapToGrapheme);
 
         if (useClause)
@@ -419,8 +418,8 @@ public class TextFormattingTests
     [Fact]
     public void FormatSelectionOrWord_EnglishCjkNewlinesAndBoundaries_ResolvesExpectedRanges()
     {
-        var enUs = new Locale("en_US");
-        var zhCn = new Locale("zh_CN");
+        var enUs = "en_US";
+        var zhCn = "zh_CN";
 
         var (nullBuf, nullMgr) = CreateManager("abc");
         Assert.Throws<ArgumentNullException>("format", () => nullMgr.FormatSelectionOrWord(null!));
@@ -463,7 +462,7 @@ public class TextFormattingTests
     [Fact]
     public void FormatSelectionOrWord_UndoRedoRestoresCaret_AndRedundantFormatNoOps()
     {
-        var box = CreateBox("hello world", DefaultFormat, new Locale("en_US"));
+        var box = CreateBox("hello world", DefaultFormat, "en_US");
         box.Buffer.UpdateCaret(2, 0, toLeft: false); // inside "hello"
         box.Buffer.FormatSelectionOrWord(HighlightFormat);
 
@@ -487,11 +486,11 @@ public class TextFormattingTests
     [Fact]
     public void FormatSelectionOrClause_WhitespaceTrimmingWordFusionAndMultilingualPunctuation_ResolvesExpectedRanges()
     {
-        var enUs = new Locale("en_US");
-        var zhCn = new Locale("zh_CN");
-        var jaJp = new Locale("ja_JP");
-        var arSa = new Locale("ar_SA");
-        var hiIn = new Locale("hi_IN");
+        var enUs = "en_US";
+        var zhCn = "zh_CN";
+        var jaJp = "ja_JP";
+        var arSa = "ar_SA";
+        var hiIn = "hi_IN";
 
         var (nullBuf, nullMgr) = CreateManager("abc");
         Assert.Throws<ArgumentNullException>("format", () => nullMgr.FormatSelectionOrClause(null!));
@@ -541,7 +540,7 @@ public class TextFormattingTests
     [Fact]
     public void FormatSelectionOrClause_UndoRedoRestoresCaret_AndRedundantFormatNoOps()
     {
-        var box = CreateBox("First, second word.", DefaultFormat, new Locale("en_US"));
+        var box = CreateBox("First, second word.", DefaultFormat, "en_US");
         box.Buffer.UpdateCaret(9, 0, toLeft: false); // inside "second"
         box.Buffer.FormatSelectionOrClause(HighlightFormat);
 
@@ -574,7 +573,7 @@ public class TextFormattingTests
         Assert.Throws<ArgumentOutOfRangeException>("length", () => buffer.ChangeFormat(3, int.MaxValue, HighlightFormat));
         buffer.ChangeFormat(5, 0, HighlightFormat); // valid zero-length no-op
 
-        var locale = new Locale("en_US");
+        var locale = "en_US";
         var layoutSource = new SourceBuffer("Hello", new FormatTree(new FormatPiece(DefaultFormat, 5)));
         var doc = new Document(300f, layoutSource, locale);
         Assert.Throws<ArgumentOutOfRangeException>("start", () => doc.UpdateFormat(-1, 1));
@@ -631,16 +630,16 @@ public class TextFormattingTests
     [Fact]
     public void ConcurrentWordAndClauseFormatting_SameLocale_ProducesConsistentResults()
     {
-        var cases = new (string Text, int Caret, Locale Locale, string ExpectedWord, string ExpectedClause)[]
+        var cases = new (string Text, int Caret, string Locale, string ExpectedWord, string ExpectedClause)[]
         {
-            ("Alpha beta, gamma delta.", 14, new Locale("en_US"), "gamma", "gamma delta"),
-            ("It costs $1,234.56; total?", 12, new Locale("en_US"), "1,234.56", "It costs $1,234.56"),
-            ("你好 谢谢，再见。", 4, new Locale("zh_CN"), "谢谢", "你好 谢谢"),
-            ("价格是3.14元、共1,000个；太好了！", 12, new Locale("zh_CN"), "1,000", "共1,000个"),
-            ("こんにちは、世界。ボブ・スミスです！", 14, new Locale("ja_JP"), "スミス", "ボブ・スミスです"),
-            ("Don't stop well-known facts; ok!", 17, new Locale("en_US"), "known", "Don't stop well-known facts"),
-            ("First\nSecond clause, third!", 10, new Locale("en_US"), "Second", "Second clause"),
-            ("مرحبا، عالم؛ كيف حالك؟", 9, new Locale("ar_SA"), "عالم", "عالم")
+            ("Alpha beta, gamma delta.", 14, "en_US", "gamma", "gamma delta"),
+            ("It costs $1,234.56; total?", 12, "en_US", "1,234.56", "It costs $1,234.56"),
+            ("你好 谢谢，再见。", 4, "zh_CN", "谢谢", "你好 谢谢"),
+            ("价格是3.14元、共1,000个；太好了！", 12, "zh_CN", "1,000", "共1,000个"),
+            ("こんにちは、世界。ボブ・スミスです！", 14, "ja_JP", "スミス", "ボブ・スミスです"),
+            ("Don't stop well-known facts; ok!", 17, "en_US", "known", "Don't stop well-known facts"),
+            ("First\nSecond clause, third!", 10, "en_US", "Second", "Second clause"),
+            ("مرحبا، عالم؛ كيف حالك؟", 9, "ar_SA", "عالم", "عالم")
         };
 
         const int iterationsPerThread = 100;

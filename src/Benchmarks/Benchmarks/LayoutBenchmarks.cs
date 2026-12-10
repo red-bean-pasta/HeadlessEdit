@@ -6,7 +6,6 @@ using BenchmarkDotNet.Attributes;
 using HeadlessEdit.Benchmarks.Infrastructure;
 using HeadlessEdit.Compositing.Contracts;
 using HeadlessEdit.Positioning;
-using Icu;
 using Topten.RichTextKit;
 
 namespace HeadlessEdit.Benchmarks.Benchmarks;
@@ -21,7 +20,7 @@ public class LayoutBenchmarks
     [Params(1_000, 10_000, 50_000)]
     public int DocumentChars { get; set; }
 
-    private Locale _locale = null!;
+    private string _locale = null!;
     private BenchmarkFontFormat _fontFormat = null!;
     private BenchmarkMeasurableFormat _measurableFormat = null!;
     private RichTextKitFontMapper _rtkFontMapper = null!;
@@ -43,7 +42,7 @@ public class LayoutBenchmarks
         IcuBootstrap.EnsureInitialized();
         AvaloniaHeadlessBootstrap.EnsureInitialized();
 
-        _locale = new Locale("en-US");
+        _locale = "en-US";
         _fontFormat = new BenchmarkFontFormat(16);
         _measurableFormat = new BenchmarkMeasurableFormat();
         _rtkFontMapper = new RichTextKitFontMapper();

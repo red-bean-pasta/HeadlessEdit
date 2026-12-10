@@ -1,3 +1,4 @@
+using System.Globalization;
 using HarfBuzzSharp;
 using HeadlessEdit.Compositing.Contracts;
 using HeadlessEdit.Formatting;
@@ -24,6 +25,53 @@ public class TextBoxLayoutTests
         var format = new TestMeasurableFormat(charWidth: 10f);
         var formatTree = new FormatTree(new FormatPiece(format, text.Length));
         return new TextBox(x, y, width, height, text, formatTree);
+    }
+
+    [Theory]
+    [InlineData("ja-JP")]
+    [InlineData("")]
+    public void OmittedLocale_UsesCurrentCulture(string cultureName)
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = cultureName.Length == 0
+                ? CultureInfo.InvariantCulture
+                : CultureInfo.GetCultureInfo(cultureName);
+
+            Assert.Equal(cultureName, new TextManager().Locale);
+            Assert.Equal(cultureName, new TextBox(0f, 0f, 100f, 100f).Locale);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Fact]
+    public void ChangeLocale_ToRootReportsChangeAndInvalidatesTextBoxLayout()
+    {
+        const string text = "sample text";
+        var format = new CountingMeasurableFormat();
+        var formats = new FormatTree(new FormatPiece(format, text.Length));
+        var box = new TextBox(0f, 0f, 100f, 100f, text, formats, locale: "ja-JP");
+        var changes = new List<TextManagerChange>();
+        box.Buffer.Changed += changes.Add;
+
+        box.GetVisibleCharRect(0);
+        var glyphRequests = format.GlyphRequests;
+
+        box.Buffer.ChangeLocale("");
+
+        Assert.Equal(new TextManagerChange(Locale: ""), Assert.Single(changes));
+        Assert.Equal("", box.Buffer.Locale);
+        Assert.Equal("", box.Locale);
+        var rootRect = box.GetVisibleCharRect(0);
+        Assert.True(format.GlyphRequests > glyphRequests);
+
+        var rootBox = new TextBox(0f, 0f, 100f, 100f, text, formats, locale: "");
+        Assert.Equal("", rootBox.Locale);
+        Assert.Equal(rootBox.GetVisibleCharRect(0), rootRect);
     }
 
     [Fact]
@@ -306,7 +354,7 @@ public class TextBoxLayoutTests
         Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(3).Y);
 
         box.Scroll(0f);
-        box.Buffer.ChangeLocale(new Icu.Locale("ja_JP"));
+        box.Buffer.ChangeLocale("ja_JP");
         box.ChangeSize(30f, box.Height);
         Assert.Equal(3, box.GetIndexAt(box.X, box.Y));
         Assert.Equal(box.Y - 9f, box.GetVisibleCharRect(3).Y);

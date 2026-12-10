@@ -4,7 +4,6 @@ using HeadlessEdit.Positioning;
 using HeadlessEdit.Serialization;
 using HeadlessEdit.Tests.Fixtures;
 using HeadlessEdit.TextSegmentation;
-using Icu;
 using Xunit;
 
 namespace HeadlessEdit.Tests;
@@ -140,7 +139,7 @@ public class OwnershipAndSegmentationTests
     [Fact]
     public void GraphemeBoundaryHelper_LongRunsCombiningMarksZwjAndRegionalIndicators_AreExact()
     {
-        var locale = new Locale("en_US");
+        var locale = "en_US";
 
         // Long combining-mark run (> 64 chars) surrounded by ASCII
         var longCombining = "a" + "e" + new string('\u0301', 80) + "b";
@@ -164,13 +163,13 @@ public class OwnershipAndSegmentationTests
         fragmented.Insert(1, "\r\n".AsSpan(), DefaultFormat);
         AssertGraphemeBoundariesMatchBuffer(fragmented, locale);
 
-        static void AssertGraphemeBoundariesMatchIcu(string text, Locale loc)
+        static void AssertGraphemeBoundariesMatchIcu(string text, string loc)
         {
             var buffer = new SourceBuffer(text, new FormatTree(new FormatPiece(DefaultFormat, text.Length)));
             AssertGraphemeBoundariesMatchBuffer(buffer, loc);
         }
 
-        static unsafe void AssertGraphemeBoundariesMatchBuffer(SourceBuffer buffer, Locale loc)
+        static unsafe void AssertGraphemeBoundariesMatchBuffer(SourceBuffer buffer, string loc)
         {
             var text = TextSerializer.Serialize(buffer);
             var expected = new List<int> { 0 };
@@ -262,8 +261,8 @@ public class OwnershipAndSegmentationTests
         Assert.Equal(box.Y, box.GetVisibleCharRect(0).Y);
         Assert.Equal("End", TextSerializer.Serialize(box.Content));
 
-        box.Buffer.ChangeLocale(new Locale("ja_JP"));
-        Assert.Equal("ja_JP", box.Locale.Id);
+        box.Buffer.ChangeLocale("ja_JP");
+        Assert.Equal("ja_JP", box.Locale);
 
         // TextManager(SourceBuffer) rejects null and fails loudly if external mutation drifts caret out of bounds.
         Assert.Throws<ArgumentNullException>("storage", () => new TextManager((SourceBuffer)null!));

@@ -726,7 +726,7 @@ public class TextEditingTests
 
         manager.Format(1, 2, new TestMeasurableFormat(charWidth: 18f));
 
-        var locale = new Icu.Locale("ja_JP");
+        var locale = "ja_JP";
         manager.ChangeLocale(locale);
 
         Assert.Collection(changes,
@@ -736,7 +736,7 @@ public class TextEditingTests
             entry => Assert.Equal((new TextManagerChange(new Slice(1, 2), new Slice(2, 2)), "afXY", new Caret(2, 2)), entry),
             entry => Assert.Equal((new TextManagerChange(ChangedFormat: new Slice(1, 2)), "afXY", new Caret(2, 2)), entry),
             entry => Assert.Equal((new TextManagerChange(Locale: locale), "afXY", new Caret(2, 2)), entry));
-        Assert.Same(locale, manager.Locale);
+        Assert.Equal(locale, manager.Locale);
     }
 
     [Fact]

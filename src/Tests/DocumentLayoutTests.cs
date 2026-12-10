@@ -4,7 +4,6 @@ using HeadlessEdit.Formatting.Measuring;
 using HeadlessEdit.Positioning;
 using HeadlessEdit.Storage.WeightedTree;
 using HeadlessEdit.Tests.Fixtures;
-using Icu;
 using Xunit;
 
 namespace HeadlessEdit.Tests;
@@ -120,11 +119,18 @@ public class DocumentLayoutTests
         Assert.Equal(new[] { (5, 0f), (7, 20f) }, ReadLines(document, 5, 40));
         Assert.True(previous.HasLayout);
 
-        var locale = new Locale("ja_JP");
+        var locale = "ja_JP";
         document.Locale = locale;
-        Assert.Same(locale, document.Locale);
+        Assert.Equal(locale, document.Locale);
         Assert.All(paragraphs, paragraph => Assert.False(paragraph.HasLayout));
         Assert.Equal(new[] { (7, 0f) }, ReadLines(document, 8, 0));
+
+        document.Locale = new string(locale.AsSpan());
+        Assert.True(previous.HasLayout);
+
+        document.Locale = "";
+        Assert.Equal("", document.Locale);
+        Assert.All(paragraphs, paragraph => Assert.False(paragraph.HasLayout));
     }
 
     [Fact]
