@@ -12,7 +12,6 @@ using Xunit;
 
 namespace HeadlessEdit.Tests;
 
-[Collection("ICU Collection")]
 public class TextBoxLayoutTests
 {
     private static TextBox CreateTextBox(

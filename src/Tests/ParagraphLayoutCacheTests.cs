@@ -7,7 +7,6 @@ using Xunit;
 
 namespace HeadlessEdit.Tests;
 
-[Collection("ICU Collection")]
 public class ParagraphLayoutCacheTests
 {
     [Fact]

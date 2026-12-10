@@ -8,7 +8,6 @@ using Xunit;
 
 namespace HeadlessEdit.Tests;
 
-[Collection("ICU Collection")]
 public class OwnershipAndSegmentationTests
 {
     private static readonly TestMeasurableFormat DefaultFormat = new(charWidth: 10f);

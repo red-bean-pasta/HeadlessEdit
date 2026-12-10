@@ -12,7 +12,6 @@ using Xunit;
 
 namespace HeadlessEdit.Tests;
 
-[Collection("ICU Collection")]
 public class LineBreakerTests
 {
     private sealed class CloseCounter

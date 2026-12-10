@@ -32,7 +32,6 @@ public class IncrementalEditingBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        IcuBootstrap.EnsureInitialized();
         AvaloniaHeadlessBootstrap.EnsureInitialized();
 
         _locale = "en-US";

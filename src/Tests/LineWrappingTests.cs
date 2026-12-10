@@ -8,7 +8,6 @@ using Xunit;
 
 namespace HeadlessEdit.Tests;
 
-[Collection("ICU Collection")]
 public class LineWrappingTests
 {
     private static TextBox CreateMeasurableBox(string text, float width, float height = 400f, float charWidth = 10f)

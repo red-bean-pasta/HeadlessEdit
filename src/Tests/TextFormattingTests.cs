@@ -13,7 +13,6 @@ using UndoRecord = HeadlessEdit.Editing.Recording.Record;
 
 namespace HeadlessEdit.Tests;
 
-[Collection("ICU Collection")]
 public class TextFormattingTests
 {
     private static readonly TestMeasurableFormat DefaultFormat = new(charWidth: 10f);

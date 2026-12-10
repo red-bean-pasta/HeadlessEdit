@@ -12,7 +12,6 @@ using Xunit;
 
 namespace HeadlessEdit.Tests;
 
-[Collection("ICU Collection")]
 public class GraphemeEditingTests
 {
     private static readonly TestMeasurableFormat DefaultFormat = new(charWidth: 10f);

@@ -72,7 +72,10 @@ HeadlessEdit is not intended to replace full text layout and rendering framework
 ## Requirements
 - C#
 - .NET 6.0 or newer
-- System ICU libraries available at runtime (used via `icu.net`)
+- Native ICU 
+
+> HeadlessEdit loads the built-in ICU on Windows 10 version 1903 or later, Windows 11, macOS, Linux, and Android 12 or later. 
+> If your app ships bundled ICU, call `IcuLibrary.Configure(...)` first.
 
 
 ## Limitations

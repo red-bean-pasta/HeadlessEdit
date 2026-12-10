@@ -788,7 +788,6 @@ public class WeightedTreeTests
     }
 }
 
-[Collection("ICU Collection")]
 public class DocumentBoundsRegressionTests
 {
     private static readonly TestMeasurableFormat DefaultFormat = new(charWidth: 10f);

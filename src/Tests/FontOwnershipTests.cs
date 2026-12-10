@@ -9,7 +9,6 @@ using Xunit;
 
 namespace HeadlessEdit.Tests;
 
-[Collection("ICU Collection")]
 public class FontOwnershipTests
 {
     private static Face LoadBundledFace()
