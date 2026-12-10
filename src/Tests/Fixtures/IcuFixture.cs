@@ -3,7 +3,7 @@ using Xunit;
 
 namespace HeadlessEdit.Tests.Fixtures;
 
-public sealed class IcuFixture : IDisposable
+public sealed class IcuFixture
 {
     static IcuFixture()
     {
@@ -25,11 +25,6 @@ public sealed class IcuFixture : IDisposable
     public IcuFixture()
     {
         Wrapper.Init();
-    }
-
-    public void Dispose()
-    {
-        Wrapper.Cleanup();
     }
 }
 

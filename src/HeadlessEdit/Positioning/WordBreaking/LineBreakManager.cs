@@ -1,5 +1,4 @@
 using HeadlessEdit.TextSegmentation;
-using HeadlessEdit.Utils;
 
 namespace HeadlessEdit.Positioning.WordBreaking;
 

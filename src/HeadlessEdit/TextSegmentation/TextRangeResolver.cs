@@ -265,7 +265,7 @@ public static unsafe class TextRangeResolver
             return false;
         }
 
-        var bindings = IcuBreakBindings.GetCurrent();
+        var bindings = IcuBreakBindings.Instance;
         var rawStart = 0;
         var rawEnd = text.Length;
         var expectedStart = 0;

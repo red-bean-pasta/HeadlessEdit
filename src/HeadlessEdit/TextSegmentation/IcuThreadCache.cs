@@ -1,9 +1,7 @@
-using HeadlessEdit.Utils;
-
 namespace HeadlessEdit.TextSegmentation;
 
 /// <summary>
-/// Caches per-locale ICU character and word breakers in physical-thread TLS, resetting entries automatically if ICU is reinitialized.
+/// Caches per-locale ICU character and word breakers on each physical thread.
 /// </summary>
 internal static class IcuThreadCache
 {
@@ -22,49 +20,25 @@ internal static class IcuThreadCache
 }
 
 /// <summary>
-/// Provides a reusable physical-thread-local per-locale cache keyed by <typeparamref name="TTag"/>
-/// that resets automatically when the active native ICU session changes.
+/// Provides a physical-thread-local per-locale cache with separate entries for each <typeparamref name="TTag"/>.
 /// </summary>
 internal static class IcuThreadCache<TTag, TValue>
 {
-    private sealed class ThreadState
-    {
-        public ThreadState(IntPtr libraryHandle, object sessionToken)
-        {
-            LibraryHandle = libraryHandle;
-            SessionToken = sessionToken;
-        }
-
-        public IntPtr LibraryHandle { get; }
-        public object SessionToken { get; }
-        public Dictionary<string, TValue> Entries { get; } = new(StringComparer.Ordinal);
-    }
-
     // Physical-thread TLS isolates mutable ICU iterators per OS thread without locking
     // or AsyncLocal context-flow races, and lets exited threads' caches become eligible for GC.
     [ThreadStatic]
-    private static ThreadState? _threadState;
+    private static Dictionary<string, TValue>? _entries;
 
     public static TValue GetOrCreate(string? locale, Func<string, TValue> factory)
     {
-        var (libraryHandle, sessionToken) = IcuHooks.GetActiveSession();
-
-        var state = _threadState;
-        if (state is null
-            || state.LibraryHandle != libraryHandle
-            || !ReferenceEquals(state.SessionToken, sessionToken))
-        {
-            state = new ThreadState(libraryHandle, sessionToken);
-            _threadState = state;
-        }
-
+        var entries = _entries ??= new Dictionary<string, TValue>(StringComparer.Ordinal);
         var resolvedLocale = IcuBreakIterator.ResolveLocale(locale);
 
-        if (state.Entries.TryGetValue(resolvedLocale, out var existing))
+        if (entries.TryGetValue(resolvedLocale, out var existing))
             return existing;
 
         var created = factory(resolvedLocale);
-        state.Entries.Add(resolvedLocale, created);
+        entries.Add(resolvedLocale, created);
         return created;
     }
 }

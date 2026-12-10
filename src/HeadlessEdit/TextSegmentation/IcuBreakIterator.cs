@@ -1,6 +1,5 @@
 using System.Globalization;
 using HeadlessEdit.Utils;
-using Icu;
 
 namespace HeadlessEdit.TextSegmentation;
 
@@ -18,6 +17,9 @@ internal enum IcuBreakIteratorType
 /// </summary>
 internal sealed unsafe class IcuBreakIterator
 {
+    // ICU reads the incoming UErrorCode, which must start at U_ZERO_ERROR.
+    private const int ZeroError = 0;
+
     private readonly IcuBreakIteratorType _type;
     private readonly IcuBreakBindings _bindings;
     private readonly IcuBreakIteratorHandle _handle;
@@ -28,8 +30,9 @@ internal sealed unsafe class IcuBreakIterator
     {
         ArgumentNullException.ThrowIfNull(locale);
 
-        var bindings = IcuBreakBindings.GetCurrent();
-        var rawHandle = bindings.Open((int)type, locale, null, 0, out var status);
+        var bindings = IcuBreakBindings.Instance;
+        var status = ZeroError;
+        var rawHandle = bindings.Open((int)type, locale, null, 0, ref status);
         if (rawHandle == IntPtr.Zero)
         {
             var detail = IsFailure(status)
@@ -39,11 +42,7 @@ internal sealed unsafe class IcuBreakIterator
                 $"ICU {GetTypeName(type)} breaker initialization failed for locale '{locale}': {detail}.");
         }
 
-        var safeHandle = new IcuBreakIteratorHandle(
-            rawHandle,
-            bindings.ClosePtr,
-            bindings.LibraryHandle,
-            bindings.SessionToken);
+        var safeHandle = new IcuBreakIteratorHandle(rawHandle, bindings.ClosePtr);
 
         if (IsFailure(status))
         {
@@ -205,11 +204,8 @@ internal sealed unsafe class IcuBreakIterator
     {
         ValidateTextInput(pinnedText, textLength);
 
-        if (!IcuHooks.IsSessionActive(_bindings.LibraryHandle, _bindings.SessionToken))
-            throw new InvalidOperationException(
-                "ICU native library has been cleaned up or reinitialized since this break iterator was created.");
-
-        _bindings.SetText(_handle, pinnedText, textLength, out var status);
+        var status = ZeroError;
+        _bindings.SetText(_handle, pinnedText, textLength, ref status);
         if (IsFailure(status))
             throw new InvalidOperationException($"ICU failed to set text: {status}.");
     }
@@ -224,5 +220,5 @@ internal sealed unsafe class IcuBreakIterator
         _ => type.ToString()
     };
 
-    private static bool IsFailure(ErrorCode code) => (int)code > 0;
+    private static bool IsFailure(int code) => code > 0;
 }
