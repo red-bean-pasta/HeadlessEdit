@@ -1,3 +1,4 @@
+using System.Globalization;
 using HeadlessEdit.Compositing.Contracts;
 using HeadlessEdit.Formatting;
 using HeadlessEdit.Formatting.Measuring;
@@ -12,6 +13,40 @@ namespace HeadlessEdit.Tests;
 public class DocumentLayoutTests
 {
     private static readonly TestMeasurableFormat DefaultFormat = new();
+
+    [Theory]
+    [InlineData("ja-JP")]
+    [InlineData("")]
+    public void Constructor_OmittedLocaleKeepsTheCultureAtConstruction(string cultureName)
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = cultureName.Length == 0
+                ? CultureInfo.InvariantCulture
+                : CultureInfo.GetCultureInfo(cultureName);
+            var document = new Document(100f, CreateSource("a"));
+            Assert.Equal(cultureName, document.Locale);
+
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            Assert.Equal(cultureName, document.Locale);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Fact]
+    public void LocaleSetter_RejectsNullAndPreservesExistingLayout()
+    {
+        var document = new Document(100f, CreateSource("a"), locale: "ja_JP");
+        ReadLines(document, 0, 0);
+
+        Assert.Throws<ArgumentNullException>("value", () => document.Locale = null!);
+        Assert.Equal("ja_JP", document.Locale);
+        Assert.True(document.Root.Value.HasLayout);
+    }
 
     [Fact]
     public void EnumerateLines_UsesTheContainingLineAsOriginAcrossWrapsAndParagraphs()

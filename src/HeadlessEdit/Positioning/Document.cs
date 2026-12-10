@@ -2,6 +2,7 @@ using HeadlessEdit.Compositing.Contracts;
 using HeadlessEdit.Positioning.SpanEnumerating;
 using HeadlessEdit.Storage.Avl;
 using HeadlessEdit.Storage.WeightedTree;
+using HeadlessEdit.TextSegmentation;
 using HeadlessEdit.Utils;
 using JetBrains.Annotations;
 
@@ -21,7 +22,7 @@ public class Document
     private readonly ParagraphLayoutCache _layouts;
     private AvlNode<Paragraph, LengthSummary> _root;
     private float _width;
-    private string? _locale;
+    private string _locale;
 
     // White-box test seam exposing the internal paragraph AVL tree root.
     internal AvlNode<Paragraph, LengthSummary> Root => _root;
@@ -42,11 +43,13 @@ public class Document
         }
     }
 
-    public string? Locale
+    /// <summary>The locale used for paragraph layout. The default is the culture name at construction.</summary>
+    public string Locale
     {
         get => _locale;
         set
         {
+            ArgumentNullException.ThrowIfNull(value);
             if (string.Equals(_locale, value, StringComparison.Ordinal))
                 return;
 
@@ -73,7 +76,7 @@ public class Document
         _root = root!;
         _source = doc;
         _width = width;
-        _locale = locale;
+        _locale = IcuBreakIterator.ResolveLocale(locale);
         _layouts = new ParagraphLayoutCache(maxCachedParagraphs);
     }
 
