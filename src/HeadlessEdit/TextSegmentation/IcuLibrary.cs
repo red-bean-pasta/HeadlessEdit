@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 
 namespace HeadlessEdit.TextSegmentation;
 
@@ -43,7 +42,7 @@ internal sealed class IcuLibraryLoader
             var handle = NativeLibrary.Load(libraryPath);
             try
             {
-                var suffix = ResolveConfiguredSuffix(handle, symbolSuffix, libraryPath);
+                var suffix = ResolveConfiguredSuffix(handle, symbolSuffix);
                 _library = (handle, suffix);
             }
             catch
@@ -91,13 +90,12 @@ internal sealed class IcuLibraryLoader
 
     private static (IntPtr Handle, string SymbolSuffix) DiscoverLibrary()
     {
-        var candidates = GetLibraryCandidates().ToArray();
-        foreach (var candidate in candidates)
+        foreach (var candidate in GetLibraryCandidates())
         {
             if (!TryLoadCandidate(candidate, out var handle))
                 continue;
 
-            if (DetectSymbolSuffix(handle, GetFilenameSuffix(candidate)) is { } suffix)
+            if (DetectSymbolSuffix(handle) is { } suffix)
                 return (handle, suffix);
 
             NativeLibrary.Free(handle);
@@ -105,16 +103,17 @@ internal sealed class IcuLibraryLoader
 
         throw new DllNotFoundException(
             $"No usable ICU library was found on {RuntimeInformation.OSDescription}. " +
-            $"Tried {string.Join(", ", candidates)}. Use IcuLibrary.Configure(...) to provide an ICU library.");
+            $"Tried {DescribeLibraryCandidates()}. Use IcuLibrary.Configure(...) to provide an ICU library.");
     }
 
-    internal static bool TryLoadCandidate(string candidate, out IntPtr handle) =>
+    private static bool TryLoadCandidate(string candidate, out IntPtr handle) =>
         OperatingSystem.IsWindows()
-            // Keep the current working directory out of automatic DLL discovery.
-            ? NativeLibrary.TryLoad(candidate, typeof(IcuLibrary).Assembly, DllImportSearchPath.SafeDirectories, out handle)
+            // Plugin DLLs can live beside HeadlessEdit.dll in a separate directory from the host.
+            ? NativeLibrary.TryLoad(candidate, typeof(IcuLibrary).Assembly,
+                DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories, out handle)
             : NativeLibrary.TryLoad(candidate, out handle);
 
-    internal static IEnumerable<string> GetLibraryCandidates()
+    private static IEnumerable<string> GetLibraryCandidates()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -144,7 +143,19 @@ internal sealed class IcuLibraryLoader
             yield return $"libicuuc.so.{version}";
     }
 
-    private static string ResolveConfiguredSuffix(IntPtr handle, string? symbolSuffix, string? libraryPath = null)
+    private static string DescribeLibraryCandidates()
+    {
+        if (OperatingSystem.IsWindows())
+            return $"icu.dll, icuuc.dll, icuuc{MaxVersion}..{MinVersion}.dll";
+        if (OperatingSystem.IsMacOS())
+            return "/usr/lib/libicucore.dylib, libicucore.dylib";
+        if (OperatingSystem.IsAndroid())
+            return "libicu.so, libicuuc.so";
+
+        return $"libicuuc.so, libicuuc.so.{MaxVersion}..{MinVersion}";
+    }
+
+    private static string ResolveConfiguredSuffix(IntPtr handle, string? symbolSuffix)
     {
         if (symbolSuffix is not null)
         {
@@ -152,24 +163,12 @@ internal sealed class IcuLibraryLoader
             return symbolSuffix;
         }
 
-        var preferredSuffix = libraryPath is null ? null : GetFilenameSuffix(libraryPath);
-        return DetectSymbolSuffix(handle, preferredSuffix)
+        return DetectSymbolSuffix(handle)
             ?? throw new EntryPointNotFoundException($"The configured library does not export {ProbeSymbol} with a recognized suffix.");
     }
 
-    private static string? GetFilenameSuffix(string path)
+    private static string? DetectSymbolSuffix(IntPtr handle)
     {
-        var match = Regex.Match(Path.GetFileName(path),
-            @"^(?:icuuc(?<major>[0-9]+)\.dll|libicuuc\.so\.(?<major>[0-9]+)(?:\.[0-9]+)*|libicuuc\.(?<major>[0-9]+)(?:\.[0-9]+)*\.dylib)$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        return match.Success ? "_" + match.Groups["major"].Value : null;
-    }
-
-    private static string? DetectSymbolSuffix(IntPtr handle, string? preferredSuffix)
-    {
-        if (preferredSuffix is not null && NativeLibrary.TryGetExport(handle, ProbeSymbol + preferredSuffix, out _))
-            return preferredSuffix;
-
         if (NativeLibrary.TryGetExport(handle, ProbeSymbol, out _))
             return string.Empty;
 
@@ -177,7 +176,7 @@ internal sealed class IcuLibraryLoader
         for (var version = MaxVersion; version >= MinVersion; version--)
         {
             var suffix = $"_{version}";
-            if (suffix != preferredSuffix && NativeLibrary.TryGetExport(handle, ProbeSymbol + suffix, out _))
+            if (NativeLibrary.TryGetExport(handle, ProbeSymbol + suffix, out _))
                 return suffix;
         }
 

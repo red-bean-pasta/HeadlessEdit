@@ -6,25 +6,32 @@ namespace HeadlessEdit.Tests;
 
 public class IcuLibraryTests
 {
+    private const int MinIcuMajor = 48;
+    private const int MaxIcuMajor = 150;
+
     // Keep this caller-owned handle valid for every loader configured with it.
     private static readonly Lazy<(string Path, IntPtr Handle, string Suffix)> InstalledIcu = new(LoadInstalledIcu);
 
-    [Theory]
-    [InlineData("ubrk_open")]
-    [InlineData("ubrk_setText")]
-    [InlineData("ubrk_first")]
-    [InlineData("ubrk_next")]
-    [InlineData("ubrk_preceding")]
-    [InlineData("ubrk_following")]
-    [InlineData("ubrk_isBoundary")]
-    [InlineData("ubrk_getRuleStatus")]
-    [InlineData("ubrk_close")]
-    [InlineData("u_hasBinaryProperty")]
-    public void GetExport_AutoDiscoveryResolvesRequiredSymbols(string symbol)
+    [Fact]
+    public void GetExport_AutoDiscoveryResolvesRequiredSymbols()
     {
         var loader = new IcuLibraryLoader();
+        var symbols = new[]
+        {
+            "ubrk_open", "ubrk_setText", "ubrk_first", "ubrk_next", "ubrk_preceding",
+            "ubrk_following", "ubrk_isBoundary", "ubrk_getRuleStatus", "ubrk_close", "u_hasBinaryProperty"
+        };
 
-        Assert.NotEqual(IntPtr.Zero, loader.GetExport(symbol));
+        foreach (var symbol in symbols)
+            Assert.NotEqual(IntPtr.Zero, loader.GetExport(symbol));
+    }
+
+    [Fact]
+    public void PublicConfigure_RejectsInvalidArguments()
+    {
+        Assert.Throws<ArgumentException>("libraryPath", () => IcuLibrary.Configure(null!));
+        Assert.Throws<ArgumentException>("libraryPath", () => IcuLibrary.Configure(""));
+        Assert.Throws<ArgumentException>("libraryHandle", () => IcuLibrary.Configure(IntPtr.Zero));
     }
 
     [Fact]
@@ -161,15 +168,15 @@ public class IcuLibraryTests
 
     private static (string Path, IntPtr Handle, string Suffix) LoadInstalledIcu()
     {
-        foreach (var path in IcuLibraryLoader.GetLibraryCandidates())
+        foreach (var path in GetInstalledIcuPaths())
         {
-            if (!IcuLibraryLoader.TryLoadCandidate(path, out var handle))
+            if (!NativeLibrary.TryLoad(path, out var handle))
                 continue;
 
             if (NativeLibrary.TryGetExport(handle, "ubrk_open", out _))
                 return (path, handle, "");
 
-            for (var major = 150; major >= 48; major--)
+            for (var major = MaxIcuMajor; major >= MinIcuMajor; major--)
             {
                 var suffix = $"_{major}";
                 if (NativeLibrary.TryGetExport(handle, "ubrk_open" + suffix, out _))
@@ -180,5 +187,23 @@ public class IcuLibraryTests
         }
 
         throw new DllNotFoundException("Tests require a native ICU library with the break-iterator exports.");
+    }
+
+    private static IEnumerable<string> GetInstalledIcuPaths()
+    {
+        if (OperatingSystem.IsWindows())
+            return new[]
+            {
+                Path.Combine(Environment.SystemDirectory, "icu.dll"),
+                Path.Combine(Environment.SystemDirectory, "icuuc.dll")
+            };
+        if (OperatingSystem.IsMacOS())
+            return new[] { "/usr/lib/libicucore.dylib" };
+        if (OperatingSystem.IsAndroid())
+            return new[] { "libicu.so", "libicuuc.so" };
+
+        return new[] { "libicuuc.so" }.Concat(Enumerable.Range(MinIcuMajor, MaxIcuMajor - MinIcuMajor + 1)
+            .Reverse()
+            .Select(major => $"libicuuc.so.{major}"));
     }
 }
